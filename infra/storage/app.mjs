@@ -58,6 +58,10 @@ export function makeStack(app, {freshProject = false, apiRegionalHost, callbackG
     deletionProtectionEnabled: true,
   });
   data.applyRemovalPolicy(RemovalPolicy.RETAIN);
+  if (freshProject) {
+    Tags.of(web).add('Project', 'ipad-game');
+    Tags.of(data).add('Project', 'ipad-game');
+  }
   new CfnOutput(stack, 'ReleaseBucket', {value: web.bucketName});
   new CfnOutput(stack, 'ReleaseDistributionId', {value: cdn.distributionId});
   new CfnOutput(stack, 'ReleaseUrl', {value: `https://${cdn.distributionDomainName}`});

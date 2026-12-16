@@ -33,8 +33,10 @@ test('phase 1 retains the existing single OAC origin, no custom errors/open fall
   for(const freshProject of [false,true]) {
     const t=synth({freshProject});
     const cfg=distribution(t);
-    assert.deepEqual(byType(t,'AWS::CloudFront::Distribution')[0][1].Properties.Tags,
-      freshProject ? [{Key:'Project',Value:'ipad-game'}] : undefined);
+    for (const type of ['AWS::CloudFront::Distribution','AWS::S3::Bucket','AWS::DynamoDB::Table']) {
+      assert.deepEqual(byType(t,type)[0][1].Properties.Tags,
+        freshProject ? [{Key:'Project',Value:'ipad-game'}] : undefined);
+    }
     assert.equal(cfg.Origins.length,1);
     assert(cfg.Origins[0].OriginAccessControlId);
     assert.equal(cfg.DefaultCacheBehavior.TargetOriginId,cfg.Origins[0].Id);
