@@ -1,0 +1,88 @@
+import { Buffer } from 'node:buffer';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
+import type { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+import { DynamoSaveStore, SaveUnavailable } from '../../ipad-f05-dynamo/dynamo-save-store.ts';
+import { SaveService } from '../../ipad-f05/save-service.ts';
+import { sdkDocumentPort } from '../../ipad-f06-dynamo/sdk-document-port.ts';
+import { DynamoScoreStorage, StorageError } from '../../ipad-f06-dynamo/storage.ts';
+import { limits, parseFinishSubmission, ScoreError } from '../../ipad-f06/score-input.ts';
+import { BREAKOUT_GAME_ID, breakoutScoreRules } from '../../src/breakout-rules.ts';
+import { createHandler, type RuntimeOptions } from './handler.ts';
+
+type ProductionConfig = Omit<RuntimeOptions, 'games'> & Readonly<{
+  dataTable: string;
+  scoreOwnerKeyHex: string;
+}>;
+const tablePattern = /^[A-Za-z0-9_.-]{3,255}$/;
+
+export function readProductionConfig(env: NodeJS.ProcessEnv): ProductionConfig {
+  return {
+    origin: env.APP_ORIGIN ?? '',
+    issuer: env.COGNITO_ISSUER ?? '',
+    clientId: env.COGNITO_CLIENT_ID ?? '',
+    readScope: env.API_READ_SCOPE ?? '',
+    writeScope: env.API_WRITE_SCOPE ?? '',
+    dataTable: env.GAME_DATA_TABLE_NAME ?? '',
+    scoreOwnerKeyHex: env.SCORE_OWNER_KEY_HEX ?? '',
+  };
+}
+
+/** Scope the two existing adapters' SDK sends without mutating the warm client or their timers. */
+function requestClient(client: DynamoDBDocumentClient, parent: AbortSignal): DynamoDBDocumentClient {
+  const send = ((command: unknown, options: {abortSignal?: AbortSignal} = {}) => {
+    const abortSignal = options.abortSignal ? AbortSignal.any([parent, options.abortSignal]) : parent;
+    abortSignal.throwIfAborted();
+    return Reflect.apply(client.send, client, [command, {...options, abortSignal}]);
+  }) as DynamoDBDocumentClient['send'];
+  return new Proxy(client, {get: (target, key, receiver) =>
+    key === 'send' ? send : Reflect.get(target, key, receiver)});
+}
+
+function saveCall<T>(work: Promise<T>): Promise<T> {
+  return work.catch((error: unknown) => {
+    if (error instanceof SaveUnavailable) throw Object.assign(new Error('RETRY_LATER'), {code: 'RETRY_LATER'});
+    throw error;
+  });
+}
+
+/** Only production adapters, scope from the HTTP authorizer and deterministic public game rules. */
+export function createProductionHandler(config: ProductionConfig, client: DynamoDBDocumentClient) {
+  const {dataTable, scoreOwnerKeyHex, ...http} = config;
+  if (!tablePattern.test(dataTable) ||
+      !/^[0-9a-f]{64}$/i.test(scoreOwnerKeyHex) || /^0+$/.test(scoreOwnerKeyHex)) {
+    throw new Error('Invalid production storage configuration');
+  }
+  const secret = Buffer.from(scoreOwnerKeyHex, 'hex');
+  const ownerDigest = (owner: string) => createHmac('sha256', secret)
+    .update('score-owner-v1\0').update(http.issuer).update('\0').update(owner).digest('hex');
+  const saves = (signal: AbortSignal) => new SaveService(new DynamoSaveStore(requestClient(client, signal), dataTable));
+  const scores = (signal: AbortSignal) => new DynamoScoreStorage(sdkDocumentPort(requestClient(client, signal)), dataTable);
+  const boardId = breakoutScoreRules.version;
+
+  return createHandler({...http, games: [BREAKOUT_GAME_ID]}, {
+    get: (owner, game, signal) => saveCall(saves(signal).get(owner, game)),
+    put: (owner, game, command, signal) => saveCall(saves(signal).put(owner, game, command)),
+    async start(owner, gameId, signal) {
+      const id = randomUUID();
+      const seed = randomBytes(4).readUInt32BE();
+      const expiresAtMs = Date.now() + limits.lifetimeMs;
+      await scores(signal).issue({id, seed, gameId, boardId, rulesVersion: breakoutScoreRules.version, expiresAtMs},
+        ownerDigest(owner));
+      return {runId: id, gameId, rulesVersion: breakoutScoreRules.version, seed, expiresAt: expiresAtMs};
+    },
+    async finish(owner, runId, input, name, signal) {
+      const {replay, normalizedName, fingerprint} = parseFinishSubmission(input, name);
+      try {
+        return await scores(signal).finish(runId, ownerDigest(owner), fingerprint, normalizedName, run => {
+          if (run.gameId !== BREAKOUT_GAME_ID || run.boardId !== boardId ||
+              run.rulesVersion !== breakoutScoreRules.version) return null;
+          return breakoutScoreRules.score(run.seed, replay);
+        });
+      } catch (error) {
+        if (error instanceof StorageError && error.code === 'INVALID_SCORE') throw new ScoreError('INVALID_REPLAY');
+        throw error;
+      }
+    },
+    ranking: (game, signal) => scores(signal).top20(game, boardId),
+  });
+}
