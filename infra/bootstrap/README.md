@@ -1,18 +1,12 @@
-# AWS初回設定：GitHubとの疎通確認だけ（F07）
+iPadゲーム基盤｜本番の静的配信用ロール作成
 
-この手順ではゲーム、予算、配信、CDKのフル権限は設定しません。既存AWS資産には変更を加えません。
-常時稼働のECS、常駐BFF、NAT Gateway、Lambdaのプロビジョンド同時実行は導入しません。
+この手順で作るのは配信用 IAM ロール1個だけ。新しい OIDC プロバイダや長期アクセスキーは不要です。S3、CloudFront、DynamoDB、Cognito、API、予算設定の作成・変更やアプリのデプロイは行いません。本番設備を作る変更セットは別です。
 
-## 1. 本人が確認するだけ（いま実施可）
-1. 自分のAWSコンソールにMFA付きの開発用ユーザーでログインする。ルートアクセスキーや長期キーは不要。
-2. 「IAM」→「IDプロバイダー」で、`token.actions.githubusercontent.com` が**ある／ない／閲覧不可**のどれか確認する。ある場合は Audience に `sts.amazonaws.com` があるか確認する。編集はしない。
-3. 「CloudFormation」→リージョンを「東京」→「スタック」で、`CDKToolkit` が**ある／ない／閲覧不可**のどれか確認する。変更はしない。
-4. 結果だけ知らせる。アカウント番号、IAM ARN、アクセスキー、MFAコード、アカウント情報を含むスクリーンショットは不要。
+1. ipad-game-release-role.json をダウンロードし、iPhoneの場合は「ファイル」に保存します。中身の編集は不要です。
+2. AWSコンソールの東京（ap-northeast-1）で CloudFormation を開きます。既存の疎通用スタックを更新せず、新規に「スタックの作成」→「新しいリソースを使用（標準）」を選びます。
+3. 「テンプレートファイルをアップロード」で JSON を選択し、「次へ」。スタック名は ipad-game-github-release。パラメータはありません。
+4. 既存の疎通ロールを実行ロールとして選ばず、MFA付きの利用権限があるアカウントで実行します。レビュー画面で「カスタム名の IAM リソースを作成することを承認する」にチェック。変更セットを作る場合は AWS::IAM::Role / GithubReleaseRole の追加1件だけであることを確認してから実行します。
+5. イベントが CREATE_COMPLETE になったら「出力」タブの ReleaseRoleArn をコピーします。同じリポジトリの Settings → Secrets and variables → Actions → New repository secret に AWS_RELEASE_ROLE_ARN として登録します。既存の疎通用 Secret は上書きしません。アクセスキーは貼らないでください。
+6. CloudFormation の画面で CREATE_COMPLETE、GitHub に AWS_RELEASE_ROLE_ARN が登録されたら作業完了。値はチャットへ送らず「登録した」とだけ伝えてください。この時点ではまだ本番配信は行いません。
 
-## 2. 差分レビュー（こちらが結果を受けて案内するまで実施しない）
-- プロバイダーあり・対象Audienceあり：`oidc-smoke-role.json` のみ。東京のCloudFormationで新規スタックの変更セットを作ると、`Add AWS::IAM::Role` の1件になる想定。CAPABILITY_IAMを確認する。**変更セットを作るだけで、実行しない**。作成だけでもレビュー状態のスタックが表示され得る。
-- プロバイダーなし：`oidc-provider-if-absent.json` は別スタックのレビュー候補。変更セットは `Add AWS::IAM::OIDCProvider` の1件を期待。既存プロバイダーを見つけた場合はこのテンプレートを使わない。Audienceが不一致なら既存設定を上書きせず中断。
-- スモークロールに権限ポリシーは一切付けない。承認後の検証は、対象リポジトリの `main` から60分以下の短期セッションを取得し、`sts:GetCallerIdentity` が成功することだけ。同じリポジトリのPR・タグ・別ブランチには発行しない。
-- 次の段階のCDKデプロイロール、予算停止・復旧、本番公開はこの承認に含まない。別途レビューする。
-
-参考: [GitHub OIDC](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-aws) / [CloudFormation変更セット](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/using-cfn-updating-stacks-changesets.html)
+権限：対象リポジトリの保護済みmainブランチだけが既存OIDCを使って引き受けられます。東京のこのプロジェクト専用S3バケットに決められた静的ファイルをアップロードするだけで、削除、IAM変更、セーブ・認証・予算変更はできません。バケットは別のCDKスタックで作る前提です。権限不足や名前重複の場合は、管理者権限を追加せず、エラー文だけ知らせてください。
