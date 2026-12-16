@@ -13,6 +13,7 @@ const rolePath = '/ipad-game/protected-runtime/';
 const logGroupName = '/aws/lambda/' + functionName;
 const assetKeyBase = 'releases/runtime/sha256/';
 const fixtureFlag = 'SYNTH_ONLY';
+const planFlag = 'PROTECTED_PLAN_ONLY';
 const fixtureProof = 'SYNTHETIC_EMPTY_SCORE_TABLE';
 const secretFixture = 'arn:aws:secretsmanager:ap-northeast-1:111111111111:secret:ipad-game/score-owner-Ab12Cd';
 const ddbBase = ['dynamodb:GetItem','dynamodb:PutItem','dynamodb:UpdateItem'];
@@ -24,37 +25,51 @@ function requireLiteral(input, pattern, wrong) {
 }
 
 function validate(options) {
-  const { account, appOrigin, domainPrefix, ownerMode, opaquePreflight, secretArn, artifact, mode } = options;
-  if (mode !== fixtureFlag) throw new Error('HOLD: this stack candidate is synth-only until the owner identity mode and protected rollout are approved');
+  const { account, appOrigin, domainPrefix, ownerMode, opaquePreflight, secretArn, artifact, mode, runtimeBoundaryArn } = options;
+  const plan = mode === planFlag;
+  if (!plan && mode !== fixtureFlag) throw new Error('HOLD: runtime must use a synthetic fixture or an explicit protected plan');
   requireLiteral(account, /^[0-9]{12}$/, 'Explicit target account required');
-  // .invalid is intentionally the only fixture domain accepted here.
-  requireLiteral(appOrigin, /^https:\/\/[a-z][a-z0-9-]{1,48}\.example\.invalid$/, 'Use a non-routable synth-only app origin fixture');
-  if (account !== '111111111111') throw new Error('Synth-only fixture account required');
-  if (ownerMode === 'opaque-greenfield') {
-    if (opaquePreflight !== fixtureProof || secretArn !== undefined) {
-      throw new Error('Opaque mapping requires explicit empty-score synthetic evidence and no secret reference');
+  const expectedBoundary = 'arn:aws:iam::' + account + ':policy/ipad-game-runtime-boundary';
+  if (plan) {
+    if (account === '111111111111') throw new Error('Synthetic account is not a production plan target');
+    requireLiteral(appOrigin, /^https:\/\/d[a-z0-9]{7,30}\.cloudfront\.net$/, 'Use the exact CloudFront HTTPS host');
+    requireLiteral(domainPrefix, /^ipad-game-[a-z0-9]{8,32}$/, 'Use a dedicated game Cognito domain prefix');
+    if (ownerMode !== 'opaque-greenfield' || Object.hasOwn(options,'secretArn') || Object.hasOwn(options,'opaquePreflight')) {
+      throw new Error('This plan only supports explicit opaque-greenfield with no secret or synthetic proof');
     }
-  } else if (ownerMode === 'hmac-reference') {
-    if (opaquePreflight !== undefined) throw new Error('HMAC reference mode does not take a greenfield proof');
-    requireLiteral(secretArn, /^arn:aws:secretsmanager:ap-northeast-1:111111111111:secret:ipad-game\/score-owner-[A-Za-z0-9]{6}$/, 'Expected exact fixed-name, suffix-qualified Secrets Manager ARN fixture');
+    if (runtimeBoundaryArn !== expectedBoundary) throw new Error('Exact existing runtime boundary ARN required');
   } else {
-    throw new Error('Explicit owner mode required; no HMAC-to-opaque fallback');
+    requireLiteral(appOrigin, /^https:\/\/[a-z][a-z0-9-]{1,48}\.example\.invalid$/, 'Use a non-routable synth-only app origin fixture');
+    if (account !== '111111111111') throw new Error('Synth-only fixture account required');
+    if (runtimeBoundaryArn !== undefined) throw new Error('A boundary cannot be supplied in fixture mode');
+    if (ownerMode === 'opaque-greenfield') {
+      if (opaquePreflight !== fixtureProof || secretArn !== undefined) {
+        throw new Error('Opaque mapping requires explicit empty-score synthetic evidence and no secret reference');
+      }
+    } else if (ownerMode === 'hmac-reference') {
+      if (opaquePreflight !== undefined) throw new Error('HMAC reference mode does not take a greenfield proof');
+      requireLiteral(secretArn, /^arn:aws:secretsmanager:ap-northeast-1:111111111111:secret:ipad-game\/score-owner-[A-Za-z0-9]{6}$/, 'Expected exact fixed-name, suffix-qualified Secrets Manager ARN fixture');
+    } else {
+      throw new Error('Explicit owner mode required; no HMAC-to-opaque fallback');
+    }
   }
   if (typeof artifact !== 'object' || !artifact || Array.isArray(artifact)) throw new Error('Pinned ZIP descriptor required');
   const {bucket, objectVersion, sha256} = artifact;
   if (bucket !== 'ipad-game-lambda-artifacts-' + account + '-' + region ||
-      typeof objectVersion !== 'string' || !/^[A-Za-z0-9._+/-]{1,1024}$/.test(objectVersion) || objectVersion === 'null') {
+      typeof objectVersion !== 'string' || !/^[A-Za-z0-9._+/-]{1,1024}$/.test(objectVersion) || objectVersion === 'null' || (plan && objectVersion === 'SynthOnlyFixture')) {
     throw new Error('Expected private release bucket and immutable non-null object version');
   }
   requireLiteral(sha256, /^[0-9a-f]{64}$/, 'Pinned SHA-256 for exact ZIP required');
-  return { account, appOrigin, domainPrefix, ownerMode, secretArn, artifact: {bucket, objectVersion, sha256} };
+  return { account, appOrigin, domainPrefix, ownerMode, secretArn, plan, runtimeBoundaryArn, artifact: {bucket, objectVersion, sha256} };
 }
 
 export function makeRuntimeCandidate(app, options) {
-  const {account,appOrigin,domainPrefix,ownerMode,secretArn,artifact} = validate(options);
+  const {account,appOrigin,domainPrefix,ownerMode,secretArn,artifact,plan,runtimeBoundaryArn} = validate(options);
   const stack = new Stack(app,'IpadGameRuntimeCandidate',{
     env:{account,region}, synthesizer:new BootstraplessSynthesizer(),
-    description:'SYNTH ONLY fixture for the proposed Tokyo iPad game runtime; not release authorization',
+    ...(plan ? {stackName:'ipad-game-app-runtime'} : {}),
+    description:plan ? 'PLAN ONLY: verify Tokyo account and release prerequisites before any change set'
+      : 'SYNTH ONLY fixture for the proposed Tokyo iPad game runtime; not release authorization',
   });
   Tags.of(stack).add('Project','ipad-game');
   const auth = new GameAuth(stack,'GameAuth',{appOrigin,domainPrefix});
@@ -86,7 +101,7 @@ export function makeRuntimeCandidate(app, options) {
   const bootstrapBoundary = 'arn:aws:iam::' + account + ':policy/ipad-game-runtime-boundary';
   const role = new CfnRole(stack,'ExecutionRole',{
     path:rolePath, roleName:'ipad-game-platform-live-api',
-    permissionsBoundary:ownerBoundary?.attrPolicyArn ?? bootstrapBoundary,
+    permissionsBoundary:ownerBoundary?.attrPolicyArn ?? (plan ? runtimeBoundaryArn : bootstrapBoundary),
     assumeRolePolicyDocument:{
       Version:'2012-10-17',
       Statement:[{Effect:'Allow',Principal:{Service:'lambda.amazonaws.com'},Action:'sts:AssumeRole'}],

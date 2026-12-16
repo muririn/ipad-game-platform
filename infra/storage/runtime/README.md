@@ -155,3 +155,9 @@ versions or data. The offline serialized template verifies shape only.
 
 References: [DynamoDB transaction IAM](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/transaction-apis-iam.html),
 [Secrets Manager pricing](https://aws.amazon.com/secrets-manager/pricing/), [#45 auth-gateway contract](../auth/README.md).
+
+## 東京の実入力を使った計画候補
+
+`makeRuntimeCandidate` の `PROTECTED_PLAN_ONLY` は東京・実アカウント形式・既に所有権の確認が済んでいるCloudFrontホスト・同じアカウントの固定境界ARN・バージョンとSHA-256で固定したLambda ZIP向け。対応するバンドルの明示的な `opaque-greenfield` だけを使い、鍵の方式や疑似エビデンスを受け付けない。ネットワーク呼出やAWS変更はしない。形の検査はAWSでの所有権・存在の確認ではない。
+
+先に東京ストレージ、CloudFront、S3の版、ZIP内容 hash、予算停止、境界の実ポリシー/版、既存スコア領域を別々に検証する。確認不能なら認証も配布も実行しない。変更セットもこの関数からは作らない。
