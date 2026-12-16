@@ -4,5 +4,6 @@ import { it } from 'vitest';
 
 it('verifies the detached static release manifest boundary', () => {
   const spec = fileURLToPath(new URL('./artifact.node-spec.mjs', import.meta.url));
-  execFileSync(process.execPath, ['--test', spec], { stdio: 'pipe' });
+  const planner = fileURLToPath(new URL('./plan.node-spec.mjs', import.meta.url));
+  execFileSync(process.execPath, ['--test', spec, planner], { stdio: 'pipe' });
 }, 15_000);

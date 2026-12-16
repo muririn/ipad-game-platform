@@ -1,5 +1,7 @@
 # iPadゲーム基盤
 
+現在、ブロック崩しはPCのローカル開発環境で試せます。AWSには未公開です。iPadの受け入れは [#11](https://github.com/muririn/ipad-game-platform/issues/11)、初回リリースの判定は [#35](https://github.com/muririn/ipad-game-platform/issues/35) で追跡しています。
+
 ## PCでブロック崩しを試す
 
 Node.js 24 と npm を使用します。AWSアカウントは不要です。
@@ -16,11 +18,13 @@ Node.js 24 と npm を使用します。AWSアカウントは不要です。
 
 ## iPadの操作・PWA確認
 
-`npm run build && npm run preview` はゲーム単体の確認用です。公開ビルドに開発用APIは入らず、Viteの開発中はサービスワーカーが無効です。
+`npm run build && npm run preview` は静的ファイルと起動画面の確認用です。認証未設定のプレビューではログインやプレイはできません。試遊には上のローカル開発用起動を使ってください。配布ビルドに開発用APIは入らず、Viteの開発中はサービスワーカーが無効です。
 
 iPadでは信頼済みのHTTPS検証URLをSafariで開き、共有 → ホーム画面に追加を選びます。縦横表示、指での操作、別アプリやホーム画面から戻っても停止したままであることを確認します。PCのlocalhostや平文のLAN IPはiPad実機確認の代わりにはなりません。実機の受け入れは #11 で追います。
 
 サービスワーカーはハッシュ付きJS/CSSとアイコンのみをキャッシュし、認証・APIの応答をキャッシュしません。HTMLのオフライン起動は対象外です。
+
+本番相当の[フロントエンドビルド](docs/frontend-release-like-build.md)と[配布物の照合](quality/release-artifact/README.md)は公開や実機合格を意味しません。[初回リリース判定票](infra/preflight/FIRST_RELEASE_EVIDENCE.md)を先に確認し、公開前に[iPadの受け入れ手順](docs/IPAD_ACCEPTANCE.md)を実施します。
 
 ## 開発・確認コマンド
 
