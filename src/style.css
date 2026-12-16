@@ -4,3 +4,5 @@ main { max-width: 44rem; margin-inline: auto; padding: max(1rem, env(safe-area-i
 button { font: inherit; min-height: 44px; }
 canvas { display: block; width: 100%; height: auto; border-radius: .65rem; touch-action: none; }
 button { padding-inline: .7rem; cursor: pointer; }
+.game-board { width: min(100%, 25rem); border: 1px solid #3d5271; }
+.game-board:focus-visible { outline: 3px solid #f5b461; outline-offset: 3px; }
