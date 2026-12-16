@@ -1,0 +1,86 @@
+name: AWS Tokyo application inventory (read only)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/aws-tokyo-application-readonly.yml'
+permissions: {}
+jobs:
+  smoke:
+    if: github.repository == 'muririn/ipad-game-platform' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      id-token: write
+    steps:
+      - name: Resolve the developer role in the already configured account
+        id: role
+        shell: bash
+        env:
+          SMOKE_ROLE_ARN: ${{ secrets.AWS_OIDC_SMOKE_ROLE_ARN }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$SMOKE_ROLE_ARN" =~ ^arn:aws:iam::([0-9]{12}):role/[A-Za-z0-9+=,.@_/-]+$ ]]; then
+            echo 'Existing AWS_OIDC_SMOKE_ROLE_ARN is missing or invalid.' >&2
+            exit 1
+          fi
+          account="${BASH_REMATCH[1]}"
+          arn="arn:aws:iam::${account}:role/ipad-game-github-developer"
+          printf '::add-mask::%s\n::add-mask::%s\n' "$account" "$arn"
+          printf 'arn=%s\naccount=%s\n' "$arn" "$account" >> "$GITHUB_OUTPUT"
+      - name: Request short-lived developer credentials
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ steps.role.outputs.arn }}
+          allowed-account-ids: ${{ steps.role.outputs.account }}
+          aws-region: ap-northeast-1
+          audience: sts.amazonaws.com
+          role-duration-seconds: 900
+          role-session-name: ipad-game-tokyo-inventory
+          unset-current-credentials: true
+          mask-aws-account-id: true
+          inline-session-policy: >-
+            {"Version":"2012-10-17","Statement":[
+              {"Effect":"Allow","Action":["cloudformation:ListStacks"],"Resource":"*"},
+              {"Effect":"Allow","Action":["iam:GetRole"],"Resource":"arn:aws:iam::${{ steps.role.outputs.account }}:role/ipad-game-github-release"}
+            ]}
+
+      - name: Check named stacks and release role without logging resource material
+        shell: bash
+        env:
+          EXPECTED_ACCOUNT: ${{ steps.role.outputs.account }}
+        run: |
+          set -euo pipefail
+          aws_read() { aws --no-cli-pager --no-cli-auto-prompt "$@"; }
+          temp="$(mktemp -d)"
+          trap 'rm -rf -- "$temp"' EXIT
+          expected="arn:aws:sts::${EXPECTED_ACCOUNT}:assumed-role/ipad-game-github-developer/ipad-game-tokyo-inventory"
+          actual="$(aws_read sts get-caller-identity --query Arn --output text 2>"$temp/error")" ||
+            { echo 'AWS identity could not be verified.' >&2; exit 1; }
+          [[ "$actual" == "$expected" ]] || { echo 'Unexpected AWS identity.' >&2; exit 1; }
+          for stack in IpadGameStorage ipad-game-app-storage ipad-game-app-runtime ipad-game-app-observability ipad-game-budget-guard; do
+            status="$(aws_read cloudformation list-stacks --region ap-northeast-1 \
+              --query "StackSummaries[?StackName=='$stack' && StackStatus!='DELETE_COMPLETE'].StackStatus" \
+              --output json 2>"$temp/error")" ||
+              { echo 'Tokyo stack inventory could not be completed.' >&2; exit 1; }
+            if [[ "$(jq 'length' <<<"$status")" == 0 ]]; then
+              printf '%s: no current CloudFormation stack with this name\n' "$stack"
+            elif [[ "$(jq 'length' <<<"$status")" == 1 ]] &&
+                [[ "$(jq -r '.[0]' <<<"$status")" =~ ^[A-Z_]+$ ]]; then
+              printf '%s: %s\n' "$stack" "$(jq -r '.[0]' <<<"$status")"
+            else
+              printf '%s: inconclusive\n' "$stack"
+              exit 1
+            fi
+          done
+          if role_match="$(aws_read iam get-role --role-name ipad-game-github-release --query Role.RoleName --output text 2>"$temp/error")"; then
+            [[ "$role_match" == "ipad-game-github-release" ]] || { echo 'Unexpected release role.' >&2; exit 1; }
+            echo 'Dedicated release role: present (trust and policies not verified)'
+          elif grep -Fq '(NoSuchEntity)' "$temp/error"; then
+            echo 'Dedicated release role: not found'
+          else
+            echo 'Dedicated release role: inconclusive' >&2
+            exit 1
+          fi
+          echo 'No data/log reads, AWS writes, deployments, or proof of budget protection.'
