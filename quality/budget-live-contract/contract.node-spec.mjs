@@ -56,13 +56,14 @@ test('100% equality or overshoot closes releases before target operations', () =
 
 test('reconcile only exact functions, partial failure stays frozen, all zero verifies', () => {
   const latch = {state:'FREEZING', revision:1, month};
-  const [a,b] = proposal.targetArns;
-  const missing = freezePlan(account,1600,month,latch,alarm,spent,{[a]:0});
-  deepEqual(missing.next,[a,b].map((arn) => ({op:'read-reserved-concurrency',arn})));
-  const partial = freezePlan(account,1600,month,latch,alarm,spent,{[a]:0,[b]:2,'other':3});
-  deepEqual(partial.next,[{op:'set-reserved-concurrency',arn:b,value:0}]);
+  const [a] = proposal.targetArns;
+  deepEqual(proposal.targetArns,['arn:aws:lambda:ap-northeast-1:000000000000:function:ipad-game-platform-live-api']);
+  const missing = freezePlan(account,1600,month,latch,alarm,spent,{unrelated:0});
+  deepEqual(missing.next,[a].map((arn) => ({op:'read-reserved-concurrency',arn})));
+  const partial = freezePlan(account,1600,month,latch,alarm,spent,{[a]:2,'other':3});
+  deepEqual(partial.next,[{op:'set-reserved-concurrency',arn:a,value:0}]);
   equal(partial.releaseOpen,false);
-  const final = freezePlan(account,1600,month,latch,alarm,spent,{[a]:0,[b]:0});
+  const final = freezePlan(account,1600,month,latch,alarm,spent,{[a]:0});
   deepEqual(final.next,[{op:'persist-latch',expectedRevision:1,value:{state:'FROZEN',revision:2,month}}]);
 });
 
@@ -77,9 +78,10 @@ test('redelivery, a new month and a lower bill never automatically resume', () =
 
 test('frozen drift is detected but never restores capacity: no-reservation is not zero', () => {
   const latched = {state:'FROZEN', revision:2, month};
-  const [a,b] = proposal.targetArns;
-  const drift = freezePlan(account,1600,month,latched,poll,lower,{[a]:0,[b]:null});
-  deepEqual(drift.next,[{op:'set-reserved-concurrency',arn:b,value:0}]);
+  const [a] = proposal.targetArns;
+  deepEqual(proposal.targetArns,['arn:aws:lambda:ap-northeast-1:000000000000:function:ipad-game-platform-live-api']);
+  const drift = freezePlan(account,1600,month,latched,poll,lower,{[a]:null});
+  deepEqual(drift.next,[{op:'set-reserved-concurrency',arn:a,value:0}]);
   equal(drift.releaseOpen,false);
   equal(freezePlan(account,1600,month,latched,poll,lower,null).status,'CHECK_STOP');
 });
