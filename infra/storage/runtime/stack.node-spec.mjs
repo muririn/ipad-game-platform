@@ -125,3 +125,38 @@ test('opaque greenfield uses the pre-existing boundary and removes every secret 
   ok(!JSON.stringify(opaque).includes('SCORE_OWNER_SECRET_ARN'));
   ok(!JSON.stringify(opaque).includes('SCORE_OWNER_KEY_HEX'));
 });
+
+test('protected Tokyo plan pins its real-shape inputs but never authorizes deployment', () => {
+  const account = '222222222222';
+  const options = {
+    mode:'PROTECTED_PLAN_ONLY', account, appOrigin:'https://d0123abcd1234.cloudfront.net',
+    domainPrefix:'ipad-game-fixture012', ownerMode:'opaque-greenfield',
+    runtimeBoundaryArn:'arn:aws:iam::'+account+':policy/ipad-game-runtime-boundary',
+    artifact:{bucket:'ipad-game-lambda-artifacts-'+account+'-ap-northeast-1',objectVersion:'NoNetworkCaseA',sha256:'1'.repeat(64)},
+  };
+  const app = new App();
+  const stack = makeRuntimeCandidate(app,options);
+  equal(stack.stackName,'ipad-game-app-runtime');
+  equal(stack.region,'ap-northeast-1');
+  const plan = app.synth().getStackArtifact(stack.artifactId).template;
+  const res = Object.values(plan.Resources);
+  const fn = res.find(r=>r.Type==='AWS::Lambda::Function').Properties;
+  const role = res.find(r=>r.Type==='AWS::IAM::Role').Properties;
+  equal(role.PermissionsBoundary,options.runtimeBoundaryArn);
+  equal(fn.Code.S3ObjectVersion,options.artifact.objectVersion);
+  equal(fn.Environment.Variables.APP_ORIGIN,options.appOrigin);
+  equal(fn.Environment.Variables.SCORE_OWNER_MODE,'opaque-greenfield');
+  equal(res.some(r=>r.Type==='AWS::IAM::ManagedPolicy'),false);
+  ok(!JSON.stringify(plan).includes('SCORE_OWNER_SECRET'));
+  for (const bad of [
+    {appOrigin:options.appOrigin+'/callback'},
+    {appOrigin:'https://game.example.com'},
+    {runtimeBoundaryArn:options.runtimeBoundaryArn+'-unknown'},
+    {account:'111111111111'},
+    {secretArn:undefined},
+    {opaquePreflight:'SYNTHETIC_EMPTY_SCORE_TABLE'},
+    {ownerMode:'hmac-reference'},
+    {artifact:{...options.artifact,objectVersion:'SynthOnlyFixture'}},
+    {artifact:{...options.artifact,bucket:'wrong-region'}},
+  ]) throws(()=>makeRuntimeCandidate(new App(),{...options,...bad}));
+});
