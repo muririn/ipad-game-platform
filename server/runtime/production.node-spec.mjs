@@ -7,11 +7,13 @@ import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { initialState, step } from '../../src/breakout-rules.ts';
 import { createProductionHandler, readProductionConfig } from './production.ts';
 
-const config = readProductionConfig({
+const baseEnv = {
   APP_ORIGIN:'https://play.example.test', COGNITO_ISSUER:'https://cognito-idp.ap-northeast-1.amazonaws.com/ap-northeast-1_Aaa',
   COGNITO_CLIENT_ID:'AppClient', API_READ_SCOPE:'game/read', API_WRITE_SCOPE:'game/write',
-  GAME_DATA_TABLE_NAME:'GameDataFixture', SCORE_OWNER_KEY_HEX:'12'.repeat(32),
-});
+  GAME_DATA_TABLE_NAME:'GameDataFixture',
+};
+const config = readProductionConfig({...baseEnv,SCORE_OWNER_MODE:'hmac-v1',SCORE_OWNER_KEY_HEX:'12'.repeat(32)});
+const opaque = readProductionConfig({...baseEnv,SCORE_OWNER_MODE:'opaque-greenfield'});
 const game = '/api/games/breakout';
 const save = game + '/save';
 const ok = (body = {}, statusCode = 200) => ({response: {statusCode,
@@ -43,6 +45,9 @@ function fixture(override, options = {}) {
       if (op === 'PutItem') {
         assert.equal(data.TableName,config.dataTable);
         assert.equal(data.ConditionExpression,'attribute_not_exists(PK)');
+        if (store.has(id(data.Item))) {
+          return ok({__type:'com.amazonaws.dynamodb.v20120810#ConditionalCheckFailedException'},400);
+        }
         store.set(id(data.Item),clone(data.Item));
         return ok();
       }
@@ -92,14 +97,15 @@ function fixture(override, options = {}) {
       throw new Error('Unexpected SDK operation: ' + op);
     }},
   }));
-  const handle = createProductionHandler({...config,...options},client);
-  const call = async (method,rawPath,owner,input) => {
+  const {ownerConfig=config,...overrides} = options;
+  const handle = createProductionHandler({...ownerConfig,...overrides},client);
+  const call = async (method,rawPath,owner,input,scopes=[config.readScope,config.writeScope]) => {
     const result = await handle({version:'2.0',rawPath,
       headers:{origin:config.origin,...(input === undefined ? {} : {'content-type':'application/json'})},
       body:input === undefined ? undefined : JSON.stringify(input),
       requestContext:{http:{method},...(owner === null ? {} : {authorizer:{jwt:{
         claims:{iss:config.issuer,client_id:config.clientId,token_use:'access',sub:owner,exp:Math.floor(Date.now()/1000)+600},
-        scopes:[config.readScope,config.writeScope],
+        scopes,
       }}})},
     });
     assert.equal(result.headers['Cache-Control'],'no-store');
@@ -188,5 +194,77 @@ test('scope deadline aborts SDK transport without mutating the warm client', asy
 test('misconfiguration is rejected without echoing the environment secret', () => {
   const sentinel = 'secret-offline-fixture';
   assert.throws(() => createProductionHandler({...config,scoreOwnerKeyHex:sentinel},null),
-    {message:'Invalid production storage configuration'});
+    {message:'Invalid score owner mode configuration'});
+});
+
+test('opaque greenfield E2E uses only verified owners and respects read/write scopes', async () => {
+  const {call,calls,store} = fixture(undefined,{ownerConfig:opaque});
+  assert.deepEqual(await call('POST',game+'/runs',null),{status:401,body:{code:'UNAUTHORIZED'}});
+  assert.deepEqual(await call('POST',game+'/runs',alice,undefined,[opaque.readScope]),
+    {status:403,body:{code:'INSUFFICIENT_SCOPE'}});
+  assert.deepEqual(await call('POST',game+'/runs',alice,{ownerId:bob}),
+    {status:400,body:{code:'UNEXPECTED_BODY'}});
+  assert.equal(calls.length,0);
+
+  const payload={stage:4};
+  assert.deepEqual(await call('PUT',save,alice,{expectedRevision:0,requestId:'opaque01',payload},[opaque.writeScope]),
+    {status:200,body:{revision:1,payload}});
+  assert.deepEqual(await call('GET',save,bob,undefined,[opaque.readScope]),{status:200,body:null});
+  assert.deepEqual(await call('GET',save,alice,undefined,[opaque.readScope]),{status:200,body:{revision:1,payload}});
+  assert.deepEqual(await call('GET',game+'/ranking',alice,undefined,[opaque.writeScope]),
+    {status:403,body:{code:'INSUFFICIENT_SCOPE'}});
+  const callsBeforeRanking=calls.length;
+  assert.deepEqual(await call('GET',game+'/ranking',alice),{status:200,body:[]});
+  assert.deepEqual(calls.slice(callsBeforeRanking).map(c=>c.op),['Query']);
+  const directory = () => [...store.values()].filter(row => row.SK.S==='OWNER_MAP_V1');
+  assert.equal(directory().length,0);
+
+  const first = await call('POST',game+'/runs',alice,undefined,[opaque.writeScope]);
+  assert.equal(first.status,201);
+  const second = await call('POST',game+'/runs',alice);
+  assert.equal(second.status,201);
+  assert.equal(directory().length,1);
+  const [aliceMap] = directory();
+  const issued = () => [...store.values()].filter(row => row.SK.S==='RUN');
+  assert(issued().every(row => row.ownerDigest.S === aliceMap.opaqueId.S));
+  const {score,body} = finishBody(first.body.seed,'Alice');
+  const finish='/api/runs/'+first.body.runId+'/finish';
+  const missing={status:404,body:{code:'RUN_NOT_FOUND'}};
+  assert.deepEqual(await call('POST',finish,bob,body),missing);
+  assert.equal(directory().length,1,'a finish may not create an owner mapping');
+  const bobRun=await call('POST',game+'/runs',bob);
+  assert.equal(bobRun.status,201);
+  assert.equal(directory().length,2);
+  assert.notEqual(issued().find(row=>row.PK.S==='SCORE#RUN#'+bobRun.body.runId).ownerDigest.S,aliceMap.opaqueId.S);
+  assert.deepEqual(await call('POST',finish,bob,body),missing);
+  assert.deepEqual(await call('POST',finish,alice,body),{status:200,body:{score}});
+  assert.deepEqual(await call('POST',finish,alice,body),{status:200,body:{score}});
+  const publicRank=await call('GET',game+'/ranking',bob);
+  assert.deepEqual(publicRank,{status:200,body:[{rank:1,score,displayName:'Alice'}]});
+  assert(!JSON.stringify(publicRank).includes(aliceMap.opaqueId.S));
+  const mappings=directory();
+  assert(mappings.every(row=>Object.keys(row).sort().join() === 'PK,SK,opaqueId'));
+  assert(mappings.every(row=>!JSON.stringify(row).includes(alice) && !JSON.stringify(row).includes(bob)));
+  assert(calls.filter(c=>c.data.Item?.SK?.S==='OWNER_MAP_V1').every(c=>
+    c.op==='PutItem' && c.data.ConditionExpression==='attribute_not_exists(PK)'));
+});
+
+test('unknown, legacy-secret-mixed, implicit and unimplemented modes fail closed', () => {
+  const modeError = {message:'Invalid score owner mode configuration'};
+  const hmacOnly='34'.repeat(32);
+  for (const env of [
+    baseEnv,
+    {...baseEnv, SCORE_OWNER_KEY_HEX:hmacOnly},
+    {...baseEnv, SCORE_OWNER_MODE:'opaque'},
+    {...baseEnv, SCORE_OWNER_MODE:'opaque-greenfield', SCORE_OWNER_KEY_HEX:''},
+    {...baseEnv, SCORE_OWNER_MODE:'opaque-greenfield', SCORE_OWNER_KEY_HEX:hmacOnly},
+    {...baseEnv, SCORE_OWNER_MODE:'opaque-greenfield', SCORE_OWNER_SECRET_ARN:''},
+    {...baseEnv, SCORE_OWNER_MODE:'hmac-reference', SCORE_OWNER_SECRET_ARN:'not-a-real-reference'},
+    {...baseEnv, SCORE_OWNER_MODE:'hmac-v1'},
+    {...baseEnv, SCORE_OWNER_MODE:'hmac-v1', SCORE_OWNER_KEY_HEX:'0'.repeat(64)},
+  ]) assert.throws(()=>readProductionConfig(env),modeError);
+  assert.throws(()=>createProductionHandler({...opaque,scoreOwnerKeyHex:undefined},null),modeError);
+  assert.equal(config.scoreOwnerMode,'hmac-v1');
+  assert.equal(opaque.scoreOwnerMode,'opaque-greenfield');
+  assert.equal(Object.hasOwn(opaque,'scoreOwnerKeyHex'),false);
 });

@@ -8,23 +8,40 @@ import { DynamoScoreStorage, StorageError } from '../../ipad-f06-dynamo/storage.
 import { limits, parseFinishSubmission, ScoreError } from '../../ipad-f06/score-input.ts';
 import { BREAKOUT_GAME_ID, breakoutScoreRules } from '../../src/breakout-rules.ts';
 import { createHandler, type RuntimeOptions } from './handler.ts';
+import { ScoreOwnerDirectory } from './score-owner-directory.ts';
 
-type ProductionConfig = Omit<RuntimeOptions, 'games'> & Readonly<{
-  dataTable: string;
-  scoreOwnerKeyHex: string;
-}>;
+type BaseConfig = Omit<RuntimeOptions, 'games'> & Readonly<{dataTable: string}>;
+type OwnerConfig = Readonly<
+  | {scoreOwnerMode: 'opaque-greenfield'; scoreOwnerKeyHex?: never}
+  | {scoreOwnerMode: 'hmac-v1'; scoreOwnerKeyHex: string}
+>;
+type ProductionConfig = BaseConfig & OwnerConfig;
 const tablePattern = /^[A-Za-z0-9_.-]{3,255}$/;
+const keyPattern = /^(?!0{64}$)[0-9a-f]{64}$/i;
+const modeError = () => new Error('Invalid score owner mode configuration');
 
 export function readProductionConfig(env: NodeJS.ProcessEnv): ProductionConfig {
-  return {
+  const base: BaseConfig = {
     origin: env.APP_ORIGIN ?? '',
     issuer: env.COGNITO_ISSUER ?? '',
     clientId: env.COGNITO_CLIENT_ID ?? '',
     readScope: env.API_READ_SCOPE ?? '',
     writeScope: env.API_WRITE_SCOPE ?? '',
     dataTable: env.GAME_DATA_TABLE_NAME ?? '',
-    scoreOwnerKeyHex: env.SCORE_OWNER_KEY_HEX ?? '',
   };
+  const hasUnexpectedOwnerSetting = Object.keys(env).some(key =>
+    key.startsWith('SCORE_OWNER_') && key !== 'SCORE_OWNER_MODE' && key !== 'SCORE_OWNER_KEY_HEX');
+  if (hasUnexpectedOwnerSetting) throw modeError();
+  const mode = env.SCORE_OWNER_MODE;
+  if (mode === 'opaque-greenfield' && !Object.hasOwn(env, 'SCORE_OWNER_KEY_HEX')) {
+    return {...base, scoreOwnerMode:mode};
+  }
+  const legacyKey = env.SCORE_OWNER_KEY_HEX;
+  if (mode === 'hmac-v1' && typeof legacyKey === 'string' && keyPattern.test(legacyKey)) {
+    return {...base, scoreOwnerMode:mode, scoreOwnerKeyHex:legacyKey};
+  }
+  // hmac-reference is deliberately unimplemented; it must never imply plaintext HMAC.
+  throw modeError();
 }
 
 /** Scope the two existing adapters' SDK sends without mutating the warm client or their timers. */
@@ -47,14 +64,19 @@ function saveCall<T>(work: Promise<T>): Promise<T> {
 
 /** Only production adapters, scope from the HTTP authorizer and deterministic public game rules. */
 export function createProductionHandler(config: ProductionConfig, client: DynamoDBDocumentClient) {
-  const {dataTable, scoreOwnerKeyHex, ...http} = config;
-  if (!tablePattern.test(dataTable) ||
-      !/^[0-9a-f]{64}$/i.test(scoreOwnerKeyHex) || /^0+$/.test(scoreOwnerKeyHex)) {
-    throw new Error('Invalid production storage configuration');
-  }
-  const secret = Buffer.from(scoreOwnerKeyHex, 'hex');
-  const ownerDigest = (owner: string) => createHmac('sha256', secret)
-    .update('score-owner-v1\0').update(http.issuer).update('\0').update(owner).digest('hex');
+  const {dataTable, scoreOwnerMode, scoreOwnerKeyHex, ...http} = config;
+  if (!tablePattern.test(dataTable)) throw new Error('Invalid production storage configuration');
+  let findOwner: (owner: string, signal: AbortSignal, create: boolean) => Promise<string | null>;
+  if (scoreOwnerMode === 'hmac-v1' && typeof scoreOwnerKeyHex === 'string' && keyPattern.test(scoreOwnerKeyHex)) {
+    const secret = Buffer.from(scoreOwnerKeyHex, 'hex');
+    findOwner = async owner => createHmac('sha256', secret)
+      .update('score-owner-v1\0').update(http.issuer).update('\0').update(owner).digest('hex');
+  } else if (scoreOwnerMode === 'opaque-greenfield' && !Object.hasOwn(config, 'scoreOwnerKeyHex')) {
+    findOwner = (owner, signal, create) => {
+      const directory = new ScoreOwnerDirectory(sdkDocumentPort(requestClient(client, signal)), dataTable, http.issuer);
+      return create ? directory.getOrCreate(owner, signal) : directory.lookup(owner, signal);
+    };
+  } else throw modeError();
   const saves = (signal: AbortSignal) => new SaveService(new DynamoSaveStore(requestClient(client, signal), dataTable));
   const scores = (signal: AbortSignal) => new DynamoScoreStorage(sdkDocumentPort(requestClient(client, signal)), dataTable);
   const boardId = breakoutScoreRules.version;
@@ -63,17 +85,23 @@ export function createProductionHandler(config: ProductionConfig, client: Dynamo
     get: (owner, game, signal) => saveCall(saves(signal).get(owner, game)),
     put: (owner, game, command, signal) => saveCall(saves(signal).put(owner, game, command)),
     async start(owner, gameId, signal) {
+      const durableOwner = await findOwner(owner, signal, true);
+      signal.throwIfAborted();
+      if (durableOwner === null) throw new Error('Missing durable owner after create');
       const id = randomUUID();
       const seed = randomBytes(4).readUInt32BE();
       const expiresAtMs = Date.now() + limits.lifetimeMs;
       await scores(signal).issue({id, seed, gameId, boardId, rulesVersion: breakoutScoreRules.version, expiresAtMs},
-        ownerDigest(owner));
+        durableOwner);
       return {runId: id, gameId, rulesVersion: breakoutScoreRules.version, seed, expiresAt: expiresAtMs};
     },
     async finish(owner, runId, input, name, signal) {
       const {replay, normalizedName, fingerprint} = parseFinishSubmission(input, name);
       try {
-        return await scores(signal).finish(runId, ownerDigest(owner), fingerprint, normalizedName, run => {
+        const durableOwner = await findOwner(owner, signal, false);
+        signal.throwIfAborted();
+        if (durableOwner === null) throw new ScoreError('RUN_NOT_FOUND');
+        return await scores(signal).finish(runId, durableOwner, fingerprint, normalizedName, run => {
           if (run.gameId !== BREAKOUT_GAME_ID || run.boardId !== boardId ||
               run.rulesVersion !== breakoutScoreRules.version) return null;
           return breakoutScoreRules.score(run.seed, replay);

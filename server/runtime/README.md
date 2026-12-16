@@ -25,15 +25,53 @@ Required deployment configuration, with no defaults:
 | COGNITO_ISSUER, COGNITO_CLIENT_ID | Tokyo User Pool issuer and public app client ID |
 | API_READ_SCOPE, API_WRITE_SCOPE | Distinct configured access-token scopes |
 | GAME_DATA_TABLE_NAME | Shared Save/Score uppercase PK/SK table with ScoreRankingV1 GSI |
-| SCORE_OWNER_KEY_HEX | Stable randomly generated 32-byte HMAC key in 64 hex digits, provided via an approved private deployment secret mechanism |
+| SCORE_OWNER_MODE | Required exact identity mode; see the offline proposal below |
 
-Never set the key in repo, browser, workflow arguments, stack outputs or logs.
-Do not rotate/replace it without an owner-key migration plan: rotating it
-would change run ownership and rank deduplication. Production secret
-provisioning, regional deployment, IAM checks and readiness smoke remain
-outside this candidate. The active Breakout board is `breakout-v1` because
-score comparability follows the rules version; a changed version needs a
-board/version rollout plan. The sparse GSI is eventually consistent.
+### Explicit score identity mode (offline option, rollout held)
+
+- **`SCORE_OWNER_MODE=opaque-greenfield`** is only for a documented new or empty
+  score store. It takes **no HMAC configuration**: even a present-but-empty
+  `SCORE_OWNER_KEY_HEX` or any unknown `SCORE_OWNER_*` setting is an error.
+  The proposed IaC emits this exact mode plus the table and the same origin,
+  issuer, client and scope variables above. No Secrets Manager/SSM, additional
+  table/index, or new permission boundary is needed by the code path.
+- **`SCORE_OWNER_MODE=hmac-v1`** preserves the original HMAC and requires the
+  original key input under an explicit mode, solely for legacy compatibility
+  and offline tests. **Do not deploy using a plaintext key in Lambda
+  config.** Config-readable developer roles must not have access to the
+  secret in any environment or logs. The ARN-only IaC candidate
+  `hmac-reference` is a separately blocked future design; this runtime does
+  **not** support that mode or fetch any secret. It won't silently treat the
+  ARN as a secret or switch modes.
+- Missing mode, conflicts, unknown configuration and unsupported modes fail
+  closed before an SDK request. There is no fallback, backfill, owner reset
+  or automatic mode switching. All retained release artifacts for rollback
+  must understand the chosen mode. Do not switch into opaque mode to try to
+  reach an existing HMAC run/score. If the first launch is not demonstrably
+  greenfield, stop; preserve the old mode and design an approved private
+  reference adapter/migration. No runtime Scan is authorized, and an empty
+  ranking does not prove the absence of old runs or saves. Production remains
+  on hold for independent proof of new/empty score storage and protected review.
+
+Opaque mode addresses a private mapping row using a scoped digest of the
+verified issuer and subject. Start uses a strong read and a conditional
+first-write to establish a stable random pseudonym. Concurrent/ambiguous
+writes are reconciled by one strong reread. Finish is lookup-only; an absent
+mapping or someone else's run returns the same 404. Saves and the bounded
+ranking query are unaffected. The directory row has no GSI fields or expiry
+and must be consistently backed up/restored with the scores. Do not delete a
+mapping independently of its runs/ranks. The pseudonym isn't returned or
+logged, but **a whole-table reader who knows a subject can correlate the
+private row to score data**. A separately held HMAC prevents that straightforward
+join. This is pseudonymization, not anonymization.
+
+Start and finish each add one strong read; a new owner adds one conditional
+write and small permanent row. The identity operation has a 1.5-second cap
+under the common HTTP deadline. No mapping work is added to ranking or saved
+game routes. Track latency and cost in authorized validation rather than
+assuming the new mode is free. The active Breakout board remains `breakout-v1`
+because score comparability follows the rules version. The sparse GSI is
+eventually consistent.
 
 The production runtime requires the #5 save adapter and #39's score
 non-improvement transaction (owner CAS through UpdateItem, not disallowed
@@ -41,6 +79,6 @@ ConditionCheckItem). If #39 is absent, do not broaden IAM or deploy
 the score path: an equal/worse score cannot commit. The integration
 test explicitly fails if such a transaction uses ConditionCheck.
 
-Run `node --test server/runtime/{handler,production}.node-spec.mjs`,
+Run `node --test server/runtime/{handler,production,score-owner-directory}.node-spec.mjs`,
 `npx tsc -p server/runtime`, and `npm test` on Node 24. Add the runtime
 tsconfig to root typecheck and package the entry separately before deployment.

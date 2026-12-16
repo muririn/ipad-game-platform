@@ -23,6 +23,7 @@ const sourceAllowlist = new Set([
   'server/runtime/entrypoint.ts',
   'server/runtime/handler.ts',
   'server/runtime/production.ts',
+  'server/runtime/score-owner-directory.ts',
   'src/breakout-rules.ts',
 ]);
 const sdkSharedLicenseFallback = new Set([
