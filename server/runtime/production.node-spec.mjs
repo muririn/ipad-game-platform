@@ -21,7 +21,7 @@ const ok = (body = {}, statusCode = 200) => ({response: {statusCode,
 const id = ({PK,SK}) => [PK.S,SK.S].join('|');
 const clone = value => JSON.parse(JSON.stringify(value));
 
-function fixture(override, options = {}, resolveScoreOwner) {
+function fixture(override, options = {}, resolveScoreOwner, runtimeConfig = config) {
   const calls = [];
   const store = new Map();
   const client = DynamoDBDocumentClient.from(new DynamoDBClient({
@@ -92,7 +92,7 @@ function fixture(override, options = {}, resolveScoreOwner) {
       throw new Error('Unexpected SDK operation: ' + op);
     }},
   }));
-  const handle = createProductionHandler({...config,...options},client,resolveScoreOwner);
+  const handle = createProductionHandler({...runtimeConfig,...options},client,resolveScoreOwner);
   const call = async (method,rawPath,owner,input) => {
     const result = await handle({version:'2.0',rawPath,
       headers:{origin:config.origin,...(input === undefined ? {} : {'content-type':'application/json'})},
@@ -210,4 +210,43 @@ test('injectable owner directory isolates scores without activating a different 
   assert.deepEqual(await call('POST',finish,alice,body),{status:200,body:{score}});
   assert.deepEqual(await call('GET',game+'/ranking',bob),{status:200,body:[{rank:1,displayName:'Player',score}]});
   assert.deepEqual(seen,[[alice,true],[bob,false],[alice,false]]);
+});
+
+
+test('opaque runtime resolves stored identity only at authenticated score boundaries', async () => {
+  const {scoreOwnerKeyHex: legacyKey, ...http} = config;
+  assert.match(legacyKey,/^[0-9a-f]{64}$/);
+  const {call,calls,store} = fixture(undefined,{},undefined,{...http,scoreOwnerMode:'opaque-greenfield'});
+  assert.equal(calls.length,0);
+  assert.equal((await call('POST',game+'/runs',null)).status,401);
+  assert.equal(calls.length,0);
+  const {status,body:run} = await call('POST',game+'/runs',alice);
+  assert.equal(status,201);
+  const mapping = [...store.values()].find(row=>row.SK.S==='OWNER_MAP_V1');
+  assert.match(mapping.opaqueId.S,/^[0-9a-f]{64}$/);
+  assert.equal([...store.values()].find(row=>row.SK.S==='RUN').ownerDigest.S,mapping.opaqueId.S);
+  const finish = '/api/runs/'+run.runId+'/finish';
+  const {body,score} = finishBody(run.seed);
+  const begin = calls.length;
+  assert.deepEqual(await call('POST',finish,bob,body),{status:404,body:{code:'RUN_NOT_FOUND'}});
+  assert.deepEqual(calls.slice(begin).map(x=>x.op),['GetItem']);
+  assert.deepEqual(await call('POST',finish,alice,body),{status:200,body:{score}});
+  assert.equal((await call('POST',game+'/runs',alice)).status,201);
+  assert.equal([...store.values()].filter(row=>row.SK.S==='OWNER_MAP_V1').length,1);
+});
+
+test('opaque config forbids secret, mixed, unknown or silently switched identity modes', () => {
+  const secret = '12'.repeat(32);
+  const opaque = readProductionConfig({SCORE_OWNER_MODE:'opaque-greenfield'});
+  assert.equal(opaque.scoreOwnerMode,'opaque-greenfield');
+  assert.equal(Object.hasOwn(opaque,'scoreOwnerKeyHex'),false);
+  assert.equal(readProductionConfig({SCORE_OWNER_KEY_HEX:secret}).scoreOwnerMode,'hmac-v1');
+  for (const env of [
+    {SCORE_OWNER_MODE:'opaque-greenfield',SCORE_OWNER_KEY_HEX:''},
+    {SCORE_OWNER_MODE:'opaque-greenfield',SCORE_OWNER_KEY_HEX:secret},
+    {SCORE_OWNER_MODE:'hmac-reference',SCORE_OWNER_KEY_HEX:secret},
+    {SCORE_OWNER_MODE:'unknown',SCORE_OWNER_KEY_HEX:secret},
+    {SCORE_OWNER_MODE:'opaque-greenfield',SCORE_OWNER_SECRET_ARN:'synthetic'},
+    {},
+  ]) assert.throws(()=>readProductionConfig(env),{message:'Invalid production score owner configuration'});
 });
