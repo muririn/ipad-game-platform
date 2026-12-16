@@ -1,4 +1,5 @@
 import {test} from 'node:test';
+import { Buffer } from 'node:buffer';
 import assert from 'node:assert/strict';
 import {emptySequence, gameKey, nextSequence, ownerKey, rankKey, runKey} from './keys.ts';
 

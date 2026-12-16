@@ -1,4 +1,5 @@
 import {test} from 'node:test';
+import { Buffer } from 'node:buffer';
 import assert from 'node:assert/strict';
 import {DynamoScoreStorage} from './storage.ts';
 
@@ -13,13 +14,13 @@ class Fake {
   rows = new Map(); transactions = []; ambiguous = false;
   async get(command) {
     assert.equal(command.ConsistentRead, true);
-    return {Item: structuredClone(this.rows.get(rowId(command.Key)))};
+    return {Item: globalThis.structuredClone(this.rows.get(rowId(command.Key)))};
   }
   async put(cmd) {
     assert.equal(cmd.ConditionExpression, 'attribute_not_exists(pk)');
     const key = rowId(cmd.Item);
     if (this.rows.has(key)) throw named('ConditionalCheckFailedException');
-    this.rows.set(key, structuredClone(cmd.Item));
+    this.rows.set(key, globalThis.structuredClone(cmd.Item));
   }
   async transactWrite(input) {
     this.transactions.push(input);
@@ -43,7 +44,7 @@ class Fake {
     });
     assert.equal(new Set(writes.map(w => w.key)).size, writes.length);
     for (const {key, op, row, vals, item} of writes) {
-      if (op === 'Put') this.rows.set(key, structuredClone(item));
+      if (op === 'Put') this.rows.set(key, globalThis.structuredClone(item));
       if (op === 'Delete') this.rows.delete(key);
       if (op === 'Update') this.rows.set(key, {...row, receiptDigest: vals[':digest'], receiptScore: vals[':score']});
     }

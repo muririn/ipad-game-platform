@@ -28,3 +28,16 @@ Hash a canonical, unambiguous issuer and subject pair with a server-secret HMAC-
 The mocked contract tests cover strong reads, conflicting transactions, timeout after commit, changed digest, distinct tokens for rebuilt writes, equal and competing scores, cutoff, invalid score and top-20 projection. The fake only models the expressions used here and is not proof they work against DynamoDB. Wire an AWS SDK v3 DocumentClient port into the server, map the existing bounded/canonical replay service to the verification callback and owner digest, and validate with DynamoDB Local or an explicitly approved test environment before production. Real SDK typing/expression execution, auth, IAM, table provisioning, rate limits, migrations, API hookup and deployment are not tested here.
 
 Verified with Node 24: `npm test` (two key-contract and five storage-contract tests).
+## AWS SDK adapter (local validation only)
+
+`sdk-document-port.ts` translates the existing storage port to the AWS SDK v3 document commands. It does not change the DynamoDB key schema, persisted run authority, transactional preconditions, receipt logic, nor the top-20 projection. Each request is bounded to 2 seconds. The default SDK client uses one SDK attempt so the store's own four-attempt transaction loop is not multiplied.
+
+Deployment composition (not installed or invoked here):
+```ts
+const client = defaultScoreDocumentClient(); // default region/identity from the Lambda environment
+const store = new DynamoScoreStorage(sdkDocumentPort(client), scoreTableName);
+```
+
+Reuse the client per Lambda execution environment. The HTTP handler must still establish ownership from authenticated claims, validate and bound the replay, and call the stored rules version. This adapter does not provision a table, add IAM rights, or accept end-user credentials.
+
+From the repository root with Node.js 24: `npm ci && npm run typecheck && npm test`. The standalone backend fixture suite is `npm --prefix ipad-f06-dynamo test` after installing the root dependencies. The SDK tests use an in-process request handler (no socket, AWS account, or credentials required) to inspect the actual marshalled wire payload and inject a DynamoDB cancellation envelope. Actual DynamoDB behavior and Lambda deployment are not verified by this stub. [SDK document client docs](https://docs.aws.amazon.com/sdk-for-javascript/v3/developer-guide/migrate-dynamodb-doc-client.html).
