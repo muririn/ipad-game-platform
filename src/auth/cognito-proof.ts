@@ -1,4 +1,4 @@
-import {readBoundedJson} from './bounded-json';
+import {readBoundedJson} from './bounded-json.ts';
 
 type Fields = Record<string, unknown>;
 type ProofInput = {accessToken:string; idToken:string; nonce:string; signal:AbortSignal};
