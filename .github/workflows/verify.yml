@@ -28,3 +28,7 @@ jobs:
         run: npm test
       - name: Build
         run: npm run build
+      - name: Verify developer bootstrap template
+        run: |
+          python3 infra/bootstrap/developer/make.py
+          git diff --exit-code -- infra/bootstrap/developer/ipad-game-developer-bootstrap.json

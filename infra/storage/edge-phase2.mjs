@@ -54,6 +54,7 @@ export function attachAuthenticatedEdge(stack, cdn, staticOrigin, hostname) {
     protocolPolicy: OriginProtocolPolicy.HTTPS_ONLY, originSslProtocols: [OriginSslPolicy.TLS_V1_2],
   });
   const noStore = new ResponseHeadersPolicy(stack, 'AuthenticatedNoStore', {
+    responseHeadersPolicyName:'ipad-game-authenticated-no-store',
     customHeadersBehavior: {customHeaders:[{header:'Cache-Control', value:'no-store', override:true}]},
     securityHeadersBehavior: {
       contentTypeOptions: {override:true},
@@ -64,7 +65,10 @@ export function attachAuthenticatedEdge(stack, cdn, staticOrigin, hostname) {
   });
   const guarded = (id, source) => ({
     eventType:FunctionEventType.VIEWER_REQUEST,
-    function:new EdgeFunction(stack, id, {runtime:FunctionRuntime.JS_2_0, code:FunctionCode.fromInline(source)}),
+    function:new EdgeFunction(stack, id, {
+      functionName:id==='ApiViewerGuard' ? 'ipad-game-api-viewer-guard' : 'ipad-game-callback-shell',
+      runtime:FunctionRuntime.JS_2_0, code:FunctionCode.fromInline(source),
+    }),
   });
   const common = {
     viewerProtocolPolicy:ViewerProtocolPolicy.HTTPS_ONLY,
