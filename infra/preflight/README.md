@@ -27,3 +27,5 @@
 
 標準ライブラリのみ。オフライン検証: このディレクトリから python3 -B -m unittest -v。実データをテストに置かない。check.py の既存の比較器を再利用している。任意の補足試験には、実アカウントと無関係な合成用の before.json・after.json・bootstrap.json を一つの一時ディレクトリに置き、IPAD_SYNTH_FIXTURES で指定する。指定がない場合だけ、そのテストをスキップする。
 
+
+初回リリースの順序は[オペレーター判定票](FIRST_RELEASE_EVIDENCE.md)を参照。
