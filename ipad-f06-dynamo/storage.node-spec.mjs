@@ -26,6 +26,7 @@ class Fake {
     this.transactions.push(input);
     const writes = input.TransactItems.map(item => {
       const [[op, req]] = Object.entries(item);
+      assert.ok(['Put', 'Update'].includes(op), 'runtime boundary permits only PutItem/UpdateItem transaction actions');
       const key = rowId(req.Item ?? req.Key);
       const row = this.rows.get(key);
       const vals = req.ExpressionAttributeValues;
@@ -34,18 +35,24 @@ class Fake {
         cond === 'attribute_not_exists(PK)' ? !row :
         cond === 'seqNum = :current' ? row?.seqNum === vals[':current'] :
         cond === 'RankSK = :old' ? row?.RankSK === vals[':old'] :
+        cond === 'RankSK = :old AND bestScore = :best' ? row?.RankSK === vals[':old'] && row.bestScore === vals[':best'] :
         cond === 'ownerDigest = :owner AND expiresAtMs = :expiry AND expiresAtMs > :now AND attribute_not_exists(receiptDigest)' ?
           row?.ownerDigest === vals[':owner'] && row.expiresAtMs === vals[':expiry'] &&
           row.expiresAtMs > vals[':now'] && row.receiptDigest === undefined :
         assert.fail(cond);
       if (!accepted) throw named('TransactionCanceledException');
-      return {key, op, row, vals, item: req.Item};
+      return {key, op, row, vals, item: req.Item, update: req.UpdateExpression};
     });
     assert.equal(new Set(writes.map(w => w.key)).size, writes.length);
-    for (const {key, op, row, vals, item} of writes) {
+    for (const {key, op, row, vals, item, update} of writes) {
       if (op === 'Put') this.rows.set(key, globalThis.structuredClone(item));
-      assert.notEqual(op, 'Delete');
-      if (op === 'Update') this.rows.set(key, {...row, receiptDigest: vals[':digest'], receiptScore: vals[':score']});
+      else if (update === 'SET receiptDigest = :digest, receiptScore = :score') {
+        this.rows.set(key, {...row, receiptDigest: vals[':digest'], receiptScore: vals[':score']});
+      } else {
+        assert.equal(update, 'SET bestScore = :best');
+        assert.equal(row.bestScore, vals[':best']);
+        this.rows.set(key, {...row, bestScore: vals[':best']});
+      }
     }
     if (this.ambiguous) {
       this.ambiguous = false;
@@ -105,9 +112,73 @@ test('races synchronize retries, preserve ties, compare personal bests and isola
   await issue('equal'); await finish('equal', 70);
   assert.ok(fake.transactions.every(t => t.TransactItems.length === 3 && t.TransactItems.every(action => !action.Delete)));
   assert.equal([...fake.rows.values()].filter(row => row.RankPK?.endsWith('#s1')).length, 2);
-  assert.ok(fake.transactions.at(-1).TransactItems.some(t => t.ConditionCheck));
+  assert.equal(fake.transactions.at(-1).TransactItems[2].Update.UpdateExpression, 'SET bestScore = :best');
   assert.deepEqual(await rank(), [{rank: 1, displayName: 'upgrade', score: 70}, {rank: 2, displayName: 'two', score: 20}]);
   assert.deepEqual(await storage.top20('breakout', 's2'), [{rank: 1, displayName: 'other-board', score: 900}]);
+});
+
+test('equal/worse finishes and duplicate delivery do not change any owner fields or public ties', async () => {
+  const {fake, issue, finish, rank} = fixture();
+  await issue('first'); await finish('first', 70);
+  await issue('tied-by-other', other); await finish('tied-by-other', 70, other);
+  const ownerEntry = [...fake.rows.entries()].find(([, row]) => row.SK === 'OWNER#' + owner);
+  const [key, original] = ownerEntry;
+  await issue('equal'); await issue('lower');
+  assert.deepEqual(await finish('equal', 70, owner, 'No rename'), {score: 70});
+  fake.ambiguous = true; // server commits the no-op owner update, receipt and META before timeout
+  assert.deepEqual(await finish('lower', 3, owner, 'No rename'), {score: 3});
+  const count = fake.transactions.length;
+  assert.deepEqual(await finish('lower', 999, owner, 'No rename'), {score: 3});
+  assert.equal(fake.transactions.length, count);
+  assert.deepEqual(fake.rows.get(key), original);
+  assert.deepEqual(await rank(), [{rank: 1, displayName: 'first', score: 70},
+    {rank: 2, displayName: 'tied-by-other', score: 70}]);
+});
+
+test('stale worse finish retries after a concurrent improved best and never rolls back the winner', async () => {
+  const {fake, issue, finish, rank} = fixture();
+  await issue('first'); await finish('first', 70);
+  await issue('worse'); await issue('better');
+  const transact = fake.transactWrite.bind(fake);
+  let raced = false;
+  fake.transactWrite = async input => {
+    const [receipt, , owner] = input.TransactItems;
+    if (receipt.Update.Key.PK === 'SCORE#RUN#worse' && !raced) {
+      raced = true;
+      assert.equal(owner.Update.ExpressionAttributeValues[':best'], 70);
+      await finish('better', 90);
+      await assert.rejects(transact(input), {name: 'TransactionCanceledException'});
+      assert.equal(fake.rows.get(rowId(receipt.Update.Key)).receiptScore, undefined);
+      throw named('TransactionCanceledException');
+    }
+    return transact(input);
+  };
+  assert.deepEqual(await finish('worse', 55), {score: 55});
+  assert.equal(raced, true);
+  assert.equal(fake.transactions.at(-1).TransactItems[2].Update.ExpressionAttributeValues[':best'], 90);
+  assert.deepEqual(await rank(), [{rank: 1, displayName: 'better', score: 90}]);
+});
+
+test('no-op owner CAS rejects changed or missing owner rows atomically even if META is unchanged', async () => {
+  for (const drift of ['missing', 'different score', 'different rank key']) {
+    const {fake, issue, finish} = fixture();
+    await issue('first'); await finish('first', 70);
+    await issue('worse');
+    const transact = fake.transactWrite.bind(fake);
+    fake.transactWrite = async input => {
+      const key = rowId(input.TransactItems[2].Update.Key);
+      const before = fake.rows.get(key);
+      if (drift === 'missing') fake.rows.delete(key); // simulate a stale read, never a store operation
+      if (drift === 'different score') fake.rows.set(key, {...before, bestScore: 71});
+      if (drift === 'different rank key') fake.rows.set(key, {...before, RankSK: before.RankSK.slice(0, -1) + '9'});
+      try { return await transact(input); }
+      finally { fake.rows.set(key, before); }
+    };
+    const before = globalThis.structuredClone(fake.rows);
+    await assert.rejects(finish('worse', 55), code('RETRY_LATER'));
+    assert.equal(fake.transactions.length, 5);
+    assert.deepEqual(fake.rows, before, drift);
+  }
 });
 
 test('checks expiry before and after scoring, retains accepted receipts only until purge cutoff', async () => {
