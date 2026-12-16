@@ -21,7 +21,7 @@ const ok = (body = {}, statusCode = 200) => ({response: {statusCode,
 const id = ({PK,SK}) => [PK.S,SK.S].join('|');
 const clone = value => JSON.parse(JSON.stringify(value));
 
-function fixture(override, options = {}) {
+function fixture(override, options = {}, resolveScoreOwner) {
   const calls = [];
   const store = new Map();
   const client = DynamoDBDocumentClient.from(new DynamoDBClient({
@@ -92,7 +92,7 @@ function fixture(override, options = {}) {
       throw new Error('Unexpected SDK operation: ' + op);
     }},
   }));
-  const handle = createProductionHandler({...config,...options},client);
+  const handle = createProductionHandler({...config,...options},client,resolveScoreOwner);
   const call = async (method,rawPath,owner,input) => {
     const result = await handle({version:'2.0',rawPath,
       headers:{origin:config.origin,...(input === undefined ? {} : {'content-type':'application/json'})},
@@ -189,4 +189,25 @@ test('misconfiguration is rejected without echoing the environment secret', () =
   const sentinel = 'secret-offline-fixture';
   assert.throws(() => createProductionHandler({...config,scoreOwnerKeyHex:sentinel},null),
     {message:'Invalid production storage configuration'});
+});
+
+
+test('injectable owner directory isolates scores without activating a different live mode', async () => {
+  const seen = [];
+  const {call,calls,store} = fixture(undefined,{},async (owner,signal,create) => {
+    signal.throwIfAborted();
+    seen.push([owner,create]);
+    return owner === alice ? 'd'.repeat(64) : null;
+  });
+  const start = await call('POST',game+'/runs',alice);
+  assert.equal(start.status,201);
+  assert.equal([...store.values()].find(row => row.SK.S === 'RUN').ownerDigest.S,'d'.repeat(64));
+  const {score,body} = finishBody(start.body.seed);
+  const finish = '/api/runs/'+start.body.runId+'/finish';
+  const before = calls.length;
+  assert.deepEqual(await call('POST',finish,bob,body),{status:404,body:{code:'RUN_NOT_FOUND'}});
+  assert.equal(calls.length,before);
+  assert.deepEqual(await call('POST',finish,alice,body),{status:200,body:{score}});
+  assert.deepEqual(await call('GET',game+'/ranking',bob),{status:200,body:[{rank:1,displayName:'Player',score}]});
+  assert.deepEqual(seen,[[alice,true],[bob,false],[alice,false]]);
 });
