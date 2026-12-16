@@ -10,3 +10,20 @@
 開発用ロールは、このリポジトリの保護済みmainのみが使用できます。対象はゲーム専用S3・DynamoDB・Lambda・CloudFormationと、上限付きのゲーム実行ロールです。アカウント全体のIAM・請求設定や、CloudFront・Cognitoの新設、データ削除はこの版の権限に含みません。権限不足の場合、管理者権限を追加しないでください。本番の全機能が稼働したという意味ではありません。
 
 **有効期限はありません。** あなたが閉じるよう明示した後でのみ、保護された同じスタックの `DevelopmentEnabled` を `false` に切り替えます。開発の終了や定期チェックでは切り替えず、ロールを削除しません。
+
+## 作成済みスタックを一度だけ更新する（F07d）
+
+対象は東京の **既存** `ipad-game-dev-bootstrap`。ロール `ipad-game-github-developer` を作り直さない。長期キーやARNの共有は不要。以下は更新権限のある既存のセッションで行う。開発ロール自体にはこのスタックの更新権限を与えない。
+
+1. CloudFormationで対象スタックを選び「更新」から、同梱の `ipad-game-developer-bootstrap.json` で既存テンプレートを置き換える。別スタックや他のサービスロールを選ばない。
+2. 実際に使っている `DevelopmentEnabled=true` を維持し、`ProjectDeploymentEnabled=true` を指定する。作成ではなく変更セットを先に確認する。
+3. 追加が `ProjectHostingPolicy` と `ProjectRuntimePolicy` のみで、`DeveloperRole` と `RuntimeBoundary` が変更・置換・削除されないことを確認。違う場合は実行しない。カスタムIAMリソースの確認後、この変更セットだけを実行する。
+4. `UPDATE_COMPLETE` 後にOIDC疎通と対象リソースの読み取りを検証する。AWSのアプリ配信、JWTの動作、予算停止はこの更新の完了とは別。
+
+追加権限にはゲーム用S3、CloudFront、Cognito、東京のHTTP API、プロジェクトのコード・実行ロールが含まれる。新規配信とCognitoは `Project=ipad-game` タグ付き。CloudFront OAC・Functions・レスポンスヘッダーポリシーの新規作成だけはAWS側にリソース/タグ条件がないためアカウント内で新規作成が可能だが、既存OACや他案件のポリシー変更は許可しない。これは初回作成の例外で、変更セット外で使わない。旧スタックにタグを自動付与しない。
+
+保護対象：自分のロールや境界の変更、データ削除、予算・停止ガードの管理は不可。プロジェクト予算の読み取りだけを含む。停止ガードには独立した権限・実動作確認が引き続き必要。既存資産・タグ・CloudFormationの実効権限は未確認時はHOLD。HTTP API v2の子リソースでタグ条件が実際に評価されるかは未検証。拒否時にタグ条件を外さない。新しい権限で実行できることを理由にアプリ側の公開・承認条件を省略しない。
+
+権限の有効期限は追加しない。所有者の明示指示までは `DevelopmentEnabled` や `ProjectDeploymentEnabled` を変更しない。ロールの削除はこの手順に含まれない。
+
+AWS公式：[CloudFrontの権限](https://docs.aws.amazon.com/service-authorization/latest/reference/list_cloudfront.html)、[Cognitoの権限](https://docs.aws.amazon.com/service-authorization/latest/reference/list_cognito-idp.html)、[HTTP APIの権限](https://docs.aws.amazon.com/service-authorization/latest/reference/list_apigatewayv2.html)、[Budgetsの権限](https://docs.aws.amazon.com/service-authorization/latest/reference/list_budgets.html)。

@@ -55,10 +55,98 @@ tpl={'AWSTemplateFormatVersion':'2010-09-09','Description':'iPad game developer 
     'Tags':[{'Key':'Project','Value':'ipad-game'}]}}},
  'Outputs':{'DeveloperRoleArn':{'Value':{'Fn::GetAtt':['DeveloperRole','Arn']}},
             'RuntimeBoundaryArn':{'Value':{'Ref':'RuntimeBoundary'}}}}
+# Optional strong project deploy policy; existing role, boundary, and trust stay unchanged.
+project='ipad-game'
+request_tag={'StringEquals':{'aws:RequestTag/Project':project}}
+resource_tag={'StringEquals':{'aws:ResourceTag/Project':project}}
+tokyo={'StringEquals':{'aws:RequestedRegion':'ap-northeast-1'}}
+cf=global_base+'cloudfront::${AWS::AccountId}:'
+pool=S(regional('cognito-idp')+'userpool/ap-northeast-1_*')
+api=global_base+'apigateway:ap-northeast-1::/apis'
+live_role=S(iam+'role/ipad-game/protected-runtime/ipad-game-platform-live-api')
+live_function=regional('lambda')+'function:ipad-game-platform-live-api'
+artifact=global_base+'s3:::ipad-game-lambda-artifacts-${AWS::AccountId}-ap-northeast-1'
+strong=[
+ A(['s3:PutBucketPolicy','s3:GetBucketPolicy','s3:PutBucketVersioning','s3:PutBucketPublicAccessBlock',
+    's3:PutBucketOwnershipControls','s3:PutLifecycleConfiguration'],S(bucket)),
+ A(['s3:CreateBucket','s3:GetBucketVersioning','s3:PutBucketVersioning','s3:GetBucketPublicAccessBlock',
+    's3:PutBucketPublicAccessBlock','s3:GetEncryptionConfiguration','s3:PutEncryptionConfiguration',
+    's3:GetBucketLocation','s3:PutBucketTagging','s3:GetBucketTagging'],S(artifact)),
+ A(['s3:PutObject','s3:GetObject','s3:GetObjectVersion'],S(artifact+'/releases/runtime/sha256/*'),
+   {'StringEquals':{'aws:ResourceAccount':{'Ref':'AWS::AccountId'}}}),
+ A(['cloudfront:CreateDistribution','cloudfront:CreateDistributionWithTags'],'*',request_tag),
+ A(['cloudfront:GetDistribution','cloudfront:GetDistributionConfig','cloudfront:UpdateDistribution',
+    'cloudfront:ListTagsForResource','cloudfront:CreateInvalidation','cloudfront:GetInvalidation'],
+    S(cf+'distribution/*'),resource_tag),
+ A('cloudfront:TagResource',S(cf+'distribution/*'),
+    {'StringEquals':{**request_tag['StringEquals'],**resource_tag['StringEquals']}}),
+ # AWS does not expose resource or tag conditions for the OAC create operation.
+ # No OAC update/delete, or cross-account/list permission.
+ A('cloudfront:CreateOriginAccessControl','*'),
+ A(['cloudfront:GetOriginAccessControl','cloudfront:GetOriginAccessControlConfig'],S(cf+'origin-access-control/*')),
+ A('cognito-idp:CreateUserPool','*',{'StringEquals':{**request_tag['StringEquals'],**tokyo['StringEquals']}}),
+ A(['cognito-idp:DescribeUserPool','cognito-idp:UpdateUserPool','cognito-idp:ListTagsForResource',
+    'cognito-idp:CreateUserPoolClient','cognito-idp:DescribeUserPoolClient','cognito-idp:UpdateUserPoolClient',
+    'cognito-idp:CreateUserPoolDomain','cognito-idp:UpdateUserPoolDomain',
+    'cognito-idp:CreateResourceServer','cognito-idp:DescribeResourceServer','cognito-idp:UpdateResourceServer',
+    'cognito-idp:AdminCreateUser'],pool,resource_tag),
+ A('cognito-idp:DescribeUserPoolDomain','*',tokyo),
+ A('apigateway:POST',S(api),{'StringEquals':{'aws:RequestTag/Project':project,'apigateway:Request/ApiName':'ipad-game-authenticated'}}),
+ A(['apigateway:GET','apigateway:POST','apigateway:PATCH','apigateway:PUT'],S(api+'/*'),
+    resource_tag),
+ A(['lambda:CreateFunction','lambda:GetFunction','lambda:GetFunctionConfiguration',
+    'lambda:UpdateFunctionCode','lambda:UpdateFunctionConfiguration','lambda:PublishVersion',
+    'lambda:ListVersionsByFunction','lambda:CreateAlias','lambda:UpdateAlias','lambda:GetAlias',
+    'lambda:ListAliases','lambda:ListTags','lambda:TagResource'],[S(live_function),S(live_function+':*')]),
+ A('lambda:AddPermission',[S(live_function),S(live_function+':live')],
+    {'StringEquals':{'lambda:Principal':'apigateway.amazonaws.com'}}),
+ A('lambda:RemovePermission',[S(live_function),S(live_function+':live')]),
+ A('logs:PutRetentionPolicy',S(regional('logs')+'log-group:/aws/lambda/ipad-game-platform-live-api')),
+ A('iam:CreateRole',live_role,{'StringEquals':{'iam:PermissionsBoundary':S(boundary)}}),
+ A(['iam:GetRole','iam:GetRolePolicy','iam:PutRolePolicy','iam:ListRolePolicies','iam:TagRole'],live_role),
+ A('iam:PassRole',live_role,{'StringEquals':{'iam:PassedToService':'lambda.amazonaws.com'}}),
+ A('budgets:ViewBudget',S(global_base+'budgets::${AWS::AccountId}:budget/ipad-game-monthly')),
+]
+strong[8:8]=[
+ A('cloudfront:CreateFunction','*'),
+ A(['cloudfront:DescribeFunction','cloudfront:GetFunction',
+    'cloudfront:UpdateFunction','cloudfront:PublishFunction'],
+    [S(cf+'function/ipad-game-api-viewer-guard'),S(cf+'function/ipad-game-callback-shell')]),
+ A('cloudfront:CreateResponseHeadersPolicy','*'),
+ A(['cloudfront:GetResponseHeadersPolicy','cloudfront:GetResponseHeadersPolicyConfig'],
+   S(cf+'response-headers-policy/*')),
+]
+# Explicit limits apply even if another policy is attached later.
+strong += [dict(Effect='Deny',Action=[
+ 'iam:UpdateAssumeRolePolicy','iam:PutRolePermissionsBoundary','iam:DeleteRolePermissionsBoundary',
+ 'iam:CreatePolicyVersion','iam:SetDefaultPolicyVersion','iam:DeletePolicyVersion','iam:AttachRolePolicy',
+ 'iam:CreateUser','iam:CreateAccessKey','iam:CreateOpenIDConnectProvider','sts:AssumeRole',
+ 'dynamodb:DeleteTable','dynamodb:DeleteItem','s3:DeleteBucket','s3:DeleteObject','s3:DeleteObjectVersion',
+ 'cloudformation:DeleteStack','cognito-idp:DeleteUserPool','budgets:ModifyBudget','budgets:ModifyBudgetAction',
+],Resource='*')]
+tpl['Description']='iPad game OIDC bootstrap with optional strong project deployment; no expiration'
+tpl['Parameters']['ProjectDeploymentEnabled']={
+ 'Type':'String','Default':'false','AllowedValues':['true','false'],
+ 'Description':'Enable the stronger project deployment policy, not account-wide administration.'}
+tpl['Conditions']['ProjectDeploymentOn']={'Fn::And':[
+ {'Condition':'DevOn'},{'Fn::Equals':[{'Ref':'ProjectDeploymentEnabled'},'true']}]}
+for logical_id, statements in (
+ ('ProjectHostingPolicy',strong[:12]),
+ ('ProjectRuntimePolicy',strong[12:]),
+):
+ tpl['Resources'][logical_id]={
+  'Type':'AWS::IAM::ManagedPolicy','Condition':'ProjectDeploymentOn',
+  'Properties':{'Description':'Scoped iPad project deployment, no account administration',
+    'Roles':[{'Ref':'DeveloperRole'}],'PolicyDocument':P(statements)}}
+ # Conservative reserve for substitution expansion in addition to policy-size check.
+ assert len(json.dumps(P(statements),separators=(',',':')))<5700
+assert set(tpl['Resources'])=={'RuntimeBoundary','DeveloperRole','ProjectHostingPolicy','ProjectRuntimePolicy'}
+assert {a for x in strong if x['Resource']=='*' and x['Effect']=='Allow' for a in ([x['Action']] if isinstance(x['Action'],str) else x['Action'])}=={
+ 'cloudfront:CreateOriginAccessControl','cloudfront:CreateDistribution','cloudfront:CreateDistributionWithTags',
+ 'cloudfront:CreateResponseHeadersPolicy','cloudfront:CreateFunction','cognito-idp:CreateUserPool','cognito-idp:DescribeUserPoolDomain'}
 (d/'ipad-game-developer-bootstrap.json').write_text(json.dumps(tpl,indent=2)+'\n')
-assert list(tpl['Resources'])==['RuntimeBoundary','DeveloperRole']
 assert tpl['Parameters']['DevelopmentEnabled']['Default']=='false'
-assert {k for k in tpl['Conditions']}=={'DevOn'}
+assert {k for k in tpl['Conditions']}=={'DevOn','ProjectDeploymentOn'}
 assert all(x['Resource']!='*' for x in statement)
 assert tpl['Resources']['DeveloperRole']['Properties']['Policies'][0]['PolicyDocument']['Statement']['Fn::If'][2]==[kill]
 assert not any(any(y in a for y in ['DeleteRole','DeleteTable','DeleteObject','UpdateAssumeRolePolicy','CreateAccessKey','AttachRolePolicy','DeleteStack']) for x in statement for a in ([x['Action']] if isinstance(x['Action'],str) else x['Action']))

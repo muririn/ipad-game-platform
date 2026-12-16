@@ -1,4 +1,4 @@
-import {Stack, RemovalPolicy, BootstraplessSynthesizer, Duration, CfnOutput, Aws} from 'aws-cdk-lib';
+import {Stack, RemovalPolicy, BootstraplessSynthesizer, Duration, CfnOutput, Aws, Tags} from 'aws-cdk-lib';
 import {Bucket, BlockPublicAccess, BucketEncryption, ObjectOwnership} from 'aws-cdk-lib/aws-s3';
 import {Distribution, ViewerProtocolPolicy, CachePolicy} from 'aws-cdk-lib/aws-cloudfront';
 import {S3BucketOrigin} from 'aws-cdk-lib/aws-cloudfront-origins';
@@ -39,6 +39,7 @@ export function makeStack(app, {freshProject = false, apiRegionalHost, callbackG
       cachePolicy: CachePolicy.CACHING_DISABLED,
     },
   });
+  if (freshProject) Tags.of(cdn).add('Project', 'ipad-game');
   if (authenticatedEdge) attachAuthenticatedEdge(stack, cdn, staticOrigin, apiRegionalHost);
   const data = new CfnTable(stack, 'Data', {
     ...(freshProject ? {tableName: 'ipad-game-data'} : {}),

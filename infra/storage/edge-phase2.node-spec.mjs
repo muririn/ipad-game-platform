@@ -33,6 +33,8 @@ test('phase 1 retains the existing single OAC origin, no custom errors/open fall
   for(const freshProject of [false,true]) {
     const t=synth({freshProject});
     const cfg=distribution(t);
+    assert.deepEqual(byType(t,'AWS::CloudFront::Distribution')[0][1].Properties.Tags,
+      freshProject ? [{Key:'Project',Value:'ipad-game'}] : undefined);
     assert.equal(cfg.Origins.length,1);
     assert(cfg.Origins[0].OriginAccessControlId);
     assert.equal(cfg.DefaultCacheBehavior.TargetOriginId,cfg.Origins[0].Id);
@@ -88,7 +90,11 @@ test('phase 2 preserves first-phase IDs/resources and permits only dedicated API
     assert.deepEqual(cfg.CustomErrorResponses.map(x=>x.ErrorCode),
       [400,403,404,405,414,416,500,501,502,503,504]);
     assert(cfg.CustomErrorResponses.every(x=>x.ErrorCachingMinTTL===0 && x.ResponsePagePath===undefined && x.ResponseCode===undefined));
-    assert(byType(after,'AWS::CloudFront::Function').every(([,f])=>f.Properties.AutoPublish===true));
+    const functions=byType(after,'AWS::CloudFront::Function');
+    assert(functions.every(([,f])=>f.Properties.AutoPublish===true));
+    assert.deepEqual(functions.map(([,f])=>f.Properties.Name).sort(),
+      ['ipad-game-api-viewer-guard','ipad-game-callback-shell']);
+    assert.equal(headers.Name,'ipad-game-authenticated-no-store');
   }
 });
 
