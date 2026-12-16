@@ -7,7 +7,7 @@
     "test": "vitest run",
     "dev": "vite",
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit && tsc -p ipad-f06-dynamo/tsconfig.json",
+    "typecheck": "tsc --noEmit && tsc -p ipad-f06-dynamo/tsconfig.json && tsc -p ipad-f05-dynamo/tsconfig.json",
     "build": "vite build",
     "preview": "vite preview"
   },
