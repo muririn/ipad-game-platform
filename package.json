@@ -9,7 +9,8 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit && tsc -p ipad-f06-dynamo/tsconfig.json && tsc -p ipad-f05-dynamo/tsconfig.json && tsc -p server/runtime",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "package:lambda": "node server/runtime/package-lambda.mjs"
   },
   "keywords": [],
   "author": "",
@@ -32,6 +33,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "eslint": "^10.17.0",
+    "rolldown": "1.5.1",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.76.0",
     "vite": "^8.4.4",
