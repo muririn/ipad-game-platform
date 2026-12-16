@@ -45,8 +45,10 @@ function saveCall<T>(work: Promise<T>): Promise<T> {
   });
 }
 
+type ScoreOwnerResolver = (owner: string, signal: AbortSignal, create: boolean) => Promise<string | null>;
+
 /** Only production adapters, scope from the HTTP authorizer and deterministic public game rules. */
-export function createProductionHandler(config: ProductionConfig, client: DynamoDBDocumentClient) {
+export function createProductionHandler(config: ProductionConfig, client: DynamoDBDocumentClient, resolveScoreOwner?: ScoreOwnerResolver) {
   const {dataTable, scoreOwnerKeyHex, ...http} = config;
   if (!tablePattern.test(dataTable) ||
       !/^[0-9a-f]{64}$/i.test(scoreOwnerKeyHex) || /^0+$/.test(scoreOwnerKeyHex)) {
@@ -55,6 +57,7 @@ export function createProductionHandler(config: ProductionConfig, client: Dynamo
   const secret = Buffer.from(scoreOwnerKeyHex, 'hex');
   const ownerDigest = (owner: string) => createHmac('sha256', secret)
     .update('score-owner-v1\0').update(http.issuer).update('\0').update(owner).digest('hex');
+  const findOwner: ScoreOwnerResolver = resolveScoreOwner ?? (async owner => ownerDigest(owner));
   const saves = (signal: AbortSignal) => new SaveService(new DynamoSaveStore(requestClient(client, signal), dataTable));
   const scores = (signal: AbortSignal) => new DynamoScoreStorage(sdkDocumentPort(requestClient(client, signal)), dataTable);
   const boardId = breakoutScoreRules.version;
@@ -63,17 +66,24 @@ export function createProductionHandler(config: ProductionConfig, client: Dynamo
     get: (owner, game, signal) => saveCall(saves(signal).get(owner, game)),
     put: (owner, game, command, signal) => saveCall(saves(signal).put(owner, game, command)),
     async start(owner, gameId, signal) {
+      const durableOwner = await findOwner(owner, signal, true);
+      signal.throwIfAborted();
+      if (!durableOwner || !/^[0-9a-f]{64}$/.test(durableOwner)) throw Object.assign(new Error('RETRY_LATER'), {code: 'RETRY_LATER'});
       const id = randomUUID();
       const seed = randomBytes(4).readUInt32BE();
       const expiresAtMs = Date.now() + limits.lifetimeMs;
       await scores(signal).issue({id, seed, gameId, boardId, rulesVersion: breakoutScoreRules.version, expiresAtMs},
-        ownerDigest(owner));
+        durableOwner);
       return {runId: id, gameId, rulesVersion: breakoutScoreRules.version, seed, expiresAt: expiresAtMs};
     },
     async finish(owner, runId, input, name, signal) {
       const {replay, normalizedName, fingerprint} = parseFinishSubmission(input, name);
       try {
-        return await scores(signal).finish(runId, ownerDigest(owner), fingerprint, normalizedName, run => {
+        const durableOwner = await findOwner(owner, signal, false);
+        signal.throwIfAborted();
+        if (durableOwner === null) throw new ScoreError('RUN_NOT_FOUND');
+        if (!/^[0-9a-f]{64}$/.test(durableOwner)) throw Object.assign(new Error('RETRY_LATER'), {code: 'RETRY_LATER'});
+        return await scores(signal).finish(runId, durableOwner, fingerprint, normalizedName, run => {
           if (run.gameId !== BREAKOUT_GAME_ID || run.boardId !== boardId ||
               run.rulesVersion !== breakoutScoreRules.version) return null;
           return breakoutScoreRules.score(run.seed, replay);
