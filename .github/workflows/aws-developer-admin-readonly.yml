@@ -53,7 +53,7 @@ jobs:
             exit 1
           fi
           echo 'Developer OIDC assumption verified. No AWS production resources were modified.'
-      - name: Verify attached AdministratorAccess and completed Tokyo stack without AWS writes
+      - name: Verify attached AdministratorAccess and completed Sydney bootstrap stack without AWS writes
         shell: bash
         env:
           AWS_PAGER: ""
@@ -66,11 +66,11 @@ jobs:
             { echo 'AdministratorAccess attachment could not be verified.'; exit 1; }
           [[ "$policy_count" == "1" ]] || { echo 'AdministratorAccess is not attached.'; exit 1; }
           echo 'AdministratorAccess attachment confirmed.'
-          state="$(read_aws cloudformation describe-stacks --region ap-northeast-1 \
+          state="$(read_aws cloudformation describe-stacks --region ap-southeast-2 \
             --stack-name ipad-game-dev-bootstrap --query 'Stacks[0].StackStatus' --output text)" ||
-            { echo 'Expected Tokyo stack could not be read.'; exit 1; }
+            { echo 'Expected Sydney stack could not be read.'; exit 1; }
           [[ "$state" == "UPDATE_COMPLETE" ]] || { echo 'Expected stack is not UPDATE_COMPLETE.'; exit 1; }
-          echo 'Expected Tokyo bootstrap stack is UPDATE_COMPLETE.'
+          echo 'Expected Sydney bootstrap stack is UPDATE_COMPLETE.'
           role="arn:aws:iam::${EXPECTED_ACCOUNT}:role/ipad-game-github-developer"
           denied="$(read_aws iam simulate-principal-policy --policy-source-arn "$role" \
             --action-names cloudformation:CreateChangeSet cloudfront:CreateDistribution cognito-idp:CreateUserPool apigateway:POST lambda:CreateFunction dynamodb:CreateTable budgets:ModifyBudget \
