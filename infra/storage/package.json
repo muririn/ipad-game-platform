@@ -1,1 +1,1 @@
-{"name":"ipad-f07a-cdk","private":true,"type":"module","scripts":{"test":"node --test *.node-spec.mjs","synth":"node synth.mjs"},"engines":{"node":">=24 <25"},"dependencies":{"aws-cdk-lib":"2.279.0","constructs":"10.8.1"}}
+{"name":"ipad-f07a-cdk","private":true,"type":"module","scripts":{"test":"node --test *.node-spec.mjs auth/*.node-spec.mjs","synth":"node synth.mjs"},"engines":{"node":">=24 <25"},"dependencies":{"aws-cdk-lib":"2.279.0","constructs":"10.8.1"}}
