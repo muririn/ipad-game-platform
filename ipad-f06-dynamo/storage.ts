@@ -9,8 +9,7 @@ type Named = {TableName: string};
 type Condition = {ConditionExpression: string; ExpressionAttributeValues?: Item};
 type TxItem =
   | {Put: Named & Condition & {Item: Item}}
-  | {Update: Named & Condition & {Key: Key; UpdateExpression: string}}
-  | {ConditionCheck: Named & Condition & {Key: Key}};
+  | {Update: Named & Condition & {Key: Key; UpdateExpression: string}};
 type QueryInput = Named & {
   IndexName: typeof SCORE_RANK_INDEX; ConsistentRead: false; ScanIndexForward: true; Limit: number;
   KeyConditionExpression: string; ExpressionAttributeValues: Item; ProjectionExpression: string;
@@ -187,7 +186,8 @@ export class DynamoScoreStorage {
       const ownerCondition: Condition = old !== undefined ?
         {ConditionExpression: 'RankSK = :old', ExpressionAttributeValues: {':old': old}} :
         {ConditionExpression: absent};
-      if (!best || score > num(best, 'bestScore')) {
+      const bestScore = best ? num(best, 'bestScore') : undefined;
+      if (bestScore === undefined || score > bestScore) {
         const RankSK = rankKey(score, next);
         // One stable owner item. DynamoDB updates its sparse ranking index automatically.
         TransactItems.push({Put: {TableName,
@@ -195,7 +195,14 @@ export class DynamoScoreStorage {
           ...ownerCondition,
         }});
       } else {
-        TransactItems.push({ConditionCheck: {TableName, Key: owner, ...ownerCondition}});
+        // Preserve the owner-row CAS without the disallowed ConditionCheckItem action.
+        // This writes the exact same non-indexed attribute only if both values still match.
+        if (old === undefined) throw new Error('Missing rank pointer');
+        TransactItems.push({Update: {TableName, Key: owner,
+          ConditionExpression: 'RankSK = :old AND bestScore = :best',
+          UpdateExpression: 'SET bestScore = :best',
+          ExpressionAttributeValues: {':old': old, ':best': bestScore},
+        }});
       }
 
       try {

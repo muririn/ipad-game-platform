@@ -1,10 +1,43 @@
-import { platformTitle } from './platform';
-import { Breakout } from './Breakout';
-import { localApiEnabled } from './local-client';
-export function App() {
+import {useEffect,useState} from 'react';
+import {platformTitle} from './platform';
+import {Breakout} from './Breakout';
+import {localApiEnabled,localGameApi} from './local-client';
+import type {BrowserAuth, BrowserAuthState} from './auth/browser-auth';
+
+export function App({auth}: {auth?: BrowserAuth}) {
+  const [state,setState] = useState<BrowserAuthState>(()=>auth?.state() ?? 'unavailable');
+  const [starting,setStarting] = useState(false);
+  useEffect(()=>{
+    if (!auth) return;
+    const update = () => setState(auth.state());
+    const timer = window.setInterval(update,1000);
+    void auth.completion?.then(update);
+    document.addEventListener('visibilitychange',update);
+    window.addEventListener('pageshow',update);
+    window.addEventListener('pagehide',update);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange',update);
+      window.removeEventListener('pageshow',update);
+      window.removeEventListener('pagehide',update);
+    };
+  },[auth]);
   return <main>
-    <p>ローカル開発用</p><h1>{platformTitle}</h1>
-    <h2>ブロック崩し</h2><Breakout />
-    <p>{localApiEnabled ? "開発専用アカウントで動作します。保存と順位表はサーバー再起動で消えます。" : "端末内だけで遊べる試作版です。公開ビルドには開発用APIを含みません。"}</p>
+    <h1>{platformTitle}</h1>
+    {localApiEnabled ? <>
+      <h2>ブロック崩し</h2><Breakout api={localGameApi}/>
+      <p>ローカル開発用です。保存と順位表はサーバープロセスの再起動で消えます。</p>
+    </> : state === 'authenticated' && auth ? <>
+      <button type="button" onClick={()=>{auth.signOut();setState(auth.state());}}>ログアウト</button>
+      <h2>ブロック崩し</h2><Breakout api={auth.api}/>
+    </> : <>
+      <p role="status">{state === 'unavailable' ? 'ログインはまだ利用できません。' :
+        state === 'pending' ? 'ログインを確認しています…' :
+        state === 'loginFailed' ? 'ログインを確認できませんでした。もう一度お試しください。' : '招待されたアカウントでログインしてください。'}</p>
+      {auth && <button type="button" disabled={starting || state === 'pending'} onClick={()=>{
+        setStarting(true);
+        void auth.signIn().then(()=>{setStarting(false);setState(auth.state());});
+      }}>ログイン</button>}
+    </>}
   </main>;
 }

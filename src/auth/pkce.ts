@@ -1,3 +1,4 @@
+import {readBoundedJson} from './bounded-json';
 // OAuth authorization-code client for trusted, fixed Cognito configuration.
 // Requires a *separate verified* OIDC implementation. No unverified JWT decode.
 type Options = Readonly<{
@@ -14,7 +15,7 @@ type Dependencies = {
   tab: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
   replaceUrl: (safeUrl: string) => void;
   // Must verify signatures, issuer, audiences, token uses, nonce, scope,
-  // time validity, access/id subject match and invitation policy independently.
+  // time validity and access/id subject match. The pool enforces invitations.
   verify: (evidence: Evidence) => Promise<{verifiedNonce: string; expiresAtMs: number}>;
   send: typeof fetch;
   now?: () => number;
@@ -54,11 +55,14 @@ export function createPkceClient(config: Options, deps: Dependencies) {
   let session: Session | undefined;
   let pending: AbortController | undefined;
   function clear() {
+    forgetSession();
+    try { deps.tab.removeItem(key); } catch { fail('UNAVAILABLE'); }
+  }
+  function forgetSession() {
     generation++;
     session = undefined;
     pending?.abort();
     pending = undefined;
-    try { deps.tab.removeItem(key); } catch { fail('UNAVAILABLE'); }
   }
 
   async function begin(): Promise<string> {
@@ -125,7 +129,7 @@ export function createPkceClient(config: Options, deps: Dependencies) {
           redirect_uri:callback.href, code, code_verifier:flow.verifier})
       });
       if (reply.status !== 200 || !/^application\/json\b/i.test(reply.headers.get('content-type') ?? '')) return fail('REJECTED');
-      const body: unknown = await reply.json();
+      const body = await readBoundedJson(reply, 65_536, op.signal);
       if (op.signal.aborted || !body || typeof body !== 'object') return fail('REJECTED');
       const {access_token: accessToken, id_token: idToken, expires_in: ttl, token_type: kind} =
         body as Record<string, unknown>;
@@ -162,5 +166,5 @@ export function createPkceClient(config: Options, deps: Dependencies) {
     }
     return session.token;
   }
-  return {begin, complete, accessToken, signOut};
+  return {begin, complete, accessToken, signOut, forgetSession};
 }

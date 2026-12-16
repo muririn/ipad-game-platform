@@ -72,3 +72,6 @@ export function decodeCheckpoint(data: unknown, now = Date.now()) {
   const state = reconstructReplay(run.seed, {frames, inputs});
   return state?.status === 'playing' ? {state, run: run as LocalRun, inputs} : null;
 }
+
+export const localGameApi = {startRun,getSave,putSave,finishRun,getRanking};
+export type GameApi = typeof localGameApi;

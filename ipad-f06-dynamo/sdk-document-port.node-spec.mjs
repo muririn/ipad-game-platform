@@ -84,6 +84,30 @@ test('real SDK serializes guarded issue, strongly consistent reads and bounded a
   assert(tx.TransactItems.every(action => !action.Delete));
 });
 
+test('equal/worse actual SDK wire uses UpdateItem shape with no indexed field mutation', async () => {
+  const board = 'SCORE#G#breakout#B#default';
+  const rank = 'RANK#9999999999999874#000000000000000000000001';
+  const {calls, storage} = fixture((op, data) => {
+    if (op === 'GetItem' && data.Key.SK.S === 'RUN') return resp({Item: wireRun});
+    if (op === 'GetItem' && data.Key.SK.S === 'META') {
+      return resp({Item: {PK: {S: board}, SK: {S: 'META'}, seqNum: {S: '000000000000000000000001'}}});
+    }
+    if (op === 'GetItem' && data.Key.SK.S.startsWith('OWNER#')) {
+      return resp({Item: {PK: {S: board}, SK: {S: 'OWNER#' + owner}, bestScore: {N: '125'}, RankSK: {S: rank}}});
+    }
+    return resp();
+  });
+  assert.deepEqual(await storage.finish(run.id, owner, proof, 'Not an improvement', () => 60), {score: 60});
+  const tx = calls.find(({operation}) => operation === 'TransactWriteItems').payload;
+  assert.deepEqual(tx.TransactItems[2], {Update: {
+    TableName: table, Key: {PK: {S: board}, SK: {S: 'OWNER#' + owner}},
+    ConditionExpression: 'RankSK = :old AND bestScore = :best',
+    UpdateExpression: 'SET bestScore = :best',
+    ExpressionAttributeValues: {':old': {S: rank}, ':best': {N: '125'}},
+  }});
+  assert.deepEqual(tx.TransactItems[0].Update.ExpressionAttributeValues[':score'], {N: '60'});
+});
+
 test('real SDK surfaces transaction cancellation for guarded reread after an ambiguous write', async () => {
   let committed = false;
   const {calls, storage} = fixture((op, data) => {
