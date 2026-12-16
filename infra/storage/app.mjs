@@ -1,4 +1,4 @@
-import {Stack, RemovalPolicy, BootstraplessSynthesizer, Duration, CfnOutput} from 'aws-cdk-lib';
+import {Stack, RemovalPolicy, BootstraplessSynthesizer, Duration, CfnOutput, Aws} from 'aws-cdk-lib';
 import {Bucket, BlockPublicAccess, BucketEncryption, ObjectOwnership} from 'aws-cdk-lib/aws-s3';
 import {Distribution, ViewerProtocolPolicy, CachePolicy} from 'aws-cdk-lib/aws-cloudfront';
 import {S3BucketOrigin} from 'aws-cdk-lib/aws-cloudfront-origins';
@@ -9,6 +9,7 @@ export function makeStack(app) {
     env: {region: 'ap-northeast-1'}, synthesizer: new BootstraplessSynthesizer(),
   });
   const web = new Bucket(stack, 'Web', {
+    bucketName: `ipad-game-web-${Aws.ACCOUNT_ID}-${Aws.REGION}`,
     blockPublicAccess: BlockPublicAccess.BLOCK_ALL, encryption: BucketEncryption.S3_MANAGED,
     enforceSSL: true, versioned: true, objectOwnership: ObjectOwnership.BUCKET_OWNER_ENFORCED,
     removalPolicy: RemovalPolicy.RETAIN,
