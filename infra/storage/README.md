@@ -20,3 +20,10 @@ APIや認証、配信物のアップロード、予算停止、本番の権限�
 - OWNER項目のみRankPK/RankSKを持つ。ScoreRankingV1はキー以外にdisplayName/publicScoreだけを投影する。主キーも自動投影されるため、公開APIでは必ずアダプターを通し、キーを返さない。新記録は当該項目を更新しDeleteItem不要。実行権限は対象の索引Queryと基底表のGetItem/PutItem/UpdateItemを別途照合する。同点・下位スコアは条件付きで自己ベストに同じ値を設定するため、ConditionCheckItemは不要で権限境界でも拒否される。
 - 本番適用後も、DescribeTableで索引ACTIVEとバックフィル完了を確認するまで利用開始しない。空の索引の読み取りはデータ反映の証明にならない。合成データで初回・更新・同点・重複再送を確認し、期限付き再取得で変更の反映を調べる。反映遅延中も受領済みスコアを正とする。準備不足では503を返し、Scanしない。以前のアプリへの切り戻しで索引を削除しない。
 - 索引上限は読み書き各20リクエスト単位/秒。基底表100とは別枠。索引のスロット・ストレージ・バックフィルも考慮し、索引側のスロットリングが基底表の更新を遅らせる点にも注意。初回は索引への追加、更新は旧索引の除去と新索引の追加が課金対象。上限は請求額の保証ではない。期限判定はアプリ側で行い、purgeAtSecのTTL削除は未設定。保存量は増加しうるため、保持方針と予算停止を確認するまで本番有効化しない。
+
+### Produce the first Tokyo storage candidate offline
+
+Run `node first-release.mjs <new-directory>` after installing this package's dependencies.
+The immutable candidate bundle contains only the canonical CloudFormation template and a detached SHA-256 manifest. It synthesizes exactly `ipad-game-app-storage` in Tokyo, without touching credentials, AWS, live data or an existing stack. It checks the tagged S3/CloudFront/DynamoDB set, private origin, retention and existing throughput limits; it is not a general CloudFormation policy validator.
+
+Before any protected application, independently pin the commit and SHA-256, verify the account/empty namespace or hold, confirm cost scope and stopping conditions, and compare to the exact read-only change-set review in `../preflight/FIRST_RELEASE_EVIDENCE.md`. A matching hash proves file equality, not author approval, provider state or launch readiness. The existing Sydney IAM stack is unrelated to this Tokyo storage candidate.
