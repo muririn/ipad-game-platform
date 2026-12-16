@@ -6,7 +6,12 @@ import './style.css';
 
 const root = document.getElementById('root');
 if (!root) throw new Error('Missing app mount');
-const auth = import.meta.env.PROD ? startBrowserAuth(window, import.meta.env, window.fetch.bind(window)) : null;
+const auth = import.meta.env.PROD ? startBrowserAuth(window, {
+  VITE_GAME_APP_ORIGIN: import.meta.env.VITE_GAME_APP_ORIGIN,
+  VITE_COGNITO_DOMAIN: import.meta.env.VITE_COGNITO_DOMAIN,
+  VITE_COGNITO_ISSUER: import.meta.env.VITE_COGNITO_ISSUER,
+  VITE_COGNITO_CLIENT_ID: import.meta.env.VITE_COGNITO_CLIENT_ID,
+}, window.fetch.bind(window)) : null;
 createRoot(root).render(<StrictMode><App auth={auth}/></StrictMode>);
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {

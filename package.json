@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit && tsc -p ipad-f06-dynamo/tsconfig.json && tsc -p ipad-f05-dynamo/tsconfig.json && tsc -p server/runtime",
     "build": "vite build",
     "preview": "vite preview",
-    "package:lambda": "node server/runtime/package-lambda.mjs"
+    "package:lambda": "node server/runtime/package-lambda.mjs",
+    "build:release-like": "vite build --config vite.release.config.ts"
   },
   "keywords": [],
   "author": "",
