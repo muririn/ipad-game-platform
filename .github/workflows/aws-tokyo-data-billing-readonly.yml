@@ -71,16 +71,16 @@ jobs:
             echo 'Named Tokyo table: inconclusive'
             unknown=1
           fi
-          if status="$(aws_read ce list-cost-allocation-tags --region us-east-1 --type UserDefined --tag-keys Project \
+          if status="$(aws_read ce list-cost-allocation-tags --region us-east-1 --type UserDefined --tag-keys IpadGameBudgetScope \
               --query 'CostAllocationTags[].Status' --output json 2>"$temp/error")"; then
             case "$(jq -c . <<<"$status")" in
-              '["Active"]') echo 'Project allocation tag: active (billing coverage not verified)' ;;
-              '["Inactive"]') echo 'Project allocation tag: inactive' ;;
-              '[]') echo 'Project allocation tag: not visible' ;;
-              *) echo 'Project allocation tag: inconclusive'; unknown=1 ;;
+              '["Active"]') echo 'Dedicated allocation tag: active (billing coverage not verified)' ;;
+              '["Inactive"]') echo 'Dedicated allocation tag: inactive' ;;
+              '[]') echo 'Dedicated allocation tag: not visible' ;;
+              *) echo 'Dedicated allocation tag: inconclusive'; unknown=1 ;;
             esac
           else
-            echo 'Project allocation tag: inconclusive'
+            echo 'Dedicated allocation tag: inconclusive'
             unknown=1
           fi
           if found="$(aws_read budgets describe-budget --region us-east-1 --account-id "$EXPECTED_ACCOUNT" \

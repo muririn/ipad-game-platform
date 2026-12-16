@@ -12,7 +12,7 @@ RESOURCES = TEMPLATE["Resources"]
 PROPERTIES = RESOURCES["FreezeRuntime"]["Properties"]
 TARGET = "synthetic-exact-function"
 TOPIC = "synthetic-exact-topic"
-TAG = {"TagKeyValue": ["user:Project$ipad-game"]}
+TAG = {"TagKeyValue": ["user:IpadGameBudgetScope$production"]}
 BUDGET = {"BudgetName": "ipad-game-monthly-cost-guard", "BudgetType": "COST",
           "TimeUnit": "MONTHLY", "CostFilters": TAG,
           "BudgetLimit": {"Unit": "USD", "Amount": "16"},
