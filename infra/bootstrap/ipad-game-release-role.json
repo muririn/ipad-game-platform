@@ -1,0 +1,101 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "iPad Game GitHub Actions static release role; no infrastructure-management or delete access",
+  "Resources": {
+    "GithubReleaseRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "RoleName": "ipad-game-github-release",
+        "MaxSessionDuration": 3600,
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Action": "sts:AssumeRoleWithWebIdentity",
+              "Principal": {
+                "Federated": {
+                  "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com"
+                }
+              },
+              "Condition": {
+                "StringEquals": {
+                  "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+                  "token.actions.githubusercontent.com:sub": "repo:muririn@51231871/ipad-game-platform@1499292716:ref:refs/heads/main"
+                }
+              }
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "UploadGameStaticAssetsOnly",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": "s3:PutObject",
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:s3:::ipad-game-web-${AWS::AccountId}-ap-northeast-1/assets/*"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:s3:::ipad-game-web-${AWS::AccountId}-ap-northeast-1/index.html"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:s3:::ipad-game-web-${AWS::AccountId}-ap-northeast-1/manifest.webmanifest"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:s3:::ipad-game-web-${AWS::AccountId}-ap-northeast-1/sw.js"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:s3:::ipad-game-web-${AWS::AccountId}-ap-northeast-1/icon-180.png"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:s3:::ipad-game-web-${AWS::AccountId}-ap-northeast-1/icon-192.png"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:s3:::ipad-game-web-${AWS::AccountId}-ap-northeast-1/icon-512.png"
+                    }
+                  ],
+                  "Condition": {
+                    "StringEquals": {
+                      "aws:ResourceAccount": {
+                        "Ref": "AWS::AccountId"
+                      }
+                    },
+                    "Bool": {
+                      "aws:SecureTransport": "true"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Project",
+            "Value": "ipad-game"
+          }
+        ]
+      }
+    }
+  },
+  "Outputs": {
+    "ReleaseRoleArn": {
+      "Value": {
+        "Fn::GetAtt": [
+          "GithubReleaseRole",
+          "Arn"
+        ]
+      }
+    },
+    "ReleaseBucketName": {
+      "Value": {
+        "Fn::Sub": "ipad-game-web-${AWS::AccountId}-ap-northeast-1"
+      }
+    }
+  }
+}
