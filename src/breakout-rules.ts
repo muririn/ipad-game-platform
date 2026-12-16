@@ -68,8 +68,8 @@ export function step(s: BreakoutState, target: number): void {
   if (s.frame >= MAX_FRAMES) s.status = 'lost';
 }
 
-export function verifyReplay(seed: number, replay: BreakoutReplay): number | null {
-  if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff || !Number.isInteger(replay.frames) || replay.frames < 1 || replay.frames > MAX_FRAMES || replay.inputs.length > MAX_INPUTS) return null;
+export function reconstructReplay(seed: number, replay: BreakoutReplay): BreakoutState | null {
+  if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff || !Number.isInteger(replay.frames) || replay.frames < 0 || replay.frames > MAX_FRAMES || replay.inputs.length > MAX_INPUTS) return null;
   let previousFrame = -1;
   for (const input of replay.inputs) {
     if (!Number.isInteger(input.frame) || input.frame <= previousFrame || input.frame >= replay.frames || !Number.isInteger(input.buttons) || input.buttons < 0 || input.buttons > BOARD.width + 1) return null;
@@ -82,7 +82,12 @@ export function verifyReplay(seed: number, replay: BreakoutReplay): number | nul
     if (input?.frame === state.frame) { target = input.buttons; next++; }
     step(state, target);
   }
-  return state.frame === replay.frames && state.status !== 'playing' ? state.score : null;
+  return state.frame === replay.frames ? state : null;
+}
+
+export function verifyReplay(seed: number, replay: BreakoutReplay): number | null {
+  const state = reconstructReplay(seed, replay);
+  return state && state.status !== 'playing' ? state.score : null;
 }
 
 export const breakoutScoreRules = {version: 'breakout-v1', score: verifyReplay};
