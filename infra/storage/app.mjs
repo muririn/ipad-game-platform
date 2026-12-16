@@ -4,8 +4,11 @@ import {Distribution, ViewerProtocolPolicy, CachePolicy} from 'aws-cdk-lib/aws-c
 import {S3BucketOrigin} from 'aws-cdk-lib/aws-cloudfront-origins';
 import {CfnTable} from 'aws-cdk-lib/aws-dynamodb';
 
-export function makeStack(app) {
+// Default keeps the original stack/table identity. Opt in only for verified greenfield installs.
+export function makeStack(app, {freshProject = false} = {}) {
+  if (typeof freshProject !== 'boolean') throw new TypeError('freshProject must be boolean');
   const stack = new Stack(app, 'IpadGameStorage', {
+    ...(freshProject ? {stackName: 'ipad-game-app-storage'} : {}),
     env: {region: 'ap-northeast-1'}, synthesizer: new BootstraplessSynthesizer(),
   });
   const web = new Bucket(stack, 'Web', {
@@ -29,8 +32,16 @@ export function makeStack(app) {
     },
   });
   const data = new CfnTable(stack, 'Data', {
+    ...(freshProject ? {tableName: 'ipad-game-data'} : {}),
     billingMode: 'PAY_PER_REQUEST',
-    attributeDefinitions: [{attributeName:'PK',attributeType:'S'}, {attributeName:'SK',attributeType:'S'}],
+    attributeDefinitions: ['PK', 'SK', 'RankPK', 'RankSK'].map(attributeName =>
+      ({attributeName, attributeType: 'S'})),
+    globalSecondaryIndexes: [{
+      indexName: 'ScoreRankingV1',
+      keySchema: [{attributeName:'RankPK',keyType:'HASH'}, {attributeName:'RankSK',keyType:'RANGE'}],
+      projection: {projectionType:'INCLUDE', nonKeyAttributes:['displayName','publicScore']},
+      onDemandThroughput: {maxReadRequestUnits: 20, maxWriteRequestUnits: 20},
+    }],
     keySchema: [{attributeName:'PK',keyType:'HASH'}, {attributeName:'SK',keyType:'RANGE'}],
     onDemandThroughput: {maxReadRequestUnits: 100, maxWriteRequestUnits: 100},
     pointInTimeRecoverySpecification: {pointInTimeRecoveryEnabled: true},
