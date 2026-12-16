@@ -1,0 +1,80 @@
+name: AWS developer Admin read-only verification
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/aws-developer-admin-readonly.yml'
+permissions: {}
+jobs:
+  smoke:
+    if: github.repository == 'muririn/ipad-game-platform' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      id-token: write
+    steps:
+      - name: Resolve the developer role in the already configured account
+        id: role
+        shell: bash
+        env:
+          SMOKE_ROLE_ARN: ${{ secrets.AWS_OIDC_SMOKE_ROLE_ARN }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$SMOKE_ROLE_ARN" =~ ^arn:aws:iam::([0-9]{12}):role/[A-Za-z0-9+=,.@_/-]+$ ]]; then
+            echo 'Existing AWS_OIDC_SMOKE_ROLE_ARN is missing or invalid.' >&2
+            exit 1
+          fi
+          account="${BASH_REMATCH[1]}"
+          arn="arn:aws:iam::${account}:role/ipad-game-github-developer"
+          printf '::add-mask::%s\n::add-mask::%s\n' "$account" "$arn"
+          printf 'arn=%s\naccount=%s\n' "$arn" "$account" >> "$GITHUB_OUTPUT"
+      - name: Request short-lived developer credentials
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ steps.role.outputs.arn }}
+          allowed-account-ids: ${{ steps.role.outputs.account }}
+          aws-region: ap-northeast-1
+          audience: sts.amazonaws.com
+          role-duration-seconds: 900
+          role-session-name: ipad-game-admin-readonly
+          unset-current-credentials: true
+          mask-aws-account-id: true
+      - name: Verify the expected developer role without logging AWS identity
+        shell: bash
+        env:
+          EXPECTED_ACCOUNT: ${{ steps.role.outputs.account }}
+        run: |
+          set -euo pipefail
+          actual="$(aws sts get-caller-identity --query Arn --output text --no-cli-pager)"
+          expected="arn:aws:sts::${EXPECTED_ACCOUNT}:assumed-role/ipad-game-github-developer/ipad-game-admin-readonly"
+          if [[ "$actual" != "$expected" ]]; then
+            echo 'Unexpected AWS role or account.' >&2
+            exit 1
+          fi
+          echo 'Developer OIDC assumption verified. No AWS production resources were modified.'
+      - name: Verify attached AdministratorAccess and completed Tokyo stack without AWS writes
+        shell: bash
+        env:
+          AWS_PAGER: ""
+          EXPECTED_ACCOUNT: ${{ steps.role.outputs.account }}
+        run: |
+          set -euo pipefail
+          read_aws() { aws --no-cli-pager --no-cli-auto-prompt "$@" 2>/dev/null; }
+          policy_count="$(read_aws iam list-attached-role-policies --role-name ipad-game-github-developer \
+            --query "length(AttachedPolicies[?PolicyArn=='arn:aws:iam::aws:policy/AdministratorAccess'])" --output text)" ||
+            { echo 'AdministratorAccess attachment could not be verified.'; exit 1; }
+          [[ "$policy_count" == "1" ]] || { echo 'AdministratorAccess is not attached.'; exit 1; }
+          echo 'AdministratorAccess attachment confirmed.'
+          state="$(read_aws cloudformation describe-stacks --region ap-northeast-1 \
+            --stack-name ipad-game-dev-bootstrap --query 'Stacks[0].StackStatus' --output text)" ||
+            { echo 'Expected Tokyo stack could not be read.'; exit 1; }
+          [[ "$state" == "UPDATE_COMPLETE" ]] || { echo 'Expected stack is not UPDATE_COMPLETE.'; exit 1; }
+          echo 'Expected Tokyo bootstrap stack is UPDATE_COMPLETE.'
+          role="arn:aws:iam::${EXPECTED_ACCOUNT}:role/ipad-game-github-developer"
+          denied="$(read_aws iam simulate-principal-policy --policy-source-arn "$role" \
+            --action-names cloudformation:CreateChangeSet cloudfront:CreateDistribution cognito-idp:CreateUserPool apigateway:POST lambda:CreateFunction dynamodb:CreateTable budgets:ModifyBudget \
+            --query "length(EvaluationResults[?EvalDecision!='allowed'])" --output text)" ||
+            { echo 'Permission simulation could not be completed.'; exit 1; }
+          [[ "$denied" == "0" ]] || { echo 'At least one listed action was not allowed by simulation.'; exit 1; }
+          echo 'Seven listed operations allowed by IAM simulation; service and resource gates not tested.'
