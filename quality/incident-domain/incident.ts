@@ -11,10 +11,10 @@ const catalog = {
 } as const;
 type Code = keyof typeof catalog;
 type Severity = 'warning' | 'error';
-type Source = 'browser' | 'lambda';
-type Receipt = 'invalid' | 'throttled' | 'duplicate' | 'conflict' | 'recorded' | 'saturated';
-type Signal = Readonly<{code: Code; severity: Severity}>;
-type Group = {
+export type Source = 'browser' | 'lambda';
+export type Receipt = 'invalid' | 'throttled' | 'duplicate' | 'conflict' | 'recorded' | 'saturated';
+export type Signal = Readonly<{code: Code; severity: Severity}>;
+export type Group = {
   correlationId: string;
   signal: Signal;
   seen: number;
@@ -24,9 +24,9 @@ export const LIMITS = Object.freeze({
   bytes: 2048, browserPerMinute: 60, lambdaPerMinute: 60,
   totalPerMinute: 90, aggregate: 256, fingerprints: 8,
 });
-const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+export const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-function parse(body: unknown): Signal | undefined {
+export function parse(body: unknown): Signal | undefined {
   if (typeof body !== 'string' || body.length > LIMITS.bytes ||
       Buffer.byteLength(body, 'utf8') > LIMITS.bytes) return;
   try {
@@ -41,7 +41,7 @@ function parse(body: unknown): Signal | undefined {
   } catch { return; }
 }
 
-function envelope(fingerprint: string, group: Group) {
+export function envelope(fingerprint: string, group: Group) {
   const {code, severity} = group.signal;
   const confidence = group.backendObserved ? 'server-observed' : 'client-reported';
   // No interpolation of raw data, including event IDs or client-provided strings.
