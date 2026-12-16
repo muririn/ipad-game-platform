@@ -29,3 +29,5 @@
 
 
 初回リリースの順序は[オペレーター判定票](FIRST_RELEASE_EVIDENCE.md)を参照。
+
+既存の短期プロファイルで対象を絞る[非公開の読み取り手順](OWNER_READ_ONLY_HANDOFF.md)も参照。
