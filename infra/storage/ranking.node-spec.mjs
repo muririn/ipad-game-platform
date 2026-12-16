@@ -22,7 +22,7 @@ test('Data keeps its identity unless the caller explicitly chooses a fresh insta
   assert.equal(Object.hasOwn(legacy.table, 'TableName'), false);
   assert.equal(fresh.name, 'ipad-game-app-storage');
   assert.equal(fresh.table.TableName, 'ipad-game-data');
-  assert.deepEqual(fresh.table, {...legacy.table, TableName:'ipad-game-data'});
+  assert.deepEqual(fresh.table, {...legacy.table, TableName:'ipad-game-data', Tags:[{Key:'Project',Value:'ipad-game'}]});
   assert.throws(() => makeStack(new App(), {freshProject:'false'}), TypeError);
 });
 test('sparse ranking index is additive and has independent rate ceilings', () => {
