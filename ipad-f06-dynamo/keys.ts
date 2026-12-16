@@ -7,9 +7,9 @@ export function gameKey(gameId: string, boardId: string): string {
   return `SCORE#G#${gameId}#B#${boardId}`;
 }
 
-export function runKey(id: string): {pk: string; sk: string} {
+export function runKey(id: string): {PK: string; SK: string} {
   if (!slug.test(id)) throw new RangeError('Invalid run ID');
-  return {pk: `SCORE#RUN#${id}`, sk: 'RUN'};
+  return {PK: `SCORE#RUN#${id}`, SK: 'RUN'};
 }
 
 export function ownerKey(ownerDigest: string): string {

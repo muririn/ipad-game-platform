@@ -1,43 +1,35 @@
-# F06 DynamoDB adapter design (offline, not deployed)
+# F06 DynamoDB adapter (offline, not deployed)
 
-This seam removes full-board scans while keeping the local score contract: server-issued run, bounded replay, exactly one accepted result, best per owner, top 20 and first accepted best wins ties. This directory contains a TypeScript storage adapter and tested key/ordering helpers. It builds DynamoDB document requests through an injected client port; tests use a fake and never import an AWS SDK or do network I/O.
+## Persisted contract
 
-## Items and access patterns
+The existing #23 base table is string **PK / SK** (uppercase). F05 defines a `SaveStore` port, not a deployed physical key schema. The scoring adapter uses reserved `SCORE#` key prefixes and does not rename or replace the base table.
 
-Use a table with string PK and SK. Use a server-selected board ID to isolate incompatible scoring changes or seasons; pin it when issuing the run. Rules updates can share a board only after deliberate compatibility review.
-
-| PK | SK | Private item fields |
+| PK | SK | Fields |
 | --- | --- | --- |
-| SCORE#RUN#runId | RUN | keyed owner digest, board, rules version, seed, expiresAtMs, purgeAtSec, optional accepted digest and receipt |
-| SCORE#G#game#B#board | META | fixed-width sequence; absence is treated as twenty-four zeroes |
-| same board | OWNER#keyedDigest | current best score and current rank SK |
-| same board | RANK#inverseScore#sequence | display name and score |
+| SCORE#RUN#runId | RUN | keyed owner digest, pinned rules/version/seed, expiry, purge timestamp, accepted receipt |
+| SCORE#G#game#B#board | META | fixed-width acceptance sequence |
+| same board | OWNER#keyedDigest | best score, RankPK, RankSK, public display name/score |
 
-Hash a canonical, unambiguous issuer and subject pair with a server-secret HMAC-SHA256; never expose keys or accept an owner from a client body. Keep the key stable across the leaderboard lifetime or perform an explicit migration. Ranks contain no owner key. Start via conditional Put (run must not exist). Persist the seed and dispatch by pinned rules version. Convert milliseconds to seconds for DynamoDB TTL. TTL is asynchronous cleanup only, not expiry enforcement; define receipt retention and treat expired retained receipts explicitly. Discard the full input replay after bounded validation, digest and scoring.
+Keep the owner item key stable. A first or improved best updates the owner item in the same three-action transaction as the run receipt and board sequence. A tied/worse result condition-checks the owner row without rewriting it. DynamoDB derives the old/new index entries; application IAM needs no DeleteItem, and no unbounded history is written. Accepted receipts remain authoritative on ambiguous retries. Rank order is inverse score ascending and then earliest sequence; keep one rules-compatible board per season/version policy.
 
-## Transaction and retry seam
+## Required additive infrastructure (not part of this patch)
 
-1. Strongly read the run; compare owner before returning any information. Canonicalize replay/display name and hash. If completed, return stored score for the same digest or reject a different digest. For an unfinished run, enforce service-clock expiry, validate/simulate from the pinned seed and rules, and compute the score.
-2. Strongly read META and the owner's best; build a transaction. Update run conditionally on owner/unchanged issued fields, unset acceptance, and expiresAtMs greater than the new sampled service time. Atomically update META from the observed sequence to its successor. Sequence serializes accepted finishes on this board. A deadline may pass during network transit after that sample; document expiry as a service acceptance check, not a database wall-clock assertion.
-3. On first/improved best, conditionally Put/Update OWNER only if absent/the observed pointer still matches; delete the old rank item if any and Put the new one (require it absent). On equal/worse score, retain the current rank and condition-check the owner pointer instead. Assign acceptance sequence to every successful finish, including non-improving ones. Never target one item twice in a transaction.
-4. After a timeout/unknown outcome or conditional conflict, strongly reread the run before rebuilding or returning. Same digest returns its receipt, different digest conflicts, otherwise retry from fresh reads with a small budget and jitter. Reuse an AWS ClientRequestToken only for byte-for-byte identical transaction parameters; a rebuilt transaction (new time/sequence, for example) needs a new token. Do not rely on AWS token retention for app idempotency.
-5. Read top 20 with a strongly consistent ascending base-table Query, PK equality, begins_with(SK, 'RANK#'), Limit 20. Do not FilterExpression the result; use a key condition. Return only projected display name and score plus generated ordinal position. No GSI lag or full scan. For a board larger than a launch-scale workload, benchmark the intentional hot META/board keys before expansion; changing the ordering model is a separate decision.
+Provide sparse GSI **ScoreRankingV1** with string HASH **RankPK**, string RANGE **RankSK**, and INCLUDE projection `displayName` and `publicScore`. Base and index key attributes are always projected by DynamoDB; the Query requests **only** displayName and publicScore, and the service adds ordinal rank without returning keys. Permit only Query on that index ARN and separately authorize the existing base-table reads/writes. No new DeleteItem, Scan, IAM, or CDK changes are in this patch. TTL cleanup of `purgeAtSec` requires independently authorized infrastructure; the adapter checks expiry itself.
 
-## Verification and integration remaining
+Before enabling ranking endpoints, use `await store.assertRankingReady(gameId, boardId)` against an authorized known board. An active empty index passes. An absent table/index or supported backfill error fails as `RANKING_UNAVAILABLE`; surface as 503 and keep the rollout off. Authentication, SDK/transport and configuration errors do not count as readiness. No Scan, base Query or unsafe fallback. Hold deployment for explicit GSI approval and a deployed ACTIVE check. Never deploy an adapter version that assumes this index before the index is ready.
 
-The mocked contract tests cover strong reads, conflicting transactions, timeout after commit, changed digest, distinct tokens for rebuilt writes, equal and competing scores, cutoff, invalid score and top-20 projection. The fake only models the expressions used here and is not proof they work against DynamoDB. Wire an AWS SDK v3 DocumentClient port into the server, map the existing bounded/canonical replay service to the verification callback and owner digest, and validate with DynamoDB Local or an explicitly approved test environment before production. Real SDK typing/expression execution, auth, IAM, table provisioning, rate limits, migrations, API hookup and deployment are not tested here.
+GSI reads are eventually consistent, so a completed score receipt remains authoritative even if the public ranking temporarily displays older information. There is no immediate-read guarantee. One ascending, bounded Query of at most 20 items, no fan-out or pagination to compensate. The index consumes one of the table's default 20 GSI slots and projected storage. A first best adds one GSI write; an improved best changes the index key and incurs an old-entry removal plus new-entry write. Equal/worse results and run/META writes need no index mutation. Account for these billable operations and the index read limit in the cost estimate; confirm resulting monthly costs and throttling settings through the approved infrastructure ticket. Monitor board/META contention ahead of scaling. [AWS GSI behavior and write costs](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/GSI.html) · [AWS quotas](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/ServiceQuotas.html).
 
-Verified with Node 24: `npm test` (two key-contract and five storage-contract tests).
-## AWS SDK adapter (local validation only)
+If lower-case or legacy standalone RANK rows are discovered in any live environment, stop and assess scope. This patch does not migrate, delete, backfill or dual-read older data. HTTP auth must derive the owner from verified claims and invoke bounded replay validation with the pinned seed/rules, not a client score.
 
-`sdk-document-port.ts` translates the existing storage port to the AWS SDK v3 document commands. It does not change the DynamoDB key schema, persisted run authority, transactional preconditions, receipt logic, nor the top-20 projection. Each request is bounded to 2 seconds. The default SDK client uses one SDK attempt so the store's own four-attempt transaction loop is not multiplied.
+## Deadline and verification
 
-Deployment composition (not installed or invoked here):
+The store uses a shared **4-second** wall-clock request budget across reads, transaction writes, recovery reads and backoff; the SDK uses a **2-second** cap per call and `maxAttempts: 1`. Deadline expiry aborts a running SDK request and yields a retryable failure. An abort cannot undo a write already accepted by DynamoDB. The identical run/digest retry checks its durable receipt before attempting a new write. Synchronous replay verification is separately input-bounded and must not dispatch a transaction after the monotonic budget expires.
+
+Deployment composition would reuse one SDK client per Lambda execution environment:
 ```ts
-const client = defaultScoreDocumentClient(); // default region/identity from the Lambda environment
-const store = new DynamoScoreStorage(sdkDocumentPort(client), scoreTableName);
+const store = new DynamoScoreStorage(sdkDocumentPort(defaultScoreDocumentClient()), scoreTableName);
+await store.assertRankingReady(gameId, boardId); // deployment readiness check, not a per-request extra read
 ```
 
-Reuse the client per Lambda execution environment. The HTTP handler must still establish ownership from authenticated claims, validate and bound the replay, and call the stored rules version. This adapter does not provision a table, add IAM rights, or accept end-user credentials.
-
-From the repository root with Node.js 24: `npm ci && npm run typecheck && npm test`. The standalone backend fixture suite is `npm --prefix ipad-f06-dynamo test` after installing the root dependencies. The SDK tests use an in-process request handler (no socket, AWS account, or credentials required) to inspect the actual marshalled wire payload and inject a DynamoDB cancellation envelope. Actual DynamoDB behavior and Lambda deployment are not verified by this stub. [SDK document client docs](https://docs.aws.amazon.com/sdk-for-javascript/v3/developer-guide/migrate-dynamodb-doc-client.html).
+From the repository root with Node.js 24: `npm ci && npm run lint && npm run typecheck && npm test && npm run build`. Backend fixtures: `npm --prefix ipad-f06-dynamo test`. Tests exercise deterministic sorting/projection, stable owner improvement without deletion, trusted receipts/races, missing-index fail-closed readiness, actual SDK wire marshalling and deadline signal propagation through an in-process stub. No AWS credentials, network socket, deployed Lambda, or live DynamoDB schema were used.

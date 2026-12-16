@@ -8,7 +8,7 @@ const other = 'b'.repeat(64);
 const digest = 'c'.repeat(64);
 const code = code => ({name: 'StorageError', code});
 const named = name => Object.assign(new Error(name), {name});
-const rowId = ({pk, sk}) => JSON.stringify([pk, sk]);
+const rowId = ({PK, SK}) => JSON.stringify([PK, SK]);
 
 class Fake {
   rows = new Map(); transactions = []; ambiguous = false;
@@ -17,7 +17,7 @@ class Fake {
     return {Item: globalThis.structuredClone(this.rows.get(rowId(command.Key)))};
   }
   async put(cmd) {
-    assert.equal(cmd.ConditionExpression, 'attribute_not_exists(pk)');
+    assert.equal(cmd.ConditionExpression, 'attribute_not_exists(PK)');
     const key = rowId(cmd.Item);
     if (this.rows.has(key)) throw named('ConditionalCheckFailedException');
     this.rows.set(key, globalThis.structuredClone(cmd.Item));
@@ -31,10 +31,9 @@ class Fake {
       const vals = req.ExpressionAttributeValues;
       const cond = req.ConditionExpression;
       const accepted =
-        cond === 'attribute_not_exists(pk)' ? !row :
-        cond === 'attribute_exists(pk)' ? !!row :
+        cond === 'attribute_not_exists(PK)' ? !row :
         cond === 'seqNum = :current' ? row?.seqNum === vals[':current'] :
-        cond === 'rankSk = :old' ? row?.rankSk === vals[':old'] :
+        cond === 'RankSK = :old' ? row?.RankSK === vals[':old'] :
         cond === 'ownerDigest = :owner AND expiresAtMs = :expiry AND expiresAtMs > :now AND attribute_not_exists(receiptDigest)' ?
           row?.ownerDigest === vals[':owner'] && row.expiresAtMs === vals[':expiry'] &&
           row.expiresAtMs > vals[':now'] && row.receiptDigest === undefined :
@@ -45,7 +44,7 @@ class Fake {
     assert.equal(new Set(writes.map(w => w.key)).size, writes.length);
     for (const {key, op, row, vals, item} of writes) {
       if (op === 'Put') this.rows.set(key, globalThis.structuredClone(item));
-      if (op === 'Delete') this.rows.delete(key);
+      assert.notEqual(op, 'Delete');
       if (op === 'Update') this.rows.set(key, {...row, receiptDigest: vals[':digest'], receiptScore: vals[':score']});
     }
     if (this.ambiguous) {
@@ -54,15 +53,16 @@ class Fake {
     }
   }
   async query(cmd) {
-    assert.equal(cmd.ConsistentRead, true);
+    assert.equal(cmd.ConsistentRead, false);
+    assert.equal(cmd.IndexName, 'ScoreRankingV1');
     assert.equal(cmd.ScanIndexForward, true);
-    assert.equal(cmd.Limit, 20);
-    assert.equal(cmd.KeyConditionExpression, 'pk = :board AND begins_with(sk, :prefix)');
+    assert.ok([1, 20].includes(cmd.Limit));
+    assert.equal(cmd.KeyConditionExpression, 'RankPK = :board AND begins_with(RankSK, :prefix)');
     assert.equal(cmd.ProjectionExpression, 'displayName, publicScore');
     return {Items: [...this.rows.values()]
-      .filter(r => r.pk === cmd.ExpressionAttributeValues[':board'] && r.sk.startsWith(cmd.ExpressionAttributeValues[':prefix']))
-      .sort((a, b) => Buffer.compare(Buffer.from(a.sk), Buffer.from(b.sk)))
-      .slice(0, cmd.Limit)};
+      .filter(r => r.RankPK === cmd.ExpressionAttributeValues[':board'] && r.RankSK.startsWith(cmd.ExpressionAttributeValues[':prefix']))
+      .sort((a, b) => Buffer.compare(Buffer.from(a.RankSK), Buffer.from(b.RankSK)))
+      .slice(0, cmd.Limit).map(({displayName, publicScore}) => ({displayName, publicScore}))};
   }
 }
 
@@ -103,6 +103,8 @@ test('races synchronize retries, preserve ties, compare personal bests and isola
   await issue('upgrade'); await issue('alternative'); await issue('other-board', owner, 's2');
   await Promise.all([finish('upgrade', 70), finish('alternative', 65), finish('other-board', 900)]);
   await issue('equal'); await finish('equal', 70);
+  assert.ok(fake.transactions.every(t => t.TransactItems.length === 3 && t.TransactItems.every(action => !action.Delete)));
+  assert.equal([...fake.rows.values()].filter(row => row.RankPK?.endsWith('#s1')).length, 2);
   assert.ok(fake.transactions.at(-1).TransactItems.some(t => t.ConditionCheck));
   assert.deepEqual(await rank(), [{rank: 1, displayName: 'upgrade', score: 70}, {rank: 2, displayName: 'two', score: 20}]);
   assert.deepEqual(await storage.top20('breakout', 's2'), [{rank: 1, displayName: 'other-board', score: 900}]);
@@ -147,4 +149,38 @@ test('queries exactly the top 20; invalid verification cannot write a score', as
   assert.equal(entries.length, 20);
   assert.deepEqual(entries[0], {rank: 1, displayName: 'Player22', score: 22});
   assert.deepEqual(entries[19], {rank: 20, displayName: 'Player3', score: 3});
+});
+
+test('readiness rejects a missing index without falling back or disturbing base data', async () => {
+  const {fake, storage, issue, finish} = fixture();
+  await storage.assertRankingReady('breakout', 's1');
+  await issue('one');
+  await finish('one', 25);
+  let queryCalls = 0;
+  fake.query = async input => {
+    queryCalls++;
+    assert.equal(input.IndexName, 'ScoreRankingV1');
+    throw Object.assign(new Error('The table does not have the specified index: ScoreRankingV1'), {name: 'ValidationException'});
+  };
+  await assert.rejects(storage.assertRankingReady('breakout', 's1'), code('RANKING_UNAVAILABLE'));
+  await assert.rejects(storage.top20('breakout', 's1'), code('RANKING_UNAVAILABLE'));
+  assert.equal(queryCalls, 2);
+  assert.deepEqual(await finish('one', 25), {score: 25});
+  assert.equal(fake.transactions.length, 1);
+});
+
+test('one deadline covers a stalled transaction and prevents another write attempt', async () => {
+  const fake = new Fake();
+  const storage = new DynamoScoreStorage(fake, 'game-table', () => 1_000, async () => {}, 20);
+  await storage.issue({id: 'stall', gameId: 'breakout', boardId: 's1', rulesVersion: 'v2', seed: 71, expiresAtMs: 3_000}, owner);
+  let signal;
+  fake.transactWrite = (_input, abortSignal) => {
+    signal = abortSignal;
+    return new Promise((_resolve, reject) => {
+      abortSignal.addEventListener('abort', () => reject(abortSignal.reason), {once: true});
+    });
+  };
+  await assert.rejects(storage.finish('stall', owner, digest, 'Name', () => 50), code('RETRY_LATER'));
+  assert(signal.aborted);
+  assert.equal(fake.transactions.length, 0);
 });

@@ -21,7 +21,7 @@ test('rank range orders extreme scores and tied finishes in DynamoDB byte order'
 
 test('separates key namespaces and rejects ambiguous or out-of-range data', () => {
   assert.notEqual(gameKey('ab', 'a'), gameKey('a', 'ba'));
-  assert.notEqual(runKey('abc').pk, gameKey('abc', 'season1'));
+  assert.notEqual(runKey('abc').PK, gameKey('abc', 'season1'));
   assert.match(ownerKey('a'.repeat(64)), /^OWNER#[a-f0-9]{64}$/);
   assert.throws(() => gameKey('AB#C', '1'), RangeError);
   assert.throws(() => ownerKey('raw-subject'), RangeError);

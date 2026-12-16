@@ -17,10 +17,13 @@ function scalarItem(value: Record<string, unknown>): ScalarItem {
 
 /** SDK boundary only; the durable score store owns conditions, consistency, and retry policy. */
 export function sdkDocumentPort(client: DynamoDBDocumentClient): DocumentPort {
-  async function bounded<T>(run: (signal: AbortSignal) => Promise<T>): Promise<T> {
-    const signal = AbortSignal.timeout(operationTimeoutMs);
+  async function bounded<T>(parent: AbortSignal | undefined, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    const local = AbortSignal.timeout(operationTimeoutMs);
+    const signal = parent ? AbortSignal.any([parent, local]) : local;
+    signal.throwIfAborted();
     try { return await run(signal); } catch (error) {
-      if (!signal.aborted) throw error;
+      parent?.throwIfAborted();
+      if (!local.aborted) throw error;
       const timedOut = new Error('DynamoDB score operation timed out', {cause: error});
       timedOut.name = 'TimeoutError';
       throw timedOut;
@@ -28,18 +31,18 @@ export function sdkDocumentPort(client: DynamoDBDocumentClient): DocumentPort {
   }
 
   return {
-    async get(input) {
-      const {Item} = await bounded((abortSignal) => client.send(new GetCommand(input), {abortSignal}));
+    async get(input, signal) {
+      const {Item} = await bounded(signal, (abortSignal) => client.send(new GetCommand(input), {abortSignal}));
       return Item === undefined ? {} : {Item: scalarItem(Item)};
     },
-    put(input) {
-      return bounded((abortSignal) => client.send(new PutCommand(input), {abortSignal}));
+    put(input, signal) {
+      return bounded(signal, (abortSignal) => client.send(new PutCommand(input), {abortSignal}));
     },
-    transactWrite(input) {
-      return bounded((abortSignal) => client.send(new TransactWriteCommand(input), {abortSignal}));
+    transactWrite(input, signal) {
+      return bounded(signal, (abortSignal) => client.send(new TransactWriteCommand(input), {abortSignal}));
     },
-    async query(input) {
-      const {Items} = await bounded((abortSignal) => client.send(new QueryCommand(input), {abortSignal}));
+    async query(input, signal) {
+      const {Items} = await bounded(signal, (abortSignal) => client.send(new QueryCommand(input), {abortSignal}));
       return Items === undefined ? {} : {Items: Items.map(scalarItem)};
     },
   };
