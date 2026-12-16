@@ -1,0 +1,140 @@
+import { Buffer } from "node:buffer";
+import { App, ArnFormat, BootstraplessSynthesizer, CfnOutput, RemovalPolicy, Stack, Tags } from 'aws-cdk-lib';
+import { CfnManagedPolicy, CfnRole } from 'aws-cdk-lib/aws-iam';
+import { CfnAlias, CfnFunction, CfnVersion } from 'aws-cdk-lib/aws-lambda';
+import { CfnLogGroup } from 'aws-cdk-lib/aws-logs';
+import { createHash } from 'node:crypto';
+import { GameAuth } from '../auth/gateway.mjs';
+
+const region = 'ap-northeast-1';
+const table = 'ipad-game-data';
+const functionName = 'ipad-game-platform-live-api';
+const rolePath = '/ipad-game/protected-runtime/';
+const logGroupName = '/aws/lambda/' + functionName;
+const assetKeyBase = 'releases/runtime/sha256/';
+const fixtureFlag = 'SYNTH_ONLY';
+const fixtureProof = 'SYNTHETIC_EMPTY_SCORE_TABLE';
+const secretFixture = 'arn:aws:secretsmanager:ap-northeast-1:111111111111:secret:ipad-game/score-owner-Ab12Cd';
+const ddbBase = ['dynamodb:GetItem','dynamodb:PutItem','dynamodb:UpdateItem'];
+const logWrites = ['logs:CreateLogStream','logs:PutLogEvents'];
+
+function requireLiteral(input, pattern, wrong) {
+  if (typeof input !== 'string' || !pattern.test(input)) throw new Error(wrong);
+  return input;
+}
+
+function validate(options) {
+  const { account, appOrigin, domainPrefix, ownerMode, opaquePreflight, secretArn, artifact, mode } = options;
+  if (mode !== fixtureFlag) throw new Error('HOLD: this stack candidate is synth-only until the owner identity mode and protected rollout are approved');
+  requireLiteral(account, /^[0-9]{12}$/, 'Explicit target account required');
+  // .invalid is intentionally the only fixture domain accepted here.
+  requireLiteral(appOrigin, /^https:\/\/[a-z][a-z0-9-]{1,48}\.example\.invalid$/, 'Use a non-routable synth-only app origin fixture');
+  if (account !== '111111111111') throw new Error('Synth-only fixture account required');
+  if (ownerMode === 'opaque-greenfield') {
+    if (opaquePreflight !== fixtureProof || secretArn !== undefined) {
+      throw new Error('Opaque mapping requires explicit empty-score synthetic evidence and no secret reference');
+    }
+  } else if (ownerMode === 'hmac-reference') {
+    if (opaquePreflight !== undefined) throw new Error('HMAC reference mode does not take a greenfield proof');
+    requireLiteral(secretArn, /^arn:aws:secretsmanager:ap-northeast-1:111111111111:secret:ipad-game\/score-owner-[A-Za-z0-9]{6}$/, 'Expected exact fixed-name, suffix-qualified Secrets Manager ARN fixture');
+  } else {
+    throw new Error('Explicit owner mode required; no HMAC-to-opaque fallback');
+  }
+  if (typeof artifact !== 'object' || !artifact || Array.isArray(artifact)) throw new Error('Pinned ZIP descriptor required');
+  const {bucket, objectVersion, sha256} = artifact;
+  if (bucket !== 'ipad-game-lambda-artifacts-' + account + '-' + region ||
+      typeof objectVersion !== 'string' || !/^[A-Za-z0-9._+/-]{1,1024}$/.test(objectVersion) || objectVersion === 'null') {
+    throw new Error('Expected private release bucket and immutable non-null object version');
+  }
+  requireLiteral(sha256, /^[0-9a-f]{64}$/, 'Pinned SHA-256 for exact ZIP required');
+  return { account, appOrigin, domainPrefix, ownerMode, secretArn, artifact: {bucket, objectVersion, sha256} };
+}
+
+export function makeRuntimeCandidate(app, options) {
+  const {account,appOrigin,domainPrefix,ownerMode,secretArn,artifact} = validate(options);
+  const stack = new Stack(app,'IpadGameRuntimeCandidate',{
+    env:{account,region}, synthesizer:new BootstraplessSynthesizer(),
+    description:'SYNTH ONLY fixture for the proposed Tokyo iPad game runtime; not release authorization',
+  });
+  Tags.of(stack).add('Project','ipad-game');
+  const auth = new GameAuth(stack,'GameAuth',{appOrigin,domainPrefix});
+  const logGroup = new CfnLogGroup(stack,'Logs',{logGroupName, retentionInDays:14});
+  logGroup.applyRemovalPolicy(RemovalPolicy.RETAIN);
+
+  const baseTable = stack.formatArn({partition:'aws',service:'dynamodb',resource:'table',resourceName:table});
+  const rankIndex = baseTable + '/index/ScoreRankingV1';
+  const streams = stack.formatArn({
+    partition:'aws',service:'logs', resource:'log-group', resourceName:logGroupName + ':log-stream:*',
+    arnFormat:ArnFormat.COLON_RESOURCE_NAME,
+  });
+  const exact = [
+    [ddbBase,baseTable],
+    [['dynamodb:Query'],rankIndex],
+    [logWrites,streams],
+    ...(ownerMode === 'hmac-reference' ? [[['secretsmanager:GetSecretValue'],secretArn]] : []),
+  ];
+  const allow = exact.map(([Action,Resource])=>({Effect:'Allow',Action,Resource}));
+  // Opaque mode uses the named, pre-existing bootstrap boundary; it is never modified here.
+  const ownerBoundary = ownerMode === 'hmac-reference' ? new CfnManagedPolicy(stack,'ExecutionBoundary',{
+    path:rolePath, managedPolicyName:'ipad-game-platform-runtime-boundary',
+    policyDocument:{Version:'2012-10-17', Statement:[
+      ...allow,
+      {Effect:'Deny',NotAction:exact.flatMap(([actions])=>actions),Resource:'*'},
+      ...exact.map(([Action,NotResource])=>({Effect:'Deny',Action,NotResource})),
+    ]},
+  }) : undefined;
+  const bootstrapBoundary = 'arn:aws:iam::' + account + ':policy/ipad-game-runtime-boundary';
+  const role = new CfnRole(stack,'ExecutionRole',{
+    path:rolePath, roleName:'ipad-game-platform-live-api',
+    permissionsBoundary:ownerBoundary?.attrPolicyArn ?? bootstrapBoundary,
+    assumeRolePolicyDocument:{
+      Version:'2012-10-17',
+      Statement:[{Effect:'Allow',Principal:{Service:'lambda.amazonaws.com'},Action:'sts:AssumeRole'}],
+    },
+    policies:[{policyName:'ExactRuntimeDataAndLogs',
+      policyDocument:{Version:'2012-10-17',Statement:allow}}],
+  });
+
+  const handler = new CfnFunction(stack,'Function',{
+    functionName,
+    code:{s3Bucket:artifact.bucket,s3Key:assetKeyBase + artifact.sha256 + '/lambda.zip',s3ObjectVersion:artifact.objectVersion},
+    runtime:'nodejs24.x', handler:'index.handler', architectures:['arm64'],
+    memorySize:256, timeout:7, reservedConcurrentExecutions:4,
+    role:role.attrArn,
+    loggingConfig:{logFormat:'JSON',applicationLogLevel:'WARN',systemLogLevel:'WARN',logGroup:logGroupName},
+    environment:{variables:{
+      ...auth.runtimeEnvironment, GAME_DATA_TABLE_NAME:table,
+      SCORE_OWNER_MODE:ownerMode,
+      ...(ownerMode === 'hmac-reference' ? {SCORE_OWNER_SECRET_ARN:secretArn} : {}),
+    }},
+  });
+  handler.addResourceDependency(logGroup);
+  // Version replacement on artifact/config fingerprint changes but never embeds secret material.
+  const stamp = createHash('sha256').update(JSON.stringify([artifact, appOrigin, domainPrefix, ownerMode, secretArn, 'runtime-config-r2'])).digest('hex');
+  const version = new CfnVersion(stack,'ReleaseVersion',{
+    functionName:handler.ref, codeSha256:Buffer.from(artifact.sha256,'hex').toString('base64'),
+    description:'Release bundle/config fingerprint ' + stamp,
+  });
+  version.applyRemovalPolicy(RemovalPolicy.RETAIN);
+  const alias = new CfnAlias(stack,'LiveAlias',{name:'live',functionName:handler.ref,functionVersion:version.attrVersion});
+  const api = auth.bindGameApi(alias.attrAliasArn);
+  new CfnOutput(stack,'ApiOrigin',{value:api.apiEndpoint});
+  return stack;
+}
+
+// No credentials, SDK networking, asset publishing, lookups, or deployment.
+export function synthOfflineFixture(outputDir, ownerMode) {
+  const app = new App({outdir:outputDir});
+  const artifact = {
+    bucket:'ipad-game-lambda-artifacts-111111111111-ap-northeast-1',
+    objectVersion:'SynthOnlyFixture',
+    sha256:createHash('sha256').update('synthetic-zip-descriptor-not-a-deployable-file').digest('hex'),
+  };
+  makeRuntimeCandidate(app,{
+    mode:fixtureFlag, account:'111111111111', appOrigin:'https://release.example.invalid',
+    domainPrefix:'fixture-ipad-auth', ownerMode,
+    ...(ownerMode === 'opaque-greenfield' ? {opaquePreflight:fixtureProof} : {secretArn:secretFixture}),
+    artifact,
+  });
+  return app.synth().getStackArtifact('IpadGameRuntimeCandidate').template;
+}
