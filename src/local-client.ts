@@ -6,25 +6,41 @@ export type LocalSave = Readonly<{revision: number; payload: unknown}>;
 export const localApiEnabled = import.meta.env.DEV;
 const base = '/api/games/' + BREAKOUT_GAME_ID;
 
-async function send<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+export const LOCAL_API_TIMEOUT_MS = 8_000;
+
+async function send<T>(path: string, method = 'GET', serialized?: string): Promise<T> {
   if (!localApiEnabled) throw new Error('LOCAL_API_DISABLED');
-  const response = await fetch(path, {
-    method, cache: 'no-store', credentials: 'omit',
-    ...(body === undefined ? {} : {headers: {'Content-Type':'application/json'}, body: JSON.stringify(body)}),
-  });
-  if (!response.ok) {
-    const payload = await response.json().catch(() => ({})) as {code?: string};
-    throw new Error(payload.code ?? `HTTP_${response.status}`);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), LOCAL_API_TIMEOUT_MS);
+  try {
+    const response = await fetch(path, {
+      method, cache: 'no-store', credentials: 'omit', signal: controller.signal,
+      ...(serialized === undefined ? {} : {headers: {'Content-Type':'application/json'}, body: serialized}),
+    });
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({})) as {code?: string};
+      throw new Error(payload.code ?? `HTTP_${response.status}`);
+    }
+    return await response.json() as T;
+  } catch (error) {
+    if (controller.signal.aborted) throw new Error('API_TIMEOUT', {cause: error});
+    throw error;
+  } finally {
+    clearTimeout(timeout);
   }
-  return response.json() as Promise<T>;
+}
+
+export type SaveAttempt = Readonly<{serialized: string}>;
+export function createSaveAttempt(expectedRevision: number, requestId: string, payload: unknown): SaveAttempt {
+  return Object.freeze({serialized: JSON.stringify({expectedRevision, requestId, payload})});
 }
 
 export const startRun = () => send<LocalRun>(base + '/runs', 'POST');
 export const getSave = () => send<LocalSave | null>(base + '/save');
-export const putSave = (expectedRevision: number, requestId: string, payload: unknown) =>
-  send<LocalSave>(base + '/save', 'PUT', {expectedRevision, requestId, payload});
+export const putSave = (attempt: SaveAttempt) =>
+  send<LocalSave>(base + '/save', 'PUT', attempt.serialized);
 export const finishRun = (runId: string, replay: BreakoutReplay) =>
-  send<{score: number}>('/api/runs/' + encodeURIComponent(runId) + '/finish', 'POST', {replay, displayName: 'ローカルプレイヤー'});
+  send<{score: number}>('/api/runs/' + encodeURIComponent(runId) + '/finish', 'POST', JSON.stringify({replay, displayName: 'ローカルプレイヤー'}));
 export const getRanking = () => send<RankEntry[]>(base + '/ranking');
 
 // Save compact replay data, not authoritative state. Five ASCII characters per

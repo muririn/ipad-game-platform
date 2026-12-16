@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent, type KeyboardEvent } from 'react';
 import { BOARD, MAX_INPUTS, encodeTarget, initialState, step, verifyReplay, type BreakoutReplay, type BreakoutState } from './breakout-rules';
 import { boardTarget, emptyClock, frameBudget } from './breakout-clock';
-import { decodeCheckpoint, encodeCheckpoint, finishRun, getRanking, getSave, localApiEnabled, putSave, startRun, type LocalRun, type RankEntry } from './local-client';
+import { createSaveAttempt, decodeCheckpoint, encodeCheckpoint, finishRun, getRanking, getSave, localApiEnabled, putSave, startRun, type LocalRun, type RankEntry, type SaveAttempt } from './local-client';
 
 type ReplayInput = BreakoutReplay['inputs'][number];
 type View = {score: number; lives: number; status: BreakoutState['status']; paused: boolean};
@@ -33,6 +33,13 @@ export function Breakout() {
   const active = useRef<LocalRun | null>(null);
   const revision = useRef(0);
   const pending = useRef(false);
+  const unacknowledged = useRef<SaveAttempt | null>(null);
+  const [saveRetry, setSaveRetry] = useState(false);
+
+  function clearSaveRetry() {
+    unacknowledged.current = null;
+    setSaveRetry(false);
+  }
 
   async function withApi(work: () => Promise<void>) {
     if (pending.current) return;
@@ -41,6 +48,8 @@ export function Breakout() {
     try { await work(); } catch (error) {
       const code = error instanceof Error ? error.message : '';
       setNetwork(code === 'CONFLICT' ? '別画面で保存が更新されました。保存を復元してからやり直してください。' :
+        code === 'API_TIMEOUT' ? '通信の応答がありません。もう一度お試しください。' :
+        code === 'SAVE_UNCONFIRMED' ? '保存結果を確認できません。前回と同じ内容で再試行できます。' :
         code === 'RUN_EXPIRED' ? 'スコア受付期限を過ぎました。' : 'ローカルAPIで操作を完了できませんでした。');
     } finally { pending.current = false; setBusy(false); }
   }
@@ -51,6 +60,7 @@ export function Breakout() {
   }
 
   function begin(seed: number, run: LocalRun | null) {
+    clearSaveRetry();
     active.current = run;
     sim.current = {state: initialState(seed), seed, clock: emptyClock(), target: 0, used: 0, replay: [], paused: document.hidden};
     setStarted(true); setReceipt(null); setSubmitted(false); sync();
@@ -73,7 +83,7 @@ export function Breakout() {
   }
 
   function togglePause() {
-    if (document.hidden || sim.current.state.status !== 'playing') return;
+    if (document.hidden || unacknowledged.current || sim.current.state.status !== 'playing') return;
     sim.current.paused = !sim.current.paused;
     sim.current.clock = emptyClock();
     sync();
@@ -85,10 +95,25 @@ export function Breakout() {
     if (!run || current.state.status !== 'playing') return;
     void withApi(async () => {
       current.paused = true; current.clock = emptyClock(); sync();
-      const snapshot = {frames: current.state.frame, inputs: current.replay};
-      const save = await putSave(revision.current, crypto.randomUUID(), encodeCheckpoint(run, snapshot));
-      revision.current = save.revision;
-      setNetwork('サーバープロセスに保存しました。再開を押すと続けられます。');
+      const attempt = unacknowledged.current ?? createSaveAttempt(
+        revision.current, crypto.randomUUID(),
+        encodeCheckpoint(run, {frames: current.state.frame, inputs: current.replay}),
+      );
+      unacknowledged.current = attempt;
+      try {
+        const save = await putSave(attempt);
+        revision.current = save.revision;
+        clearSaveRetry();
+        setNetwork('サーバープロセスに保存しました。再開を押すと続けられます。');
+      } catch (error) {
+        const code = error instanceof Error ? error.message : '';
+        if (['CONFLICT', 'BAD_REQUEST', 'IDEMPOTENCY_MISMATCH'].includes(code)) {
+          clearSaveRetry();
+          throw error;
+        }
+        setSaveRetry(true);
+        throw new Error('SAVE_UNCONFIRMED', {cause: error});
+      }
     });
   }
 
@@ -100,6 +125,7 @@ export function Breakout() {
       if (!checkpoint) { setNetwork('この保存は期限切れ、または読み込めない形式です。'); return; }
       const {state, run, inputs} = checkpoint;
       const used = inputs.at(-1)?.buttons ?? 0;
+      clearSaveRetry();
       active.current = run; revision.current = record.revision;
       sim.current = {state, seed: run.seed, clock: emptyClock(), target: used, used, replay: inputs, paused: true};
       draw(canvas.current, state);
@@ -114,6 +140,10 @@ export function Breakout() {
     void withApi(async () => {
       const accepted = await finishRun(run.runId, {frames: current.state.frame, inputs: current.replay});
       setReceipt(accepted.score); setSubmitted(true);
+      if (accepted.score !== current.state.score) {
+        setNetwork('画面の得点とサーバーの再計算結果が一致しません。記録にはサーバーの得点が使われます。');
+        return;
+      }
       setRanking(await getRanking());
       setNetwork('サーバーでスコアを再計算し、順位表を更新しました。');
     });
@@ -179,7 +209,7 @@ export function Breakout() {
 
   return <section aria-label="ブロック崩し">
     <button type="button" onClick={newGame} disabled={busy}>{hasStarted ? '最初から' : 'プレイ開始'}</button>{' '}
-    <button type="button" onClick={togglePause} disabled={busy || !hasStarted || view.status !== 'playing'}>{view.paused ? '再開' : '一時停止'}</button>
+    <button type="button" onClick={togglePause} disabled={busy || saveRetry || !hasStarted || view.status !== 'playing'}>{view.paused ? '再開' : '一時停止'}</button>
     <p>スコア {view.score} / 残機 {view.lives}</p>
     <p role="status">{view.status === 'won' ? 'クリア' : view.status === 'lost' ? 'ゲーム終了' : view.paused ? '一時停止中' : 'プレイ中'}</p>
     <canvas ref={canvas} className="game-board" width={BOARD.width} height={BOARD.height} tabIndex={0}
@@ -195,7 +225,7 @@ export function Breakout() {
     <p>指でパドルを左右に動かします。画面を離れたら自動で停止し、タップで再開します。</p>
     {receipt !== null && <p>{localApiEnabled ? 'サーバー再計算スコア' : 'ローカル再計算スコア'}: {receipt}</p>}
     {localApiEnabled && <section aria-label="開発用サーバー">
-      <button type="button" onClick={saveGame} disabled={busy || !hasStarted || view.status !== 'playing'}>保存する</button>{' '}
+      <button type="button" onClick={saveGame} disabled={busy || !hasStarted || view.status !== 'playing'}>{saveRetry ? '前回の保存を再試行' : '保存する'}</button>{' '}
       <button type="button" onClick={resumeSave} disabled={busy}>保存を復元</button>{' '}
       <button type="button" onClick={submitResult} disabled={busy || view.status === 'playing' || submitted}>スコア登録</button>{' '}
       <button type="button" onClick={refreshRanking} disabled={busy}>順位表を取得</button>
