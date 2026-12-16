@@ -1,0 +1,368 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "iPad game developer OIDC bootstrap (roles and permissions boundary only; no expiration)",
+  "Parameters": {
+    "DevelopmentEnabled": {
+      "Type": "String",
+      "Default": "false",
+      "AllowedValues": [
+        "true",
+        "false"
+      ],
+      "Description": "Set true for development; set false only on the owner request. No time expiry."
+    }
+  },
+  "Conditions": {
+    "DevOn": {
+      "Fn::Equals": [
+        {
+          "Ref": "DevelopmentEnabled"
+        },
+        "true"
+      ]
+    }
+  },
+  "Resources": {
+    "RuntimeBoundary": {
+      "Type": "AWS::IAM::ManagedPolicy",
+      "Properties": {
+        "ManagedPolicyName": "ipad-game-runtime-boundary",
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Action": [
+                "dynamodb:GetItem",
+                "dynamodb:PutItem",
+                "dynamodb:UpdateItem",
+                "dynamodb:Query"
+              ],
+              "Resource": [
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:dynamodb:ap-northeast-1:${AWS::AccountId}:table/ipad-game-data"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:dynamodb:ap-northeast-1:${AWS::AccountId}:table/ipad-game-data/index/*"
+                }
+              ]
+            },
+            {
+              "Effect": "Allow",
+              "Action": [
+                "logs:CreateLogStream",
+                "logs:PutLogEvents"
+              ],
+              "Resource": {
+                "Fn::Sub": "arn:${AWS::Partition}:logs:ap-northeast-1:${AWS::AccountId}:log-group:/aws/lambda/ipad-game-*:log-stream:*"
+              }
+            },
+            {
+              "Effect": "Deny",
+              "NotAction": [
+                "dynamodb:GetItem",
+                "dynamodb:PutItem",
+                "dynamodb:UpdateItem",
+                "dynamodb:Query",
+                "logs:CreateLogStream",
+                "logs:PutLogEvents"
+              ],
+              "Resource": "*"
+            },
+            {
+              "Effect": "Deny",
+              "Action": [
+                "dynamodb:GetItem",
+                "dynamodb:PutItem",
+                "dynamodb:UpdateItem",
+                "dynamodb:Query"
+              ],
+              "NotResource": [
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:dynamodb:ap-northeast-1:${AWS::AccountId}:table/ipad-game-data"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:dynamodb:ap-northeast-1:${AWS::AccountId}:table/ipad-game-data/index/*"
+                }
+              ]
+            },
+            {
+              "Effect": "Deny",
+              "Action": [
+                "logs:CreateLogStream",
+                "logs:PutLogEvents"
+              ],
+              "NotResource": {
+                "Fn::Sub": "arn:${AWS::Partition}:logs:ap-northeast-1:${AWS::AccountId}:log-group:/aws/lambda/ipad-game-*:log-stream:*"
+              }
+            }
+          ]
+        }
+      }
+    },
+    "DeveloperRole": {
+      "Type": "AWS::IAM::Role",
+      "DependsOn": "RuntimeBoundary",
+      "Properties": {
+        "RoleName": "ipad-game-github-developer",
+        "MaxSessionDuration": 3600,
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": {
+                "Fn::If": [
+                  "DevOn",
+                  "Allow",
+                  "Deny"
+                ]
+              },
+              "Principal": {
+                "Federated": {
+                  "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com"
+                }
+              },
+              "Action": "sts:AssumeRoleWithWebIdentity",
+              "Condition": {
+                "StringEquals": {
+                  "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+                  "token.actions.githubusercontent.com:sub": "repo:muririn@51231871/ipad-game-platform@1499292716:ref:refs/heads/main"
+                }
+              }
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "IpadGameDeveloper",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": {
+                "Fn::If": [
+                  "DevOn",
+                  [
+                    {
+                      "Effect": "Allow",
+                      "Action": [
+                        "cloudformation:CreateChangeSet",
+                        "cloudformation:DescribeChangeSet",
+                        "cloudformation:ExecuteChangeSet",
+                        "cloudformation:DeleteChangeSet",
+                        "cloudformation:DescribeStacks",
+                        "cloudformation:DescribeStackEvents",
+                        "cloudformation:ListStackResources",
+                        "cloudformation:GetTemplateSummary",
+                        "cloudformation:GetTemplate"
+                      ],
+                      "Resource": [
+                        {
+                          "Fn::Sub": "arn:${AWS::Partition}:cloudformation:ap-northeast-1:${AWS::AccountId}:stack/ipad-game-app-storage/*"
+                        },
+                        {
+                          "Fn::Sub": "arn:${AWS::Partition}:cloudformation:ap-northeast-1:${AWS::AccountId}:stack/ipad-game-app-runtime/*"
+                        },
+                        {
+                          "Fn::Sub": "arn:${AWS::Partition}:cloudformation:ap-northeast-1:${AWS::AccountId}:stack/ipad-game-app-observability/*"
+                        }
+                      ]
+                    },
+                    {
+                      "Effect": "Allow",
+                      "Action": [
+                        "s3:CreateBucket",
+                        "s3:GetBucketLocation",
+                        "s3:GetBucketVersioning",
+                        "s3:GetEncryptionConfiguration",
+                        "s3:PutEncryptionConfiguration",
+                        "s3:GetBucketPublicAccessBlock",
+                        "s3:GetBucketOwnershipControls",
+                        "s3:GetLifecycleConfiguration",
+                        "s3:GetBucketTagging",
+                        "s3:PutBucketTagging",
+                        "s3:ListBucket"
+                      ],
+                      "Resource": {
+                        "Fn::Sub": "arn:${AWS::Partition}:s3:::ipad-game-web-${AWS::AccountId}-ap-northeast-1"
+                      }
+                    },
+                    {
+                      "Effect": "Allow",
+                      "Action": [
+                        "s3:PutObject",
+                        "s3:GetObject",
+                        "s3:GetObjectVersion"
+                      ],
+                      "Resource": [
+                        {
+                          "Fn::Sub": "arn:${AWS::Partition}:s3:::ipad-game-web-${AWS::AccountId}-ap-northeast-1/assets/*"
+                        },
+                        {
+                          "Fn::Sub": "arn:${AWS::Partition}:s3:::ipad-game-web-${AWS::AccountId}-ap-northeast-1/index.html"
+                        },
+                        {
+                          "Fn::Sub": "arn:${AWS::Partition}:s3:::ipad-game-web-${AWS::AccountId}-ap-northeast-1/sw.js"
+                        },
+                        {
+                          "Fn::Sub": "arn:${AWS::Partition}:s3:::ipad-game-web-${AWS::AccountId}-ap-northeast-1/manifest.webmanifest"
+                        },
+                        {
+                          "Fn::Sub": "arn:${AWS::Partition}:s3:::ipad-game-web-${AWS::AccountId}-ap-northeast-1/icon-180.png"
+                        },
+                        {
+                          "Fn::Sub": "arn:${AWS::Partition}:s3:::ipad-game-web-${AWS::AccountId}-ap-northeast-1/icon-192.png"
+                        },
+                        {
+                          "Fn::Sub": "arn:${AWS::Partition}:s3:::ipad-game-web-${AWS::AccountId}-ap-northeast-1/icon-512.png"
+                        }
+                      ],
+                      "Condition": {
+                        "StringEquals": {
+                          "aws:ResourceAccount": {
+                            "Ref": "AWS::AccountId"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "Effect": "Allow",
+                      "Action": [
+                        "dynamodb:CreateTable",
+                        "dynamodb:DescribeTable",
+                        "dynamodb:UpdateTable",
+                        "dynamodb:DescribeContinuousBackups",
+                        "dynamodb:DescribeTimeToLive",
+                        "dynamodb:ListTagsOfResource",
+                        "dynamodb:TagResource",
+                        "dynamodb:UntagResource"
+                      ],
+                      "Resource": {
+                        "Fn::Sub": "arn:${AWS::Partition}:dynamodb:ap-northeast-1:${AWS::AccountId}:table/ipad-game-data"
+                      }
+                    },
+                    {
+                      "Effect": "Allow",
+                      "Action": [
+                        "lambda:CreateFunction",
+                        "lambda:GetFunction",
+                        "lambda:GetFunctionConfiguration",
+                        "lambda:UpdateFunctionCode",
+                        "lambda:UpdateFunctionConfiguration",
+                        "lambda:PublishVersion",
+                        "lambda:ListVersionsByFunction",
+                        "lambda:CreateAlias",
+                        "lambda:UpdateAlias",
+                        "lambda:GetAlias",
+                        "lambda:ListAliases",
+                        "lambda:PutFunctionConcurrency",
+                        "lambda:GetFunctionConcurrency",
+                        "lambda:TagResource",
+                        "lambda:ListTags",
+                        "lambda:InvokeFunction"
+                      ],
+                      "Resource": [
+                        {
+                          "Fn::Sub": "arn:${AWS::Partition}:lambda:ap-northeast-1:${AWS::AccountId}:function:ipad-game-api"
+                        },
+                        {
+                          "Fn::Sub": "arn:${AWS::Partition}:lambda:ap-northeast-1:${AWS::AccountId}:function:ipad-game-api:*"
+                        },
+                        {
+                          "Fn::Sub": "arn:${AWS::Partition}:lambda:ap-northeast-1:${AWS::AccountId}:function:ipad-game-telemetry"
+                        },
+                        {
+                          "Fn::Sub": "arn:${AWS::Partition}:lambda:ap-northeast-1:${AWS::AccountId}:function:ipad-game-telemetry:*"
+                        }
+                      ]
+                    },
+                    {
+                      "Effect": "Allow",
+                      "Action": [
+                        "logs:CreateLogGroup",
+                        "logs:DescribeLogStreams",
+                        "logs:FilterLogEvents",
+                        "logs:TagResource",
+                        "logs:ListTagsForResource"
+                      ],
+                      "Resource": {
+                        "Fn::Sub": "arn:${AWS::Partition}:logs:ap-northeast-1:${AWS::AccountId}:log-group:/aws/lambda/ipad-game-*"
+                      }
+                    },
+                    {
+                      "Effect": "Allow",
+                      "Action": [
+                        "iam:CreateRole",
+                        "iam:PutRolePolicy",
+                        "iam:TagRole"
+                      ],
+                      "Resource": {
+                        "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/ipad-game/runtime/ipad-game-lambda-*"
+                      },
+                      "Condition": {
+                        "StringEquals": {
+                          "iam:PermissionsBoundary": {
+                            "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/ipad-game-runtime-boundary"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "Effect": "Allow",
+                      "Action": [
+                        "iam:GetRole",
+                        "iam:GetRolePolicy",
+                        "iam:ListRolePolicies"
+                      ],
+                      "Resource": {
+                        "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/ipad-game/runtime/ipad-game-lambda-*"
+                      }
+                    },
+                    {
+                      "Effect": "Allow",
+                      "Action": "iam:PassRole",
+                      "Resource": {
+                        "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/ipad-game/runtime/ipad-game-lambda-*"
+                      },
+                      "Condition": {
+                        "StringEquals": {
+                          "iam:PassedToService": "lambda.amazonaws.com"
+                        }
+                      }
+                    }
+                  ],
+                  [
+                    {
+                      "Effect": "Deny",
+                      "Action": "*",
+                      "Resource": "*"
+                    }
+                  ]
+                ]
+              }
+            }
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Project",
+            "Value": "ipad-game"
+          }
+        ]
+      }
+    }
+  },
+  "Outputs": {
+    "DeveloperRoleArn": {
+      "Value": {
+        "Fn::GetAtt": [
+          "DeveloperRole",
+          "Arn"
+        ]
+      }
+    },
+    "RuntimeBoundaryArn": {
+      "Value": {
+        "Ref": "RuntimeBoundary"
+      }
+    }
+  }
+}

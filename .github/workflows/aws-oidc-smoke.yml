@@ -1,0 +1,32 @@
+name: AWS OIDC smoke
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  smoke:
+    if: github.repository == 'muririn/ipad-game-platform' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      id-token: write
+    steps:
+      - name: Require the smoke role
+        env:
+          SMOKE_ROLE_ARN: ${{ secrets.AWS_OIDC_SMOKE_ROLE_ARN }}
+        run: |
+          if [ -z "$SMOKE_ROLE_ARN" ]; then
+            echo 'Missing AWS_OIDC_SMOKE_ROLE_ARN repository secret.' >&2
+            exit 1
+          fi
+      - name: Request short-lived OIDC credentials
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.AWS_OIDC_SMOKE_ROLE_ARN }}
+          aws-region: ap-northeast-1
+          audience: sts.amazonaws.com
+          role-duration-seconds: 900
+          role-session-name: ipad-game-smoke
+          unset-current-credentials: true
+          mask-aws-account-id: true
+      - name: Verify AWS identity without logging it
+        run: aws sts get-caller-identity --no-cli-pager >/dev/null
