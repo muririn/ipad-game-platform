@@ -1,3 +1,5 @@
+import process from 'node:process';
+import { log } from 'node:console';
 import {createHash} from 'node:crypto';
 import {mkdtempSync, mkdirSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -76,5 +78,5 @@ export function writeFirstStorageArtifact(dir) {
 if (process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).href) {
   if (process.argv.length!==3) throw new Error('Usage: node first-release.mjs <new output directory>');
   const m=writeFirstStorageArtifact(resolve(process.argv[2]));
-  console.log(m.stackName,m.region,m.templateSha256,'offline candidate only');
+  log(m.stackName,m.region,m.templateSha256,'offline candidate only');
 }
