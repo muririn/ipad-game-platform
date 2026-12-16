@@ -9,22 +9,37 @@ import { limits, parseFinishSubmission, ScoreError } from '../../ipad-f06/score-
 import { BREAKOUT_GAME_ID, breakoutScoreRules } from '../../src/breakout-rules.ts';
 import { createHandler, type RuntimeOptions } from './handler.ts';
 
+import { ScoreOwnerDirectory } from './score-owner-directory.ts';
+
 type ProductionConfig = Omit<RuntimeOptions, 'games'> & Readonly<{
   dataTable: string;
-  scoreOwnerKeyHex: string;
-}>;
+}> & (
+  | Readonly<{scoreOwnerMode?: 'hmac-v1'; scoreOwnerKeyHex: string}>
+  | Readonly<{scoreOwnerMode: 'opaque-greenfield'; scoreOwnerKeyHex?: never}>
+);
 const tablePattern = /^[A-Za-z0-9_.-]{3,255}$/;
 
 export function readProductionConfig(env: NodeJS.ProcessEnv): ProductionConfig {
-  return {
+  const base = {
     origin: env.APP_ORIGIN ?? '',
     issuer: env.COGNITO_ISSUER ?? '',
     clientId: env.COGNITO_CLIENT_ID ?? '',
     readScope: env.API_READ_SCOPE ?? '',
     writeScope: env.API_WRITE_SCOPE ?? '',
     dataTable: env.GAME_DATA_TABLE_NAME ?? '',
-    scoreOwnerKeyHex: env.SCORE_OWNER_KEY_HEX ?? '',
   };
+  const mode = env.SCORE_OWNER_MODE;
+  const key = env.SCORE_OWNER_KEY_HEX;
+  if (Object.keys(env).some(name => name.startsWith('SCORE_OWNER_') &&
+      name !== 'SCORE_OWNER_MODE' && name !== 'SCORE_OWNER_KEY_HEX')) {
+    throw new Error('Invalid production score owner configuration');
+  }
+  if (mode === 'opaque-greenfield' && key === undefined) return {...base, scoreOwnerMode: mode};
+  if ((mode === undefined || mode === 'hmac-v1') && typeof key === 'string' &&
+      /^[0-9a-f]{64}$/i.test(key) && !/^0+$/.test(key)) {
+    return {...base, scoreOwnerMode: 'hmac-v1', scoreOwnerKeyHex: key};
+  }
+  throw new Error('Invalid production score owner configuration');
 }
 
 /** Scope the two existing adapters' SDK sends without mutating the warm client or their timers. */
@@ -49,15 +64,23 @@ type ScoreOwnerResolver = (owner: string, signal: AbortSignal, create: boolean) 
 
 /** Only production adapters, scope from the HTTP authorizer and deterministic public game rules. */
 export function createProductionHandler(config: ProductionConfig, client: DynamoDBDocumentClient, resolveScoreOwner?: ScoreOwnerResolver) {
-  const {dataTable, scoreOwnerKeyHex, ...http} = config;
-  if (!tablePattern.test(dataTable) ||
-      !/^[0-9a-f]{64}$/i.test(scoreOwnerKeyHex) || /^0+$/.test(scoreOwnerKeyHex)) {
+  const {dataTable, scoreOwnerMode, scoreOwnerKeyHex, ...http} = config;
+  const opaque = scoreOwnerMode === 'opaque-greenfield';
+  if (!tablePattern.test(dataTable) || (opaque
+    ? scoreOwnerKeyHex !== undefined
+    : (scoreOwnerMode !== undefined && scoreOwnerMode !== 'hmac-v1') ||
+      typeof scoreOwnerKeyHex !== 'string' || !/^[0-9a-f]{64}$/i.test(scoreOwnerKeyHex) || /^0+$/.test(scoreOwnerKeyHex))) {
     throw new Error('Invalid production storage configuration');
   }
-  const secret = Buffer.from(scoreOwnerKeyHex, 'hex');
-  const ownerDigest = (owner: string) => createHmac('sha256', secret)
-    .update('score-owner-v1\0').update(http.issuer).update('\0').update(owner).digest('hex');
-  const findOwner: ScoreOwnerResolver = resolveScoreOwner ?? (async owner => ownerDigest(owner));
+  const defaultResolver: ScoreOwnerResolver = opaque ? async (owner, signal, create) => {
+    const directory = new ScoreOwnerDirectory(sdkDocumentPort(requestClient(client, signal)), dataTable, http.issuer);
+    return create ? directory.getOrCreate(owner, signal) : directory.lookup(owner, signal);
+  } : (() => {
+    const secret = Buffer.from(scoreOwnerKeyHex ?? '', 'hex');
+    return async (owner: string) => createHmac('sha256', secret)
+      .update('score-owner-v1\0').update(http.issuer).update('\0').update(owner).digest('hex');
+  })();
+  const findOwner: ScoreOwnerResolver = resolveScoreOwner ?? defaultResolver;
   const saves = (signal: AbortSignal) => new SaveService(new DynamoSaveStore(requestClient(client, signal), dataTable));
   const scores = (signal: AbortSignal) => new DynamoScoreStorage(sdkDocumentPort(requestClient(client, signal)), dataTable);
   const boardId = breakoutScoreRules.version;

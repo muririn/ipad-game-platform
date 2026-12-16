@@ -17,7 +17,7 @@ export class DirectoryUnavailable extends Error {
   constructor() { super('Score owner mapping unavailable'); this.name = 'DirectoryUnavailable'; }
 }
 
-/** Proposal only. Take owner exclusively from the verified API Gateway principal. */
+/** Take owner exclusively from the verified API Gateway principal. */
 export class ScoreOwnerDirectory {
   readonly #client: Port;
   readonly #table: string;

@@ -25,7 +25,10 @@ Required deployment configuration, with no defaults:
 | COGNITO_ISSUER, COGNITO_CLIENT_ID | Tokyo User Pool issuer and public app client ID |
 | API_READ_SCOPE, API_WRITE_SCOPE | Distinct configured access-token scopes |
 | GAME_DATA_TABLE_NAME | Shared Save/Score uppercase PK/SK table with ScoreRankingV1 GSI |
-| SCORE_OWNER_KEY_HEX | Stable randomly generated 32-byte HMAC key in 64 hex digits, provided via an approved private deployment secret mechanism |
+| SCORE_OWNER_MODE | Explicit `opaque-greenfield` only on a verified new namespace; legacy keyed runtime accepts `hmac-v1` or no mode. Mixed or unimplemented modes fail closed. |
+| SCORE_OWNER_KEY_HEX | Legacy mode only: stable randomly generated 32-byte HMAC key in 64 hex digits, provided via an approved private deployment secret mechanism |
+
+Opaque mode must have no key or secret reference. It uses a private consistent-read DynamoDB directory; authenticated run start can create a mapping and finish only looks it up. No implicit conversion of existing scores.
 
 Never set the key in repo, browser, workflow arguments, stack outputs or logs.
 Do not rotate/replace it without an owner-key migration plan: rotating it
