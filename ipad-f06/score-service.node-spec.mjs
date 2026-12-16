@@ -31,7 +31,7 @@ test('rejects unbounded, malformed, sparse and client-scored replays before scor
     {frames: limits.frames + 1, inputs: []}, {frames: 5, inputs: new Array(limits.inputs + 1)},
     {frames: 5, inputs: new Array(1)}, {frames: 5, inputs: [{frame: 5, buttons: 1}]},
     {frames: 5, inputs: [{frame: 1, buttons: 1}, {frame: 1, buttons: 0}]},
-    replay(-1), replay(1.5), replay(limits.buttons + 1), {frames: 5, get inputs() { assert.fail('getter'); }},
+    replay(-1), replay(1.5), replay(limits.buttons + 1), {frames: 5, get inputs() { return assert.fail('getter'); }},
   ]) {
     assert.throws(() => s.finish('owner', runId, invalid, 'Name'), code('BAD_REQUEST'));
   }
