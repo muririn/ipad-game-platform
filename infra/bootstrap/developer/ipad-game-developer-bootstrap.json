@@ -19,6 +19,15 @@
         "false"
       ],
       "Description": "Enable the stronger project deployment policy, not account-wide administration."
+    },
+    "ProjectAdministratorEnabled": {
+      "Type": "String",
+      "Default": "false",
+      "AllowedValues": [
+        "true",
+        "false"
+      ],
+      "Description": "Owner opt-in: full AWS AdministratorAccess for the existing GitHub main OIDC role."
     }
   },
   "Conditions": {
@@ -39,6 +48,28 @@
           "Fn::Equals": [
             {
               "Ref": "ProjectDeploymentEnabled"
+            },
+            "true"
+          ]
+        },
+        {
+          "Fn::Not": [
+            {
+              "Condition": "ProjectAdministratorOn"
+            }
+          ]
+        }
+      ]
+    },
+    "ProjectAdministratorOn": {
+      "Fn::And": [
+        {
+          "Condition": "DevOn"
+        },
+        {
+          "Fn::Equals": [
+            {
+              "Ref": "ProjectAdministratorEnabled"
             },
             "true"
           ]
@@ -370,7 +401,20 @@
             "Key": "Project",
             "Value": "ipad-game"
           }
-        ]
+        ],
+        "ManagedPolicyArns": {
+          "Fn::If": [
+            "ProjectAdministratorOn",
+            [
+              {
+                "Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/AdministratorAccess"
+              }
+            ],
+            {
+              "Ref": "AWS::NoValue"
+            }
+          ]
+        }
       }
     },
     "ProjectHostingPolicy": {

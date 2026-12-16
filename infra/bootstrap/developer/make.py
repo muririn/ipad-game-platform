@@ -144,12 +144,26 @@ assert set(tpl['Resources'])=={'RuntimeBoundary','DeveloperRole','ProjectHosting
 assert {a for x in strong if x['Resource']=='*' and x['Effect']=='Allow' for a in ([x['Action']] if isinstance(x['Action'],str) else x['Action'])}=={
  'cloudfront:CreateOriginAccessControl','cloudfront:CreateDistribution','cloudfront:CreateDistributionWithTags',
  'cloudfront:CreateResponseHeadersPolicy','cloudfront:CreateFunction','cognito-idp:CreateUserPool','cognito-idp:DescribeUserPoolDomain'}
+# Owner opt-in only. In admin mode the scoped policies (including their explicit denies)
+# must not also attach. OIDC trust and the independent owner stop switch stay unchanged.
+tpl['Parameters']['ProjectAdministratorEnabled']={
+ 'Type':'String','Default':'false','AllowedValues':['true','false'],
+ 'Description':'Owner opt-in: full AWS AdministratorAccess for the existing GitHub main OIDC role.'}
+tpl['Conditions']['ProjectAdministratorOn']={'Fn::And':[
+ {'Condition':'DevOn'},{'Fn::Equals':[{'Ref':'ProjectAdministratorEnabled'},'true']}]}
+tpl['Conditions']['ProjectDeploymentOn']['Fn::And'].append({'Fn::Not':[{'Condition':'ProjectAdministratorOn'}]})
+tpl['Resources']['DeveloperRole']['Properties']['ManagedPolicyArns']={'Fn::If':[
+ 'ProjectAdministratorOn',[S('arn:${AWS::Partition}:iam::aws:policy/AdministratorAccess')],{'Ref':'AWS::NoValue'}]}
+assert tpl['Parameters']['ProjectAdministratorEnabled']['Default']=='false'
+assert tpl['Conditions']['ProjectAdministratorOn']['Fn::And'][0]=={'Condition':'DevOn'}
+assert tpl['Conditions']['ProjectDeploymentOn']['Fn::And'][2]=={'Fn::Not':[{'Condition':'ProjectAdministratorOn'}]}
+assert tpl['Resources']['DeveloperRole']['Properties']['AssumeRolePolicyDocument']['Statement'][0]['Condition']['StringEquals']['token.actions.githubusercontent.com:sub']==SUB
 (d/'ipad-game-developer-bootstrap.json').write_text(json.dumps(tpl,indent=2)+'\n')
 assert tpl['Parameters']['DevelopmentEnabled']['Default']=='false'
-assert {k for k in tpl['Conditions']}=={'DevOn','ProjectDeploymentOn'}
+assert {k for k in tpl['Conditions']}=={'DevOn','ProjectDeploymentOn','ProjectAdministratorOn'}
 assert all(x['Resource']!='*' for x in statement)
 assert tpl['Resources']['DeveloperRole']['Properties']['Policies'][0]['PolicyDocument']['Statement']['Fn::If'][2]==[kill]
 assert not any(any(y in a for y in ['DeleteRole','DeleteTable','DeleteObject','UpdateAssumeRolePolicy','CreateAccessKey','AttachRolePolicy','DeleteStack']) for x in statement for a in ([x['Action']] if isinstance(x['Action'],str) else x['Action']))
 assert all('ipad-game-' in t['Fn::Sub'] for x in statement for t in (x['Resource'] if isinstance(x['Resource'],list) else [x['Resource']]))
 assert len(json.dumps(P(statement),separators=(',',':')))<10240
-print('Boot template built. Checked closure, exact OIDC target, project resource names, no delete/keys/self-edit.')
+print('Boot template built. Checked closure, exact OIDC target, project resource names, opt-in administrator policy and unchanged base scope.')

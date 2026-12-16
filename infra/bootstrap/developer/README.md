@@ -11,7 +11,7 @@
 
 **有効期限はありません。** あなたが閉じるよう明示した後でのみ、保護された同じスタックの `DevelopmentEnabled` を `false` に切り替えます。開発の終了や定期チェックでは切り替えず、ロールを削除しません。
 
-## 作成済みスタックを一度だけ更新する（F07d）
+## プロジェクト限定モードで既存スタックを更新する（F07d）
 
 対象は東京の **既存** `ipad-game-dev-bootstrap`。ロール `ipad-game-github-developer` を作り直さない。長期キーやARNの共有は不要。以下は更新権限のある既存のセッションで行う。開発ロール自体にはこのスタックの更新権限を与えない。
 
@@ -27,3 +27,12 @@
 権限の有効期限は追加しない。所有者の明示指示までは `DevelopmentEnabled` や `ProjectDeploymentEnabled` を変更しない。ロールの削除はこの手順に含まれない。
 
 AWS公式：[CloudFrontの権限](https://docs.aws.amazon.com/service-authorization/latest/reference/list_cloudfront.html)、[Cognitoの権限](https://docs.aws.amazon.com/service-authorization/latest/reference/list_cognito-idp.html)、[HTTP APIの権限](https://docs.aws.amazon.com/service-authorization/latest/reference/list_apigatewayv2.html)、[Budgetsの権限](https://docs.aws.amazon.com/service-authorization/latest/reference/list_budgets.html)。
+
+## 所有者が明示選択した AdministratorAccess モード（F07e）
+こちらはプロジェクト限定版と異なり、既存の `ipad-game-github-developer` にAWS管理ポリシー [AdministratorAccess](https://docs.aws.amazon.com/aws-managed-policy/latest/reference/AdministratorAccess.html) を付けます。IAM変更、データ削除、既存の他プロジェクト、予算の変更を含む、アカウント全体に影響し得る権限です。この権限があっても、プロジェクト実行側はレビュー済み差分、費用上限、対象限定で運用し、未承認の削除・置換をしません。AWS IAMによりプロジェクトに限定されるわけではありません。
+
+1. 東京の既存 `ipad-game-dev-bootstrap` を更新し、この版のJSONをアップロード。 `DevelopmentEnabled=true`、`ProjectDeploymentEnabled=false`、`ProjectAdministratorEnabled=true` を指定。
+2. 差分が `DeveloperRole` の **Modify / Replacement=False** のみであることを確認。F07dを適用済みの場合は、旧 `ProjectHostingPolicy` と `ProjectRuntimePolicy` の削除も正常。ロールの置換・削除や `RuntimeBoundary` の変更があれば停止。
+3. `UPDATE_COMPLETE` を確認。ARNやキーを送らない。ロールの付け替えは本番リリースではない。
+
+Adminモードの既定値はfalse。OIDCの正確なrepo/main信頼は変更しません。有効期限や自動無効化は追加しません。所有者が後で明示指示した場合、同じスタックで `ProjectAdministratorEnabled=false` に戻せます。ロール信頼も止める場合は `DevelopmentEnabled=false` を指定します。
