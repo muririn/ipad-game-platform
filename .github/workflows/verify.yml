@@ -32,3 +32,5 @@ jobs:
         run: |
           python3 infra/bootstrap/developer/make.py
           git diff --exit-code -- infra/bootstrap/developer/ipad-game-developer-bootstrap.json
+      - name: Verify budget guard template and handler offline
+        run: python3 infra/budget/test_baseline.py

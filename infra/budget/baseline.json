@@ -1,0 +1,461 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Tokyo iPad game project-tag spend notifications and scoped budget freeze.",
+  "Parameters": {
+    "AlertEmail": {
+      "Type": "String",
+      "NoEcho": true,
+      "AllowedPattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"
+    },
+    "ProjectTagCoverageVerified": {
+      "Type": "String",
+      "AllowedValues": [
+        "true"
+      ],
+      "Description": "Attest that the allocation tag is active and project coverage was verified."
+    },
+    "FreezeEnabled": {
+      "Type": "String",
+      "AllowedValues": [
+        "true",
+        "false"
+      ],
+      "Default": "false",
+      "Description": "Enable only once the dedicated role and API exist and recovery was checked."
+    }
+  },
+  "Conditions": {
+    "ScopeReady": {
+      "Fn::And": [
+        {
+          "Fn::Equals": [
+            {
+              "Ref": "AWS::Region"
+            },
+            "ap-northeast-1"
+          ]
+        },
+        {
+          "Fn::Equals": [
+            {
+              "Ref": "ProjectTagCoverageVerified"
+            },
+            "true"
+          ]
+        }
+      ]
+    },
+    "EnableFreeze": {
+      "Fn::And": [
+        {
+          "Condition": "ScopeReady"
+        },
+        {
+          "Fn::Equals": [
+            {
+              "Ref": "FreezeEnabled"
+            },
+            "true"
+          ]
+        }
+      ]
+    }
+  },
+  "Resources": {
+    "ThresholdTopic": {
+      "Type": "AWS::SNS::Topic",
+      "Condition": "ScopeReady",
+      "Properties": {
+        "SnsManagedSseEnabled": false,
+        "Tags": [
+          {
+            "Key": "Project",
+            "Value": "ipad-game"
+          }
+        ]
+      }
+    },
+    "ThresholdTopicPolicy": {
+      "Type": "AWS::SNS::TopicPolicy",
+      "Condition": "ScopeReady",
+      "Properties": {
+        "Topics": [
+          {
+            "Ref": "ThresholdTopic"
+          }
+        ],
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "budgets.amazonaws.com"
+              },
+              "Action": "sns:Publish",
+              "Resource": {
+                "Ref": "ThresholdTopic"
+              },
+              "Condition": {
+                "StringEquals": {
+                  "aws:SourceAccount": {
+                    "Ref": "AWS::AccountId"
+                  }
+                },
+                "ArnLike": {
+                  "aws:SourceArn": {
+                    "Fn::Sub": "arn:${AWS::Partition}:budgets::${AWS::AccountId}:budget/ipad-game-monthly-cost-guard"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "MonthlyBudget": {
+      "Type": "AWS::Budgets::Budget",
+      "Condition": "ScopeReady",
+      "DependsOn": "ThresholdTopicPolicy",
+      "Properties": {
+        "Budget": {
+          "BudgetName": "ipad-game-monthly-cost-guard",
+          "BudgetType": "COST",
+          "TimeUnit": "MONTHLY",
+          "BudgetLimit": {
+            "Amount": 16,
+            "Unit": "USD"
+          },
+          "CostTypes": {
+            "IncludeTax": false
+          },
+          "CostFilters": {
+            "TagKeyValue": [
+              "user:Project$ipad-game"
+            ]
+          }
+        },
+        "NotificationsWithSubscribers": [
+          {
+            "Notification": {
+              "NotificationType": "ACTUAL",
+              "ComparisonOperator": "GREATER_THAN",
+              "ThresholdType": "PERCENTAGE",
+              "Threshold": 50
+            },
+            "Subscribers": [
+              {
+                "SubscriptionType": "EMAIL",
+                "Address": {
+                  "Ref": "AlertEmail"
+                }
+              }
+            ]
+          },
+          {
+            "Notification": {
+              "NotificationType": "ACTUAL",
+              "ComparisonOperator": "GREATER_THAN",
+              "ThresholdType": "PERCENTAGE",
+              "Threshold": 80
+            },
+            "Subscribers": [
+              {
+                "SubscriptionType": "EMAIL",
+                "Address": {
+                  "Ref": "AlertEmail"
+                }
+              }
+            ]
+          },
+          {
+            "Notification": {
+              "NotificationType": "ACTUAL",
+              "ComparisonOperator": "GREATER_THAN",
+              "ThresholdType": "PERCENTAGE",
+              "Threshold": 100
+            },
+            "Subscribers": [
+              {
+                "SubscriptionType": "EMAIL",
+                "Address": {
+                  "Ref": "AlertEmail"
+                }
+              },
+              {
+                "SubscriptionType": "SNS",
+                "Address": {
+                  "Ref": "ThresholdTopic"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "FreezeReleasePolicy": {
+      "Type": "AWS::IAM::ManagedPolicy",
+      "Condition": "EnableFreeze",
+      "Properties": {
+        "Description": "Suspend the dedicated static publishing role, not the developer role.",
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Deny",
+              "Action": "*",
+              "Resource": "*"
+            }
+          ]
+        }
+      }
+    },
+    "BudgetExecutionRole": {
+      "Type": "AWS::IAM::Role",
+      "Condition": "EnableFreeze",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "budgets.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole",
+              "Condition": {
+                "StringEquals": {
+                  "aws:SourceAccount": {
+                    "Ref": "AWS::AccountId"
+                  }
+                },
+                "ArnLike": {
+                  "aws:SourceArn": {
+                    "Fn::Sub": "arn:${AWS::Partition}:budgets::${AWS::AccountId}:budget/ipad-game-monthly-cost-guard"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "AttachOnlyThisPolicyToStaticRelease",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "iam:AttachRolePolicy",
+                    "iam:DetachRolePolicy"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/ipad-game-github-release"
+                  },
+                  "Condition": {
+                    "ArnEquals": {
+                      "iam:PolicyARN": {
+                        "Ref": "FreezeReleasePolicy"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "FreezeRelease": {
+      "Type": "AWS::Budgets::BudgetsAction",
+      "Condition": "EnableFreeze",
+      "DependsOn": "FreezeSubscription",
+      "Properties": {
+        "BudgetName": {
+          "Ref": "MonthlyBudget"
+        },
+        "ActionType": "APPLY_IAM_POLICY",
+        "ActionThreshold": {
+          "Type": "PERCENTAGE",
+          "Value": 100
+        },
+        "ApprovalModel": "AUTOMATIC",
+        "NotificationType": "ACTUAL",
+        "ExecutionRoleArn": {
+          "Fn::GetAtt": [
+            "BudgetExecutionRole",
+            "Arn"
+          ]
+        },
+        "Definition": {
+          "IamActionDefinition": {
+            "PolicyArn": {
+              "Ref": "FreezeReleasePolicy"
+            },
+            "Roles": [
+              "ipad-game-github-release"
+            ]
+          }
+        },
+        "Subscribers": [
+          {
+            "Type": "EMAIL",
+            "Address": {
+              "Ref": "AlertEmail"
+            }
+          }
+        ]
+      }
+    },
+    "FreezeLogs": {
+      "Type": "AWS::Logs::LogGroup",
+      "Condition": "EnableFreeze",
+      "Properties": {
+        "LogGroupName": {
+          "Fn::Sub": "/aws/lambda/${AWS::StackName}-freeze"
+        },
+        "RetentionInDays": 7,
+        "Tags": [
+          {
+            "Key": "Project",
+            "Value": "ipad-game"
+          }
+        ]
+      }
+    },
+    "FreezeRuntimeRole": {
+      "Type": "AWS::IAM::Role",
+      "Condition": "EnableFreeze",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "ReadBudgetAndFreezeOnlyExactApi",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": "budgets:ViewBudget",
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:budgets::${AWS::AccountId}:budget/ipad-game-monthly-cost-guard"
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "lambda:PutFunctionConcurrency",
+                    "lambda:GetFunctionConcurrency"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:lambda:ap-northeast-1:${AWS::AccountId}:function:ipad-game-platform-live-api"
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "logs:CreateLogStream",
+                    "logs:PutLogEvents"
+                  ],
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "FreezeLogs",
+                      "Arn"
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "FreezeRuntime": {
+      "Type": "AWS::Lambda::Function",
+      "Condition": "EnableFreeze",
+      "Properties": {
+        "FunctionName": {
+          "Fn::Sub": "${AWS::StackName}-freeze"
+        },
+        "Handler": "index.handle",
+        "Runtime": "python3.13",
+        "Timeout": 30,
+        "ReservedConcurrentExecutions": 1,
+        "Role": {
+          "Fn::GetAtt": [
+            "FreezeRuntimeRole",
+            "Arn"
+          ]
+        },
+        "Tags": [
+          {
+            "Key": "Project",
+            "Value": "ipad-game"
+          }
+        ],
+        "Environment": {
+          "Variables": {
+            "BILLING_ACCOUNT": {
+              "Ref": "AWS::AccountId"
+            },
+            "ALERT_TOPIC": {
+              "Ref": "ThresholdTopic"
+            },
+            "TARGET_ARN": {
+              "Fn::Sub": "arn:${AWS::Partition}:lambda:ap-northeast-1:${AWS::AccountId}:function:ipad-game-platform-live-api"
+            }
+          }
+        },
+        "Code": {
+          "ZipFile": "import os\nfrom decimal import Decimal\nimport boto3\nfrom botocore.config import Config\n\nBUDGET = \"ipad-game-monthly-cost-guard\"\nTAG = {\"TagKeyValue\": [\"user:Project$ipad-game\"]}\n\ndef handle(event, context):\n    records = event.get(\"Records\") or []\n    if len(records) != 1:\n        raise ValueError(\"expected one SNS notification\")\n    record = records[0]\n    if (record.get(\"EventSource\") != \"aws:sns\" or\n            record.get(\"Sns\", {}).get(\"TopicArn\") != os.environ[\"ALERT_TOPIC\"]):\n        raise ValueError(\"unexpected budget event source\")\n\n    config = Config(connect_timeout=2, read_timeout=3,\n                    retries={\"total_max_attempts\": 2})\n    budget = boto3.client(\"budgets\", region_name=\"us-east-1\", config=config).describe_budget(\n        AccountId=os.environ[\"BILLING_ACCOUNT\"], BudgetName=BUDGET\n    )[\"Budget\"]\n    actual = budget[\"CalculatedSpend\"][\"ActualSpend\"]\n    limit = budget[\"BudgetLimit\"]\n    if (budget[\"BudgetName\"] != BUDGET or budget[\"BudgetType\"] != \"COST\" or\n            budget[\"TimeUnit\"] != \"MONTHLY\" or budget.get(\"CostFilters\") != TAG or\n            actual[\"Unit\"] != \"USD\" or limit[\"Unit\"] != \"USD\"):\n        raise ValueError(\"unexpected budget configuration\")\n    used, permitted = Decimal(actual[\"Amount\"]), Decimal(limit[\"Amount\"])\n    if not used.is_finite() or not permitted.is_finite() or permitted != Decimal(\"16\"):\n        raise ValueError(\"unexpected budget amount\")\n    if used < permitted:\n        return {\"state\": \"below_limit\"}\n    target = os.environ[\"TARGET_ARN\"]\n    runtime = boto3.client(\"lambda\", region_name=\"ap-northeast-1\", config=config)\n    runtime.put_function_concurrency(FunctionName=target, ReservedConcurrentExecutions=0)\n    if runtime.get_function_concurrency(FunctionName=target).get(\"ReservedConcurrentExecutions\") != 0:\n        raise RuntimeError(\"budget freeze readback did not confirm zero\")\n    return {\"state\": \"frozen\"}\n"
+        }
+      }
+    },
+    "InvokeFromBudgetTopic": {
+      "Type": "AWS::Lambda::Permission",
+      "Condition": "EnableFreeze",
+      "Properties": {
+        "FunctionName": {
+          "Ref": "FreezeRuntime"
+        },
+        "Action": "lambda:InvokeFunction",
+        "Principal": "sns.amazonaws.com",
+        "SourceAccount": {
+          "Ref": "AWS::AccountId"
+        },
+        "SourceArn": {
+          "Ref": "ThresholdTopic"
+        }
+      }
+    },
+    "FreezeSubscription": {
+      "Type": "AWS::SNS::Subscription",
+      "Condition": "EnableFreeze",
+      "DependsOn": "InvokeFromBudgetTopic",
+      "Properties": {
+        "Protocol": "lambda",
+        "Endpoint": {
+          "Fn::GetAtt": [
+            "FreezeRuntime",
+            "Arn"
+          ]
+        },
+        "TopicArn": {
+          "Ref": "ThresholdTopic"
+        }
+      }
+    }
+  }
+}
