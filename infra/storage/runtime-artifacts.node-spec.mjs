@@ -24,7 +24,7 @@ test('artifact bucket is opt-in and adds only its bucket and TLS policy', () => 
     assert.deepEqual(Object.values(p.PublicAccessBlockConfiguration),[true,true,true,true]);
     assert.equal(p.VersioningConfiguration.Status,'Enabled');
     assert.equal(p.OwnershipControls.Rules[0].ObjectOwnership,'BucketOwnerEnforced');
-    assert.deepEqual(p.Tags,[{Key:'Project',Value:'ipad-game'}]);
+    assert.deepEqual(p.Tags,[{Key:'IpadGameBudgetScope',Value:'production'},{Key:'Project',Value:'ipad-game'}]);
     assert.equal(p.LifecycleConfiguration,undefined);
     for (const r of [bucket,policy]) {
       assert.equal(r.DeletionPolicy,'Retain');

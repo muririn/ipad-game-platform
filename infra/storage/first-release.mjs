@@ -8,6 +8,7 @@ import {pathToFileURL} from 'node:url';
 import {isDeepStrictEqual} from 'node:util';
 import {App} from 'aws-cdk-lib';
 import {makeStack} from './app.mjs';
+import {budgetTagKey,budgetTagValue} from './budget-scope.mjs';
 
 const stackName = 'ipad-game-app-storage';
 const region = 'ap-northeast-1';
@@ -18,7 +19,7 @@ const expected = {
   Web3C8945DB:'AWS::S3::Bucket',
   WebPolicy83ABEB90:'AWS::S3::BucketPolicy',
 };
-const costTag = {Key:'Project',Value:'ipad-game'};
+const scopeTags = [{Key:budgetTagKey,Value:budgetTagValue},{Key:'Project',Value:'ipad-game'}];
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 function ordered(value) {
   if (Array.isArray(value)) return value.map(ordered);
@@ -35,7 +36,7 @@ export function verifyFreshStorage(template, target) {
   const resources=template.Resources, web=resources.Web3C8945DB, data=resources.Data, cdn=resources.Cdn9963B1AD;
   require(isDeepStrictEqual(Object.fromEntries(Object.entries(resources).map(([k,v])=>[k,v.Type])),expected));
   for (const resource of [web,data,cdn]) {
-    require(isDeepStrictEqual(resource.Properties?.Tags,[costTag]));
+    require(isDeepStrictEqual(resource.Properties?.Tags,scopeTags));
   }
   for (const resource of [web,data]) {
     require(resource.DeletionPolicy==='Retain' && resource.UpdateReplacePolicy==='Retain');

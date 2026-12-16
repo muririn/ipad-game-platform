@@ -160,3 +160,16 @@ test('protected Tokyo plan pins its real-shape inputs but never authorizes deplo
     {artifact:{...options.artifact,bucket:'wrong-region'}},
   ]) throws(()=>makeRuntimeCandidate(new App(),{...options,...bad}));
 });
+
+test('billing scope is explicit on all candidate cost-bearing resource types including API stage',()=>{
+  const required = new Set(['AWS::Cognito::UserPool','AWS::ApiGatewayV2::Api','AWS::ApiGatewayV2::Stage',
+    'AWS::Logs::LogGroup','AWS::Lambda::Function']);
+  for (const r of Object.values(opaque.Resources)) {
+    if (!required.delete(r.Type)) continue;
+    const tags = r.Properties.Tags ?? r.Properties.UserPoolTags;
+    const value = Array.isArray(tags) ? tags.find(t=>t.Key==='IpadGameBudgetScope')?.Value
+      : tags.IpadGameBudgetScope;
+    equal(value,'production',r.Type);
+  }
+  equal(required.size,0);
+});

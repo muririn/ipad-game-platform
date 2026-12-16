@@ -2,3 +2,5 @@ cdk.out/
 node_modules/
 
 /cdk.runtime-artifacts-candidate.out/
+
+/cdk.budget-tag-seed.out/

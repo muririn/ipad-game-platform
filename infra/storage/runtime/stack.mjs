@@ -1,9 +1,10 @@
 import { Buffer } from "node:buffer";
-import { App, ArnFormat, BootstraplessSynthesizer, CfnOutput, RemovalPolicy, Stack, Tags } from 'aws-cdk-lib';
+import { App, ArnFormat, BootstraplessSynthesizer, CfnOutput, RemovalPolicy, Stack } from 'aws-cdk-lib';
 import { CfnManagedPolicy, CfnRole } from 'aws-cdk-lib/aws-iam';
 import { CfnAlias, CfnFunction, CfnVersion } from 'aws-cdk-lib/aws-lambda';
 import { CfnLogGroup } from 'aws-cdk-lib/aws-logs';
 import { createHash } from 'node:crypto';
+import { tagGameBilling } from '../budget-scope.mjs';
 import { GameAuth } from '../auth/gateway.mjs';
 
 const region = 'ap-northeast-1';
@@ -71,7 +72,7 @@ export function makeRuntimeCandidate(app, options) {
     description:plan ? 'PLAN ONLY: verify Tokyo account and release prerequisites before any change set'
       : 'SYNTH ONLY fixture for the proposed Tokyo iPad game runtime; not release authorization',
   });
-  Tags.of(stack).add('Project','ipad-game');
+  tagGameBilling(stack);
   const auth = new GameAuth(stack,'GameAuth',{appOrigin,domainPrefix});
   const logGroup = new CfnLogGroup(stack,'Logs',{logGroupName, retentionInDays:14});
   logGroup.applyRemovalPolicy(RemovalPolicy.RETAIN);

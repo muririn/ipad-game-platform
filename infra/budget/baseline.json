@@ -71,6 +71,10 @@
           {
             "Key": "Project",
             "Value": "ipad-game"
+          },
+          {
+            "Key": "IpadGameBudgetScope",
+            "Value": "production"
           }
         ]
       }
@@ -131,7 +135,7 @@
           },
           "CostFilters": {
             "TagKeyValue": [
-              "user:Project$ipad-game"
+              "user:IpadGameBudgetScope$production"
             ]
           }
         },
@@ -320,6 +324,10 @@
           {
             "Key": "Project",
             "Value": "ipad-game"
+          },
+          {
+            "Key": "IpadGameBudgetScope",
+            "Value": "production"
           }
         ]
       }
@@ -403,6 +411,10 @@
           {
             "Key": "Project",
             "Value": "ipad-game"
+          },
+          {
+            "Key": "IpadGameBudgetScope",
+            "Value": "production"
           }
         ],
         "Environment": {
@@ -419,7 +431,7 @@
           }
         },
         "Code": {
-          "ZipFile": "import os\nfrom decimal import Decimal\nimport boto3\nfrom botocore.config import Config\n\nBUDGET = \"ipad-game-monthly-cost-guard\"\nTAG = {\"TagKeyValue\": [\"user:Project$ipad-game\"]}\n\ndef handle(event, context):\n    records = event.get(\"Records\") or []\n    if len(records) != 1:\n        raise ValueError(\"expected one SNS notification\")\n    record = records[0]\n    if (record.get(\"EventSource\") != \"aws:sns\" or\n            record.get(\"Sns\", {}).get(\"TopicArn\") != os.environ[\"ALERT_TOPIC\"]):\n        raise ValueError(\"unexpected budget event source\")\n\n    config = Config(connect_timeout=2, read_timeout=3,\n                    retries={\"total_max_attempts\": 2})\n    budget = boto3.client(\"budgets\", region_name=\"us-east-1\", config=config).describe_budget(\n        AccountId=os.environ[\"BILLING_ACCOUNT\"], BudgetName=BUDGET\n    )[\"Budget\"]\n    actual = budget[\"CalculatedSpend\"][\"ActualSpend\"]\n    limit = budget[\"BudgetLimit\"]\n    if (budget[\"BudgetName\"] != BUDGET or budget[\"BudgetType\"] != \"COST\" or\n            budget[\"TimeUnit\"] != \"MONTHLY\" or budget.get(\"CostFilters\") != TAG or\n            actual[\"Unit\"] != \"USD\" or limit[\"Unit\"] != \"USD\"):\n        raise ValueError(\"unexpected budget configuration\")\n    used, permitted = Decimal(actual[\"Amount\"]), Decimal(limit[\"Amount\"])\n    if not used.is_finite() or not permitted.is_finite() or permitted != Decimal(\"16\"):\n        raise ValueError(\"unexpected budget amount\")\n    if used < permitted:\n        return {\"state\": \"below_limit\"}\n    target = os.environ[\"TARGET_ARN\"]\n    runtime = boto3.client(\"lambda\", region_name=\"ap-northeast-1\", config=config)\n    runtime.put_function_concurrency(FunctionName=target, ReservedConcurrentExecutions=0)\n    if runtime.get_function_concurrency(FunctionName=target).get(\"ReservedConcurrentExecutions\") != 0:\n        raise RuntimeError(\"budget freeze readback did not confirm zero\")\n    return {\"state\": \"frozen\"}\n"
+          "ZipFile": "import os\nfrom decimal import Decimal\nimport boto3\nfrom botocore.config import Config\n\nBUDGET = \"ipad-game-monthly-cost-guard\"\nTAG = {\"TagKeyValue\": [\"user:IpadGameBudgetScope$production\"]}\n\ndef handle(event, context):\n    records = event.get(\"Records\") or []\n    if len(records) != 1:\n        raise ValueError(\"expected one SNS notification\")\n    record = records[0]\n    if (record.get(\"EventSource\") != \"aws:sns\" or\n            record.get(\"Sns\", {}).get(\"TopicArn\") != os.environ[\"ALERT_TOPIC\"]):\n        raise ValueError(\"unexpected budget event source\")\n\n    config = Config(connect_timeout=2, read_timeout=3,\n                    retries={\"total_max_attempts\": 2})\n    budget = boto3.client(\"budgets\", region_name=\"us-east-1\", config=config).describe_budget(\n        AccountId=os.environ[\"BILLING_ACCOUNT\"], BudgetName=BUDGET\n    )[\"Budget\"]\n    actual = budget[\"CalculatedSpend\"][\"ActualSpend\"]\n    limit = budget[\"BudgetLimit\"]\n    if (budget[\"BudgetName\"] != BUDGET or budget[\"BudgetType\"] != \"COST\" or\n            budget[\"TimeUnit\"] != \"MONTHLY\" or budget.get(\"CostFilters\") != TAG or\n            actual[\"Unit\"] != \"USD\" or limit[\"Unit\"] != \"USD\"):\n        raise ValueError(\"unexpected budget configuration\")\n    used, permitted = Decimal(actual[\"Amount\"]), Decimal(limit[\"Amount\"])\n    if not used.is_finite() or not permitted.is_finite() or permitted != Decimal(\"16\"):\n        raise ValueError(\"unexpected budget amount\")\n    if used < permitted:\n        return {\"state\": \"below_limit\"}\n    target = os.environ[\"TARGET_ARN\"]\n    runtime = boto3.client(\"lambda\", region_name=\"ap-northeast-1\", config=config)\n    runtime.put_function_concurrency(FunctionName=target, ReservedConcurrentExecutions=0)\n    if runtime.get_function_concurrency(FunctionName=target).get(\"ReservedConcurrentExecutions\") != 0:\n        raise RuntimeError(\"budget freeze readback did not confirm zero\")\n    return {\"state\": \"frozen\"}\n"
         }
       }
     },

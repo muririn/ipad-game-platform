@@ -1,8 +1,9 @@
-import {Stack, RemovalPolicy, BootstraplessSynthesizer, Duration, CfnOutput, Aws, Tags} from 'aws-cdk-lib';
+import {Stack, RemovalPolicy, BootstraplessSynthesizer, Duration, CfnOutput, Aws} from 'aws-cdk-lib';
 import {Bucket, BlockPublicAccess, BucketEncryption, ObjectOwnership} from 'aws-cdk-lib/aws-s3';
 import {Distribution, ViewerProtocolPolicy, CachePolicy} from 'aws-cdk-lib/aws-cloudfront';
 import {S3BucketOrigin} from 'aws-cdk-lib/aws-cloudfront-origins';
 import {CfnTable} from 'aws-cdk-lib/aws-dynamodb';
+import {tagGameBilling} from './budget-scope.mjs';
 import {attachAuthenticatedEdge, noCacheOriginErrors, validatedGatewayHost} from './edge-phase2.mjs';
 
 // Default keeps the original stack/table identity. Opt in only for verified greenfield installs.
@@ -42,7 +43,7 @@ export function makeStack(app, {freshProject = false, apiRegionalHost, callbackG
       cachePolicy: CachePolicy.CACHING_DISABLED,
     },
   });
-  if (freshProject) Tags.of(cdn).add('Project', 'ipad-game');
+  if (freshProject) tagGameBilling(cdn);
   if (authenticatedEdge) attachAuthenticatedEdge(stack, cdn, staticOrigin, apiRegionalHost);
   const data = new CfnTable(stack, 'Data', {
     ...(freshProject ? {tableName: 'ipad-game-data'} : {}),
@@ -62,8 +63,8 @@ export function makeStack(app, {freshProject = false, apiRegionalHost, callbackG
   });
   data.applyRemovalPolicy(RemovalPolicy.RETAIN);
   if (freshProject) {
-    Tags.of(web).add('Project', 'ipad-game');
-    Tags.of(data).add('Project', 'ipad-game');
+    tagGameBilling(web);
+    tagGameBilling(data);
   }
   new CfnOutput(stack, 'ReleaseBucket', {value: web.bucketName});
   new CfnOutput(stack, 'ReleaseDistributionId', {value: cdn.distributionId});
@@ -75,7 +76,7 @@ export function makeStack(app, {freshProject = false, apiRegionalHost, callbackG
       enforceSSL: true, versioned: true, objectOwnership: ObjectOwnership.BUCKET_OWNER_ENFORCED,
       removalPolicy: RemovalPolicy.RETAIN,
     });
-    Tags.of(artifacts).add('Project', 'ipad-game');
+    tagGameBilling(artifacts);
     artifacts.policy?.applyRemovalPolicy(RemovalPolicy.RETAIN);
   }
   return stack;
