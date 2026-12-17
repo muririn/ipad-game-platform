@@ -184,3 +184,24 @@ publisher and notification lanes.
   Canary uses a synthetic non-sensitive signal and verified short-lived App
   token only after approval; verify exactly one public Issue on replay and no
   public body leaks, then leave the operators an audited stop/recovery guide.
+
+### Offline DynamoDB intake command planner
+
+`dynamo-admission.ts` uses AWS document-command shapes without calling a
+client. An approved caller must debit admission **first**, then supply the
+trusted source, an existing opaque UUIDv4 namespace and a UUIDv4 stable per
+logical delivery. Namespace and raw delivery ID are never stored. The
+canonical report contains only reviewed code and severity. The planner emits
+strongly consistent reads and a single transaction for the receipt and
+aggregate generation; a pending generation is the outbox. It does not
+overwrite acknowledgement, lease, publication or notification state.
+
+If a transaction result is ambiguous, a strongly consistent receipt read
+can establish a matching observation or a same-ID fingerprint conflict. A
+missing receipt is **unresolved**, not proof that an in-flight write cannot
+commit; do not acknowledge, or retry under a different ID. The two conditional
+writes prevent a same-ID replay from adding a second observation, independent
+of SDK-native request token retention. Classify storage failures separately
+from content errors in any future wired adapter. No clock, gate, transport,
+authentication, AWS permissions, dispatcher or live DynamoDB run is provided
+by this planner. The SDK input fixture is not a provider integration test.
