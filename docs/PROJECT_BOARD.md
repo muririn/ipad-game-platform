@@ -9,7 +9,7 @@
 | 同じリポジトリのそのブランチからmainへPR | In Review |
 | 対応のPRをmainにマージ | Done |
 
-未マージのcloseはDoneにしない。到着順に上書きせず、同じIssueの処理を直列化し、実際のブランチとPRの状態から判定する。GitHub Issueそのものは閉じない。fork、別base、命名違いのブランチは対象外。CIが発行するリポジトリ用トークンで起票するなど、GitHubがイベント連鎖を抑止する経路は `workflow_dispatch` で照合する。
+PRは既存のVerify CI開始・完了を合図に照合し、マージはmainへのpushとGitHubのPR関連付けを照合する。未マージのcloseはDoneにしない。到着順に上書きせず、同じIssueの処理を直列化し、実際のブランチとPRの状態から判定する。GitHub Issueそのものは閉じない。fork、別base、命名違いのブランチは対象外。CIが発行するリポジトリ用トークンで起票するなど、GitHubがイベント連鎖を抑止する経路は `workflow_dispatch` で照合する。
 
 ## 初回の接続確認
 

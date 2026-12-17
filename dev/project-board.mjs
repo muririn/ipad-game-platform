@@ -7,6 +7,7 @@ const repo = `${owner}/ipad-game-platform`;
 const repoId = 1499292716;
 const api = 'https://api.github.com';
 const projectNumber = 1;
+const verifyWorkflowId = 456588732;
 const statuses = ['Todo', 'In Progress', 'In Review', 'Done'];
 const validNumber = n => Number.isSafeInteger(n) && n > 0;
 function issueNumber(v) {
@@ -29,14 +30,29 @@ export function classify(event, payload, dispatchOnMain = false) {
     n = payload.issue?.number;
   } else if (event === 'create' && payload.ref_type === 'branch') {
     n = branchNumber(payload.ref);
-  } else if (event === 'pull_request_target' &&
-      ['opened', 'reopened', 'synchronize', 'ready_for_review', 'closed'].includes(payload.action)) {
-    const ref = payload.pull_request?.head?.ref;
-    if (matchingPull(payload.pull_request, ref)) n = branchNumber(ref);
+  } else if (event === 'workflow_run' && ['requested', 'completed'].includes(payload.action)) {
+    const run = payload.workflow_run;
+    if (run?.workflow_id === verifyWorkflowId && run.event === 'pull_request' && sameRepo(run.head_repository)) {
+      n = branchNumber(run.head_branch);
+    }
   } else if (event === 'workflow_dispatch' && dispatchOnMain) {
     n = issueNumber(payload.inputs?.issue_number);
   }
   return validNumber(n) ? n : undefined;
+}
+
+// Protected main push: resolve associations through GitHub, not commit messages.
+export async function routeEvent(event, payload, dispatchOnMain, read) {
+  if (event !== 'push') return classify(event, payload, dispatchOnMain);
+  if (!sameRepo(payload?.repository) || payload.ref !== 'refs/heads/main' ||
+      payload.deleted || typeof payload.after !== 'string' || !/^[a-f0-9]{40}$/.test(payload.after) ||
+      /^0+$/.test(payload.after)) return;
+  const pulls = await read(`/commits/${payload.after}/pulls?per_page=100`);
+  if (!Array.isArray(pulls) || pulls.length >= 100) throw new Error('Incomplete merge association data');
+  const matches = pulls.filter(pr => pr.merge_commit_sha === payload.after &&
+    pr.state === 'closed' && Boolean(pr.merged_at) && matchingPull(pr, pr.head?.ref) &&
+    validNumber(branchNumber(pr.head.ref)));
+  if (matches.length === 1) return branchNumber(matches[0].head.ref);
 }
 
 export function statusFromFacts(n, pulls, branchExists) {
@@ -131,7 +147,14 @@ function jsonRequest(path, token, payload) {
 async function main() {
   const env = process.env;
   const payload = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8'));
-  const n = classify(env.GITHUB_EVENT_NAME, payload, env.GITHUB_REF === 'refs/heads/main');
+  const read = async (path, allowAbsent = false) => {
+    if (!env.REPO_READ_TOKEN) throw new Error('Missing repository read credential');
+    const response = await jsonRequest(`/repos/${repo}${path}`, env.REPO_READ_TOKEN);
+    if (allowAbsent && response.status === 404) return null;
+    if (!response.ok || /rel="next"/.test(response.headers.get('link') ?? '')) throw new Error('Repository read incomplete');
+    return response.json();
+  };
+  const n = await routeEvent(env.GITHUB_EVENT_NAME, payload, env.GITHUB_REF === 'refs/heads/main', read);
   if (process.argv[2] === 'classify') {
     appendFileSync(env.GITHUB_OUTPUT, `issue=${n ?? ''}\n`);
     return;
@@ -141,13 +164,6 @@ async function main() {
     process.stdout.write('::notice::Project automation inactive: PROJECT_BOARD_TOKEN is not configured.\n');
     return;
   }
-  if (!env.REPO_READ_TOKEN) throw new Error('Missing repository read credential');
-  const read = async (path, allowAbsent = false) => {
-    const response = await jsonRequest(`/repos/${repo}${path}`, env.REPO_READ_TOKEN);
-    if (allowAbsent && response.status === 404) return null;
-    if (!response.ok || /rel="next"/.test(response.headers.get('link') ?? '')) throw new Error('Repository read incomplete');
-    return response.json();
-  };
   const graphql = async (query, variables) => {
     const response = await jsonRequest('/graphql', env.PROJECT_BOARD_TOKEN, {query, variables});
     if (!response.ok) throw new Error('Project API request failed');

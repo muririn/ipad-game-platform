@@ -1,5 +1,5 @@
 import {describe, expect, it, vi} from 'vitest';
-import {classify, statusFromFacts, synchronize, transition} from './project-board.mjs';
+import {classify, routeEvent, statusFromFacts, synchronize, transition} from './project-board.mjs';
 
 const repository = {id: 1499292716, full_name: 'muririn/ipad-game-platform'};
 const pr = (set = {}) => ({
@@ -37,13 +37,29 @@ describe('project board lifecycle', () => {
     expect(classify('create', {repository: {...repository, id: 1}, ref_type: 'branch', ref: 'issue-117'})).toBeUndefined();
   });
 
-  it('rejects forks, a different base branch and dispatch outside main', () => {
-    const e = pull_request => ({repository, action: 'opened', pull_request});
-    expect(classify('pull_request_target', e(pr()))).toBe(117);
-    expect(classify('pull_request_target', e(pr({head: {repo: {...repository, id: 1}, ref: 'issue-117'}})))).toBeUndefined();
-    expect(classify('pull_request_target', e(pr({base: {repo: repository, ref: 'dev'}})))).toBeUndefined();
+  it('recognizes the existing Verify workflow for same-repo PRs only', () => {
+    const run = {workflow_id: 456588732, event: 'pull_request', head_repository: repository, head_branch: 'issue-117'};
+    const e = workflow_run => ({repository, action: 'requested', workflow_run});
+    expect(classify('workflow_run', e(run))).toBe(117);
+    expect(classify('workflow_run', {...e(run), action: 'completed'})).toBe(117);
+    expect(classify('workflow_run', e({...run, head_repository: {...repository,id: 1}}))).toBeUndefined();
+    expect(classify('workflow_run', e({...run, workflow_id: 11}))).toBeUndefined();
+    expect(classify('workflow_run', e({...run, event: 'push'}))).toBeUndefined();
     expect(classify('workflow_dispatch', {repository, inputs: {issue_number: '117'}}, false)).toBeUndefined();
     expect(classify('workflow_dispatch', {repository, inputs: {issue_number: '117'}}, true)).toBe(117);
+  });
+
+  it('resolves an exact merged PR for a main push and rejects ambiguity', async () => {
+    const after = 'a'.repeat(40);
+    const payload = {repository, after, ref: 'refs/heads/main', deleted: false};
+    const row = {...merged, merge_commit_sha: after};
+    const reader = vi.fn(async () => [row]);
+    expect(await routeEvent('push', payload, false, reader)).toBe(117);
+    expect(reader).toHaveBeenCalledWith(`/commits/${after}/pulls?per_page=100`);
+    expect(await routeEvent('push', {...payload, ref: 'refs/heads/dev'}, false, reader)).toBeUndefined();
+    expect(await routeEvent('push', payload, false, async () => [row, row])).toBeUndefined();
+    expect(await routeEvent('push', payload, false, async () => [pr({merge_commit_sha: after})])).toBeUndefined();
+    expect(await routeEvent('push', payload, false, async () => [{...row, merge_commit_sha: 'b'.repeat(40)}])).toBeUndefined();
   });
 
   it('derives Todo, In Progress, In Review and Done from current facts, not event order', () => {
