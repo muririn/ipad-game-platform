@@ -1,7 +1,8 @@
 import {readFile, mkdir, writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
-import {pathToFileURL} from 'node:url';
+import {URL,pathToFileURL} from 'node:url';
 import {execFileSync} from 'node:child_process';
+import process from 'node:process';
 
 const src=new URL('./',import.meta.url);
 const load=name=>readFile(new URL(name,src));

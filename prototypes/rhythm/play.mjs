@@ -1,3 +1,4 @@
+/* global window, document, devicePixelRatio, cancelAnimationFrame, requestAnimationFrame */
 import {newRun,advance,tap,chart,BEAT,LEAD} from './chart.mjs';
 import {tapFeedback} from './feedback.mjs';
 const $=s=>document.querySelector(s), cv=$('#sky'), g=cv.getContext('2d'), score=$('#score'), msg=$('#msg'), go=$('#go'), mute=$('#mute'), line=$('#line'), mascot=$('#mascot');

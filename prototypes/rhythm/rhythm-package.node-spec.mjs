@@ -5,6 +5,8 @@ import {readFile, mkdtemp, rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {execFileSync} from 'node:child_process';
+import {Buffer} from 'node:buffer';
+import {URL} from 'node:url';
 import {bundle,standalone} from './package-rhythm.mjs';
 import {BEAT,chart} from './chart.mjs';
 
@@ -15,9 +17,9 @@ test('single file preserves art, Web Audio scheduling, feedback, tempo and mute 
  assert.ok(!html.includes('src="./play.mjs"')&&!html.includes('url(./art.webp)'));
  const scheduled=[], elements=new Map(), attrs={};
  const paint={setTransform(){},clearRect(){},fillRect(){},fillText(){}};
- let audio;
+ const instances=[];
  class AudioContext{
-  constructor(){audio=this;this.currentTime=0;this.state='running';}
+  constructor(){instances.push(this);this.currentTime=0;this.state='running';}
   createGain(){const gain={value:1,setValueAtTime(v){this.value=v;},exponentialRampToValueAtTime(){}};return {gain,connect:()=>{}};}
   createOscillator(){return {frequency:{value:0},connect:d=>d,start(t){scheduled.push([t,this.frequency.value,this.type]);},stop(){}};}
   async resume(){}
@@ -28,6 +30,7 @@ test('single file preserves art, Web Audio scheduling, feedback, tempo and mute 
  window:{AudioContext,on:{},addEventListener(k,f){this.on[k]=f;}},devicePixelRatio:1,cancelAnimationFrame(){},requestAnimationFrame(){return 1;}};
  vm.runInNewContext(html.match(/<script>([\s\S]*?)<\/script>/)[1],ctx);
  await elements.get('#go').on.click();
+ const [audio]=instances;
  assert.equal(BEAT,0.5);
  assert.equal(scheduled.length,36+chart.length);
  for(let i=0;i<36;i++)assert.equal(scheduled[i][0],.08+i*.5);
