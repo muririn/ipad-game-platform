@@ -163,3 +163,36 @@ if (process.env.LOCAL_PHASE1_SYNTH) {
     assert.deepEqual(synth(),JSON.parse(readFileSync(process.env.LOCAL_PHASE1_SYNTH,'utf8')));
   });
 }
+
+test('protected artifact and data resources survive activation and suspension',()=>{
+  const opts={freshProject:true,includeRuntimeArtifacts:true};
+  const [base,live,paused]=[synth(opts),synth({...opts,apiRegionalHost:host}),synth({...opts,callbackGuardOnly:true})];
+  assert.equal(byType(base,'AWS::S3::Bucket').length,2);
+  assert.equal(byType(base,'AWS::S3::BucketPolicy').length,2);
+  assert.equal(byType(base,'AWS::DynamoDB::Table').length,1);
+  const [[id]]=byType(base,'AWS::CloudFront::Distribution');
+  const liveCfg=distribution(live), pausedCfg=distribution(paused), baseCfg=distribution(base);
+  const [api,callback]=liveCfg.CacheBehaviors;
+  const guardId=api.FunctionAssociations[0].FunctionARN['Fn::GetAtt'][0];
+  const callbackId=callback.FunctionAssociations[0].FunctionARN['Fn::GetAtt'][0];
+  const headersId=api.ResponseHeadersPolicyId.Ref;
+  const expectedEdgeIds=[guardId,callbackId,headersId].sort();
+  const without=(t,excluded)=>Object.fromEntries(Object.entries(t.Resources).filter(([key])=>!excluded.includes(key)));
+  for (const t of [live,paused]) {
+    assert.equal(byType(t,'AWS::CloudFront::Distribution')[0][0],id);
+    assert.deepEqual(Object.keys(t.Resources).filter(key=>!Object.hasOwn(base.Resources,key)).sort(),expectedEdgeIds);
+    assert.deepEqual(without(t,[id,...expectedEdgeIds]),without(base,[id]));
+    assert.deepEqual(t.Outputs,base.Outputs);
+  }
+  assert.deepEqual(without(paused,[id,guardId]),without(live,[id,guardId]));
+  assert.deepEqual(paused.Resources[guardId],{
+    ...live.Resources[guardId],
+    Properties:{...live.Resources[guardId].Properties,FunctionCode:suspendedApiRequestCode},
+  });
+  const apiOrigin = liveCfg.Origins.find(origin=>origin.Id===api.TargetOriginId);
+  assert.equal(apiOrigin.DomainName,host);
+  assert.deepEqual(liveCfg.Origins,[...baseCfg.Origins,apiOrigin]);
+  assert.deepEqual(pausedCfg.Origins,baseCfg.Origins);
+  assert.equal(pausedCfg.CacheBehaviors[0].TargetOriginId,baseCfg.Origins[0].Id);
+  assert.deepEqual(pausedCfg.CacheBehaviors[1],callback);
+});
