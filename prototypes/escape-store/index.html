@@ -1,0 +1,113 @@
+<!doctype html><html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>閉店後のゲーム屋</title>
+<style>
+:root{color-scheme:dark;font-family:-apple-system,BlinkMacSystemFont,sans-serif;color:#fff7db;background:#111523}
+*{box-sizing:border-box}body{margin:0}main{width:min(100%,54rem);margin:auto;padding:clamp(.9rem,3vw,2rem)}
+h1{font-size:clamp(1.5rem,5vw,2.8rem);margin:.15rem 0}p{line-height:1.55}.kicker{color:#ffc479;font-size:.85rem;letter-spacing:.14em}
+.room{background:radial-gradient(ellipse at 50% 0,#494667,#23263e 66%);border:2px solid #81759b;border-radius:1.1rem;padding:1rem}
+.map{display:block;width:100%;max-height:13rem;margin:0 0 .75rem}.glow{filter:drop-shadow(0 0 4px currentColor)}.map text{fill:#fae7c9;font-size:11px}
+.room h2,.controls h2{font-size:1.05rem;margin:.2rem 0 .6rem}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));gap:.6rem}
+button{min-height:48px;padding:.6rem .85rem;border:2px solid #a797bd;border-radius:.7rem;color:inherit;background:#27253b;font:inherit;font-weight:650;text-align:left;touch-action:manipulation}
+button:focus-visible{outline:3px solid #ffdc7d;outline-offset:2px}button:active{background:#4b4461}button:disabled{opacity:.55}
+#exit{min-height:65px;border-color:#f6c483;text-align:center;font-size:1.15rem}.board{background:#111523;padding:.75rem;border-radius:.7rem;margin:.9rem 0}
+#message{margin:.4rem 0;min-height:3rem}#journal{margin:.55rem 0;padding-left:1.3rem}.controls{display:flex;flex-wrap:wrap;gap:.6rem;margin-top:.7rem}
+body.cleared .room{border-color:#96e3a1}small{color:#dfd0ea}
+</style></head>
+<body><main>
+<div class="kicker">深夜のひと部屋・脱出パズル</div><h1>閉店後のゲーム屋</h1>
+<p>閉店チャイムのあと、店主が残した展示装置だけが光っている。北側の出口には、取っ手しか見当たらない。</p>
+<section class="room" aria-label="店内">
+<svg class="map" viewBox="0 0 380 160" role="img" aria-label="カセット棚と二枚の鏡がある薄暗い店内。奥に北の出口。">
+<rect x="2" y="2" width="376" height="156" rx="12" fill="#191c32" stroke="#887fa1"/>
+<path d="M3 126h374m-328 31 64-30m218 30-64-30" fill="none" stroke="#5a5277" stroke-width="2"/>
+<rect x="162" y="20" width="56" height="106" rx="2" fill="#3b3655" stroke="#d8a580" stroke-width="3"/>
+<text x="190" y="15" text-anchor="middle">北の出口</text><circle cx="205" cy="80" r="4" fill="#eab57a"/>
+<path d="M31 103V44h100v59M31 72h100m-100 31h100" fill="none" stroke="#9f7b9f" stroke-width="4"/>
+<path d="M40 66V51h23v15m10 0V51h23v15m10 0V51h16v15" fill="#dd8c82" stroke="#fac892"/>
+<rect x="267" y="86" width="77" height="25" rx="4" fill="#574767" stroke="#e6b592"/>
+<circle cx="305" cy="87" r="8" fill="#26203b" stroke="#dbc8ff" stroke-width="3"/>
+<path id="red-beam" class="glow" stroke="#ff9f9d" color="#ff9f9d" stroke-width="3" fill="none"/>
+<path id="blue-beam" class="glow" stroke="#91defc" color="#91defc" stroke-width="3" fill="none"/>
+<path id="projection" class="glow" stroke="#ffe4a0" color="#ffe4a0" stroke-width="5" fill="none" opacity="0" d="M305 87 209 105"/>
+<circle cx="100" cy="126" r="8" fill="#a94062" stroke="#ffc2a4"/><circle cx="220" cy="126" r="8" fill="#48719a" stroke="#aee2ff"/>
+<text id="star-mark" x="115" y="64" fill="#ffed8a" opacity="0">★</text>
+<text id="exit-mark" x="205" y="109" fill="#ffed8a" opacity="0">★</text>
+</svg><h2>北の壁</h2><button id="exit" data-action="exit">🚪 北の出口</button>
+<h2>カセット棚と展示台</h2>
+<div class="grid">
+<button data-action="sun">☀️ 夕焼けのカセット</button><button data-action="pond">🌊 波止場のカセット</button>
+<button data-action="star">⭐ 星のカセット</button><button data-action="mat">床の方位タイル</button>
+<button data-action="red" id="red">赤い鏡</button><button data-action="blue" id="blue">青い鏡</button>
+<button data-action="lamp" id="lamp">映写機</button>
+</div>
+<div class="board"><strong>調査結果</strong><p id="message" role="status" aria-live="polite"></p>
+<small id="inventory"></small><details><summary>見つけた手がかり</summary><ul id="journal"></ul></details></div>
+</section><div class="controls">
+<button data-action="hint">ヒントを見る</button><button data-action="restart">最初から</button>
+</div></main>
+<script id="game">
+const directions=['北','東','南','西'];
+const clues={
+ sun:'夕焼け：赤い鏡は、夜明けにいちばん先に明るくなる壁へ。',
+ pond:'波止場：青い鏡は、帰り道の扉がある壁へ。',
+ mat:'床の方位タイル：北＝出口、東＝朝日の壁。'
+};
+const hints=[
+ '夕焼け、波止場、床の方位タイルを調べて、赤と青が向く壁を別々に考えよう。',
+ '赤い鏡は東、青い鏡は北。鏡をタップすると、時計回りに回る。',
+ '星の反射が見えたら、星のカセットをもう一度調べよう。',
+ '見つけたフィルムを映写機で使うと、出口に別の仕掛けが見える。'
+];
+const first=()=>({red:2,blue:3,clues:[],film:false,projected:false,cleared:false,hint:0});
+const aligned=s=>s.red===1&&s.blue===0;
+function move(state,action) {
+ if(action==='restart')return {state:first(),text:'最初から。店は静まり返っている。'};
+ if(state.cleared)return {state,text:'脱出成功！「最初から」でまた遊べます。'};
+ if(action==='hint')return {state:{...state,hint:Math.min(state.hint+1,hints.length-1)},text:hints[state.hint]};
+ if(Object.hasOwn(clues,action))return {state:{...state,clues:[...new Set([...state.clues,action])]},text:clues[action]};
+ if(action==='red'||action==='blue') {
+  if(state.projected)return {state,text:'映写中の鏡は動かさないでおこう。'};
+  const next={...state,[action]:(state[action]+1)%4};
+  return {state:next,text:aligned(next)?'二本の光が重なり、星のカセットのラベルに小さな星が浮かんだ。':
+   (action==='red'?'赤':'青')+'い鏡を'+directions[next[action]]+'に向けた。'};
+ }
+ if(action==='star') {
+  if(state.film)return {state,text:'ケースの内ポケットは空だ。'};
+  return aligned(state)?{state:{...state,film:true},text:'光で見えた印を押すと、内ポケットから星形の透過フィルムが出てきた。'}:
+   {state,text:'星のラベルは色あせている。光を当てれば何か見えそうだ。'};
+ }
+ if(action==='lamp') {
+  if(state.projected)return {state,text:'フィルムが北の出口を照らしている。'};
+  if(!state.film)return {state,text:'映写機のスリットは空だ。'};
+  if(!aligned(state))return {state,text:'光がスリットまで届かない。二枚の鏡を合わせ直そう。'};
+  return {state:{...state,projected:true},text:'映写機が出口を照らす。取っ手の下に、星形の隠しラッチが浮かび上がった。'};
+ }
+ if(action==='exit')return state.projected?{state:{...state,cleared:true},text:'星形のラッチを押した。鍵が外れ、脱出成功！'}:
+  {state,text:'取っ手だけでは開かない。見えない仕掛けがありそうだ。'};
+ return {state,text:'何も起きなかった。'};
+}
+if(typeof document!=='undefined') {
+ let current=first();
+ const byId=id=>document.getElementById(id);
+ function render(message) {
+  byId('message').textContent=message;
+  const vectors=[[0,-33],[33,0],[0,25],[-33,0]];
+  function beam(id,x,y,d) {const [dx,dy]=vectors[d];byId(id).setAttribute('d','M'+x+' '+y+'l'+dx+' '+dy);}
+  beam('red-beam',100,126,current.red);beam('blue-beam',220,126,current.blue);
+  byId('projection').setAttribute('opacity',current.projected?'1':'0');
+  byId('star-mark').setAttribute('opacity',aligned(current)?'1':'0');
+  byId('exit-mark').setAttribute('opacity',current.projected?'1':'0');
+  byId('red').textContent='赤い鏡：'+directions[current.red];
+  byId('blue').textContent='青い鏡：'+directions[current.blue];
+  byId('inventory').textContent=current.projected?'道具：星形フィルム（映写中）':current.film?'道具：星形フィルム':'道具：まだない';
+  byId('exit').textContent=current.cleared?'🚪 開いた出口':current.projected?'🚪 星形の隠しラッチ':'🚪 北の出口';
+  byId('journal').replaceChildren(...current.clues.map(key=>{const li=document.createElement('li');li.textContent=clues[key];return li;}));
+  document.body.classList.toggle('cleared',current.cleared);
+ }
+ for(const button of document.querySelectorAll('[data-action]'))button.addEventListener('click',()=>{
+  const result=move(current,button.dataset.action);current=result.state;render(result.text);
+ });
+ render('タップして店内を調べる。');
+}
+</script></body></html>
