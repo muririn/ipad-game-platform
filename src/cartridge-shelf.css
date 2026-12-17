@@ -1,0 +1,7 @@
+.cartridge-shelf__grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));gap:1rem;list-style:none;margin:0;padding:0}
+.cartridge-shelf__card{min-width:0;border:2px solid #93c5fd;border-bottom-width:.5rem;border-radius:.8rem .8rem .38rem .38rem;background:#1a2b46;padding:.75rem;color:#f2f6fc}
+.cartridge-shelf__card--upcoming{border-color:#64748b}
+.cartridge-shelf__art{display:block;min-height:2.5rem;border:1px solid #64748b;border-radius:.35rem;background:#101a2c;color:#a5f3fc;text-align:center;font-size:1.35rem;line-height:2.5rem}
+.cartridge-shelf__card h3,.cartridge-shelf__card p{margin:.5rem 0}
+.cartridge-shelf__card button{min-height:44px;width:100%}
+.cartridge-shelf__card button:focus-visible{outline:3px solid #f5b461;outline-offset:3px}

@@ -1,0 +1,4 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {begin,tick,tap} from './rules.mjs';
+test('all nine slots can spawn; repeated target excluded',()=>{for(let i=0;i<9;i++){const s=begin(0,(i+.5)/9);assert.equal(s.target,i);for(let j=0;j<8;j++)assert.notEqual(tap(s,i,1,(j+.5)/8).target,i)}});
+test('combo, miss floor and restart',()=>{let s=begin(0,0);for(let i=1;i<=5;i++)s=tap(s,s.target,i,0);assert.equal(s.score,7);s=tap(s,(s.target+1)%9,7,.1);assert.equal(s.score,6);assert.equal(s.miss,1);assert.equal(s.combo,0);let fresh=begin(4,.9);assert.equal(tap(fresh,(fresh.target+1)%9,4,0).score,0);assert.equal(fresh.end,30004)});
+test('timeout and vanished targets cannot score',()=>{const s=begin(100,.1);let x=tap(s,s.target,1500,.3);assert.notEqual(x.target,s.target);assert.equal(x.hits,0);x=tap(s,s.target,30100,.3);assert.equal(x.phase,'done');assert.equal(x.hits,0);assert.equal(tick(x,40100,.7),x);assert.equal(tap(x,2,40100,.8),x)});

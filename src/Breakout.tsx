@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef, useState, type PointerEvent, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useEffectEvent, useRef, useState, type PointerEvent, type KeyboardEvent } from 'react';
 import { BOARD, MAX_INPUTS, encodeTarget, initialState, step, verifyReplay, type BreakoutReplay, type BreakoutState } from './breakout-rules';
 import { AUTOSAVE_INTERVAL_MS, shouldAutosave } from './autosave';
 import { attachBreakoutSuspension, boardTarget, createStartFence, emptyClock, frameBudget } from './breakout-clock';
@@ -21,7 +21,7 @@ function draw(canvas: HTMLCanvasElement | null, game: BreakoutState) {
   ctx.beginPath(); ctx.arc(game.x / 100, game.y / 100, BOARD.radius, 0, Math.PI * 2); ctx.fill();
 }
 
-export function Breakout({api}: {api?: GameApi}) {
+export function Breakout({api, onPracticeFrame, suspended = false}: {api?: GameApi; suspended?: boolean; onPracticeFrame?: (result: Pick<BreakoutState, 'score' | 'lives' | 'status'>) => void}) {
   const usesServer = Boolean(api);
   const canvas = useRef<HTMLCanvasElement>(null);
   const sim = useRef({ state: initialState(0), seed: 0, clock: emptyClock(), target: 0, used: 0, replay: [] as ReplayInput[], paused: true });
@@ -39,7 +39,7 @@ export function Breakout({api}: {api?: GameApi}) {
   const startFence = useRef(createStartFence());
   const unacknowledged = useRef<SaveAttempt | null>(null);
   const [saveRetry, setSaveRetry] = useState(false);
-  const [acknowledgedAt, setAcknowledgedAt] = useState<number | null>(null);
+  const [saveConfirmation, setSaveConfirmation] = useState<number | 'restored' | null>(null);
   const saveConflict = useRef(false);
   const [saveBlocked, setSaveBlocked] = useState(false);
   const saveClock = useRef({frame: 0, dueAt: 0});
@@ -48,7 +48,7 @@ export function Breakout({api}: {api?: GameApi}) {
     clearSaveRetry();
     saveConflict.current = false;
     setSaveBlocked(false);
-    setAcknowledgedAt(null);
+    setSaveConfirmation(null);
     saveClock.current = {frame, dueAt: performance.now() + AUTOSAVE_INTERVAL_MS};
   }
 
@@ -73,6 +73,7 @@ export function Breakout({api}: {api?: GameApi}) {
 
   function sync() {
     const current = sim.current;
+    if (!api) onPracticeFrame?.(current.state);
     setView({score: current.state.score, lives: current.state.lives, status: current.state.status, paused: current.paused});
   }
 
@@ -131,7 +132,7 @@ export function Breakout({api}: {api?: GameApi}) {
         if (save.revision !== revision.current + 1) throw new Error('INVALID_SAVE_RECEIPT');
         revision.current = save.revision;
         clearSaveRetry();
-        setAcknowledgedAt(Date.now());
+        setSaveConfirmation(Date.now());
         setNetwork(manual ? 'サーバーに保存しました。再開を押すと続けられます。' : '');
       } catch (error) {
         current.paused = true; current.clock = emptyClock(); sync();
@@ -165,6 +166,7 @@ export function Breakout({api}: {api?: GameApi}) {
       setRestoredUnranked(!ranked);
       const used = inputs.at(-1)?.buttons ?? 0;
       resetSaveProgress(state.frame);
+      setSaveConfirmation('restored');
       active.current = run; revision.current = record.revision;
       sim.current = {state, seed: run.seed, clock: emptyClock(), target: used, used, replay: inputs, paused: true};
       draw(canvas.current, state);
@@ -194,6 +196,14 @@ export function Breakout({api}: {api?: GameApi}) {
     if (!api) return;
     void withApi(async () => { setRanking(await api.getRanking()); setNetwork('順位表を更新しました。'); });
   }
+
+  useLayoutEffect(() => {
+    if (!suspended) return;
+    startFence.current.suspend();
+    sim.current.paused = true;
+    sim.current.clock = emptyClock();
+    sync();
+  },[suspended]);
 
   useEffect(() => {
     const pause = () => {
@@ -270,11 +280,13 @@ export function Breakout({api}: {api?: GameApi}) {
       <button type="button" onClick={submitResult} disabled={busy || view.status === 'playing' || submitted || restoredUnranked}>スコア登録</button>{' '}
       <button type="button" onClick={refreshRanking} disabled={busy}>順位表を取得</button>
       {restoredUnranked && <p role="status">{view.status === 'playing' ? 'ランキング対象外です。プレイと保存は続けられます。' : 'ランキング対象外のプレイです。スコアは登録されません。'}</p>}
-      <p>最終保存確認: {acknowledgedAt === null ? 'この画面では未確認' :
-        <time dateTime={new Date(acknowledgedAt).toISOString()}>{new Date(acknowledgedAt).toLocaleTimeString('ja-JP')}</time>}</p>
+      <p>最終保存確認: {saveConfirmation === null ? 'この画面では未確認' :
+        saveConfirmation === 'restored' ? 'サーバー保存から復元済み' :
+        <time dateTime={new Date(saveConfirmation).toISOString()}>{new Date(saveConfirmation).toLocaleTimeString('ja-JP')}</time>}</p>
       <p role="status">{network}</p>
       <h3>順位表</h3>
       {ranking.length === 0 ? <p>表示中の記録なし</p> : <ol>{ranking.map((entry) => <li key={entry.rank}>{entry.displayName}：{entry.score}</li>)}</ol>}
     </section>}
   </section>;
 }
+
