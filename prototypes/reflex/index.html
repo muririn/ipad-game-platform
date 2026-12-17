@@ -108,13 +108,14 @@ byId('sound').onclick=()=>{
   byId('sound').textContent=mute?'音：オフ':'音：オン';
   if(!mute)audio.unlock();
 };
-document.addEventListener('visibilitychange',()=>{
-  if(document.hidden&&state?.phase==='playing'){
-    cancelAnimationFrame(frame);audio.mute(true);audio.mute(mute);mood('ready');
-    state={...state,phase:'done'};draw();
-    byId('status').textContent='中断しました。もう一度遊べます。';
-  }
-});
+function interruptRound(){
+  if(state?.phase!=='playing')return;
+  cancelAnimationFrame(frame);audio.mute(true);audio.mute(mute);mood('ready');
+  state={...state,phase:'done'};draw();
+  byId('status').textContent='中断しました。もう一度遊べます。';
+}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)interruptRound()});
+window.addEventListener('pagehide',interruptRound);
 draw();
 </script>
 </body></html>
