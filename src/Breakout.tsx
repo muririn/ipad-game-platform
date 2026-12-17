@@ -39,7 +39,7 @@ export function Breakout({api, onPracticeFrame}: {api?: GameApi; onPracticeFrame
   const startFence = useRef(createStartFence());
   const unacknowledged = useRef<SaveAttempt | null>(null);
   const [saveRetry, setSaveRetry] = useState(false);
-  const [acknowledgedAt, setAcknowledgedAt] = useState<number | null>(null);
+  const [saveConfirmation, setSaveConfirmation] = useState<number | 'restored' | null>(null);
   const saveConflict = useRef(false);
   const [saveBlocked, setSaveBlocked] = useState(false);
   const saveClock = useRef({frame: 0, dueAt: 0});
@@ -48,7 +48,7 @@ export function Breakout({api, onPracticeFrame}: {api?: GameApi; onPracticeFrame
     clearSaveRetry();
     saveConflict.current = false;
     setSaveBlocked(false);
-    setAcknowledgedAt(null);
+    setSaveConfirmation(null);
     saveClock.current = {frame, dueAt: performance.now() + AUTOSAVE_INTERVAL_MS};
   }
 
@@ -132,7 +132,7 @@ export function Breakout({api, onPracticeFrame}: {api?: GameApi; onPracticeFrame
         if (save.revision !== revision.current + 1) throw new Error('INVALID_SAVE_RECEIPT');
         revision.current = save.revision;
         clearSaveRetry();
-        setAcknowledgedAt(Date.now());
+        setSaveConfirmation(Date.now());
         setNetwork(manual ? 'サーバーに保存しました。再開を押すと続けられます。' : '');
       } catch (error) {
         current.paused = true; current.clock = emptyClock(); sync();
@@ -166,6 +166,7 @@ export function Breakout({api, onPracticeFrame}: {api?: GameApi; onPracticeFrame
       setRestoredUnranked(!ranked);
       const used = inputs.at(-1)?.buttons ?? 0;
       resetSaveProgress(state.frame);
+      setSaveConfirmation('restored');
       active.current = run; revision.current = record.revision;
       sim.current = {state, seed: run.seed, clock: emptyClock(), target: used, used, replay: inputs, paused: true};
       draw(canvas.current, state);
@@ -271,8 +272,9 @@ export function Breakout({api, onPracticeFrame}: {api?: GameApi; onPracticeFrame
       <button type="button" onClick={submitResult} disabled={busy || view.status === 'playing' || submitted || restoredUnranked}>スコア登録</button>{' '}
       <button type="button" onClick={refreshRanking} disabled={busy}>順位表を取得</button>
       {restoredUnranked && <p role="status">{view.status === 'playing' ? 'ランキング対象外です。プレイと保存は続けられます。' : 'ランキング対象外のプレイです。スコアは登録されません。'}</p>}
-      <p>最終保存確認: {acknowledgedAt === null ? 'この画面では未確認' :
-        <time dateTime={new Date(acknowledgedAt).toISOString()}>{new Date(acknowledgedAt).toLocaleTimeString('ja-JP')}</time>}</p>
+      <p>最終保存確認: {saveConfirmation === null ? 'この画面では未確認' :
+        saveConfirmation === 'restored' ? 'サーバー保存から復元済み' :
+        <time dateTime={new Date(saveConfirmation).toISOString()}>{new Date(saveConfirmation).toLocaleTimeString('ja-JP')}</time>}</p>
       <p role="status">{network}</p>
       <h3>順位表</h3>
       {ranking.length === 0 ? <p>表示中の記録なし</p> : <ol>{ranking.map((entry) => <li key={entry.rank}>{entry.displayName}：{entry.score}</li>)}</ol>}
