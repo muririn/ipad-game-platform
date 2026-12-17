@@ -3,6 +3,7 @@ import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import process from 'node:process';
+import {URL} from 'node:url';
 import {expect, it} from 'vitest';
 
 const fixture = `#!/bin/bash
