@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>星拍 / HOSHIKU</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;min-height:100svh;display:grid;place-items:center;background:radial-gradient(circle at 12% 8%,#fde4ac,transparent 35%),radial-gradient(circle at 90% 20%,#abd8ff,transparent 40%),#e5eeff;color:#25264c;font:700 16px system-ui,sans-serif}main{width:min(94vw,630px);padding:max(8px,env(safe-area-inset-top)) 0 max(8px,env(safe-area-inset-bottom))}header,footer,.mascot{display:flex;align-items:center;justify-content:space-between;gap:10px}header{min-height:76px;padding:8px 13px;border:2px solid white;border-radius:22px;background:linear-gradient(90deg,#fff 1%,#fff7 67%,#fff4),#d5ecff url(./art.webp) center 45%/cover no-repeat}h1{font-size:clamp(25px,6vw,39px);margin:0;line-height:1.05}small{color:#494d80;font:750 11px system-ui,sans-serif;letter-spacing:.14em}.metrics{font-size:clamp(14px,3vw,20px);background:#fff;box-shadow:0 3px 0 #b9c7ed;padding:7px 12px;border-radius:30px;white-space:nowrap}.mascot{justify-content:flex-start;margin:8px 0;min-height:47px}.mascot svg{width:35px;height:35px;flex:none;filter:drop-shadow(0 3px 0 #d5a342)}.mascot[data-kind="perfect"] svg,.mascot[data-kind="combo"] svg{transform:rotate(-10deg) scale(1.08)}.mascot[data-kind="miss"] svg{transform:rotate(9deg)}#voice{border-radius:18px;background:#fff;padding:8px 13px;font-size:clamp(13px,3.6vw,16px);line-height:1.2}.tips{font-size:12px;margin:8px 0;color:#444773}canvas{width:100%;height:clamp(124px,39vh,460px);display:block;background:#191943;border:3px solid #fff;border-radius:22px}.pads{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:7px}.pads button{border-radius:18px;color:#22234a;border:2px solid #fff;height:clamp(48px,9vh,76px);font-size:clamp(24px,5vw,35px);padding:0}.pads button:nth-child(1){background:#8af4d7;box-shadow:0 4px 0 #2eab94}.pads button:nth-child(2){background:#ffb5d9;box-shadow:0 4px 0 #cb67a1}.pads button:nth-child(3){background:#ffe196;box-shadow:0 4px 0 #ce982e}button{touch-action:manipulation;-webkit-user-select:none;user-select:none;border:2px solid #fff;background:#fff;color:#292b50;border-radius:22px;padding:8px 12px;font:inherit;min-height:44px;box-shadow:0 3px 0 #a8b9e5}button:active:not(:disabled){transform:translateY(2px);filter:brightness(1.07)}button:focus-visible{outline:3px solid #434faa;outline-offset:2px}button:disabled{opacity:.65}footer{margin-top:12px;gap:6px;flex-wrap:wrap}footer span{flex:1;min-width:105px}#msg{font-size:13px}#go{color:#fff;background:#5151b2}#mute{font-size:13px}@media (max-height:560px) and (orientation:landscape){canvas{height:clamp(105px,35vh,188px)}.mascot{margin:3px 0;min-height:34px}.mascot svg{width:34px;height:34px}.tips{margin:4px 0}}
+</style>
+</head>
+<body>
+<main>
+<header><div><small>ORBIT ARCADE • 01</small><h1>星拍 <small>HOSHIKU</small></h1></div><span class="metrics" id="score">0点 / 0連</span></header>
+<div class="mascot" id="mascot" data-kind="ready">
+<svg viewBox="0 0 64 64" aria-hidden="true"><path fill="#ffda71" stroke="#a75a1f" stroke-width="2.5" stroke-linejoin="round" d="M32 5Q34 4 39 21L56 22Q61 22 57 27L44 39L48 55Q49 60 44 57L32 49L16 58Q12 60 13 54L17 39L6 28Q2 22 8 22L24 21Z"/><ellipse cx="24" cy="32" rx="2.4" ry="4" fill="#352952"/><ellipse cx="40" cy="32" rx="2.4" ry="4" fill="#352952"/><circle cx="18" cy="39" r="3" fill="#f78d88"/><circle cx="46" cy="39" r="3" fill="#f78d88"/><path d="M28 39Q32 45 36 39" fill="none" stroke="#352952" stroke-width="2" stroke-linecap="round"/></svg>
+<span id="voice"><strong>ポロン：</strong> <span id="line" aria-live="polite">星のリズムであそぼう！</span></span></div>
+<p class="tips">星が線に重なったら、同じ形をタップ。オリジナル曲・120 BPM</p>
+<canvas id="sky" aria-label="3列のノートが下の判定線に向かって流れます"></canvas>
+<div class="pads"><button data-k="0" aria-label="左レーン、ひし形">◆</button><button data-k="1" aria-label="中央レーン、丸">●</button><button data-k="2" aria-label="右レーン、三角">▲</button></div>
+<footer><span id="msg">準備できたらスタート</span><button id="mute" type="button" aria-label="ミュート" aria-pressed="false">🔊 音あり</button><button id="go" type="button">スタート</button></footer>
+</main>
+<script type="module" src="./play.mjs"></script>
+</body>
+</html>
