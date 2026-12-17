@@ -32,6 +32,7 @@ function validate(options) {
   if ((plan || ingress !== undefined) && ingress !== 'held' && ingress !== 'enabled') {
     throw new Error('Explicit runtime ingress stage required');
   }
+  if (plan && ingress !== 'held') throw new Error('Protected runtime cannot activate ingress; use the separate plan');
   requireLiteral(account, /^[0-9]{12}$/, 'Explicit target account required');
   const expectedBoundary = 'arn:aws:iam::' + account + ':policy/ipad-game-runtime-boundary';
   if (plan) {
@@ -68,6 +69,9 @@ function validate(options) {
 }
 
 export function makeRuntimeCandidate(app, options) {
+  if (Object.hasOwn(options, 'fixtureNominalCapacity') && (options.mode !== fixtureFlag || options.ingress !== 'held' || options.fixtureNominalCapacity !== 4)) {
+    throw new Error('Only the unconnected synth-only initial fixture can model a nominal capacity');
+  }
   const {account,appOrigin,domainPrefix,ownerMode,secretArn,artifact,plan,runtimeBoundaryArn,ingress} = validate(options);
   const stack = new Stack(app,'IpadGameRuntimeCandidate',{
     env:{account,region}, synthesizer:new BootstraplessSynthesizer(),
@@ -118,7 +122,7 @@ export function makeRuntimeCandidate(app, options) {
     functionName,
     code:{s3Bucket:artifact.bucket,s3Key:assetKeyBase + artifact.sha256 + '/lambda.zip',s3ObjectVersion:artifact.objectVersion},
     runtime:'nodejs24.x', handler:'index.handler', architectures:['arm64'],
-    memorySize:256, timeout:7, reservedConcurrentExecutions:ingress === 'held' ? 0 : 4,
+    memorySize:256, timeout:7, reservedConcurrentExecutions:ingress === 'held' ? (options.fixtureNominalCapacity ?? 0) : 4,
     role:role.attrArn,
     loggingConfig:{logFormat:'JSON',applicationLogLevel:'WARN',systemLogLevel:'WARN',logGroup:logGroupName},
     environment:{variables:{
