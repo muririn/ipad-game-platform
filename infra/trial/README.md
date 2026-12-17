@@ -1,0 +1,7 @@
+# Time-boxed Breakout practice preview
+
+This isolated Tokyo stack serves only one static page from a private S3 bucket. It is not the authenticated production app. It has no user records, rankings or public Lambda endpoint.
+
+Build with Node 24 from the repository: `npm ci`, then from `prototypes/breakout-practice` run `../../node_modules/.bin/vite build && python3 single.py && node verify.mjs`. Do not commit generated HTML, deployed resource IDs, credentials or signed links.
+
+Use the template to review a CREATE change set before executing it. Upload the checksum-pinned HTML to the output bucket as `play/breakout.html` with content type `text/html; charset=utf-8` and `Cache-Control: no-store`. Confirm anonymous GET returns 403 before issuing a link. An authorized operator may invoke the output Lambda with `{"action":"issue-three-hour-breakout-trial"}` when the player is ready. Check verified signed HTTPS GET returns 200 and bytes match the checked build before sharing privately. Signing never uses the operator credentials and only authorizes that object. S3 expires the URL at most 3 hours after signing; an open tab stops automatically after the signed deadline. Do not reissue unsigned/expired links without authorization. The single practice object ages out of the private bucket, and there is no standing machine. Do not extend, expose or reuse the preview for the authenticated product.

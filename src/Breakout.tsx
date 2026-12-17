@@ -21,7 +21,7 @@ function draw(canvas: HTMLCanvasElement | null, game: BreakoutState) {
   ctx.beginPath(); ctx.arc(game.x / 100, game.y / 100, BOARD.radius, 0, Math.PI * 2); ctx.fill();
 }
 
-export function Breakout({api}: {api?: GameApi}) {
+export function Breakout({api, onPracticeFrame}: {api?: GameApi; onPracticeFrame?: (result: Pick<BreakoutState, 'score' | 'lives' | 'status'>) => void}) {
   const usesServer = Boolean(api);
   const canvas = useRef<HTMLCanvasElement>(null);
   const sim = useRef({ state: initialState(0), seed: 0, clock: emptyClock(), target: 0, used: 0, replay: [] as ReplayInput[], paused: true });
@@ -73,6 +73,7 @@ export function Breakout({api}: {api?: GameApi}) {
 
   function sync() {
     const current = sim.current;
+    if (!api) onPracticeFrame?.(current.state);
     setView({score: current.state.score, lives: current.state.lives, status: current.state.status, paused: current.paused});
   }
 
@@ -278,3 +279,4 @@ export function Breakout({api}: {api?: GameApi}) {
     </section>}
   </section>;
 }
+
