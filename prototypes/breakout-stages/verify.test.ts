@@ -1,0 +1,9 @@
+import {execFileSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+import {it} from 'vitest';
+
+it('verifies the prototype rules in the Node test runner', () => {
+  execFileSync(process.execPath, ['--test',
+    fileURLToPath(new URL('./waves.node-spec.mjs', import.meta.url)),
+  ], {stdio:'pipe'});
+});
