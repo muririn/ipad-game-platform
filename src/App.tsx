@@ -35,7 +35,8 @@ export function App({auth}: {auth?: BrowserAuth}) {
     </> : <>
       <p role="status">{state === 'unavailable' ? 'ログインはまだ利用できません。' :
         state === 'pending' ? 'ログインを確認しています…' :
-        state === 'loginFailed' ? 'ログインを確認できませんでした。もう一度お試しください。' : '招待されたアカウントでログインしてください。'}</p>
+        state === 'loginFailed' ? 'ログインを確認できませんでした。もう一度お試しください。' :
+        state === 'sessionEnded' ? 'ログインし直して「保存を復元」を押してください。保存結果を確認できなかった進行は、復元できない場合があります。' : '招待されたアカウントでログインしてください。'}</p>
       {auth && <button type="button" disabled={starting || state === 'pending'} onClick={()=>{
         setStarting(true);
         void auth.signIn().then(()=>{setStarting(false);setState(auth.state());});
