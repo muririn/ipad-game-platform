@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type PointerEvent, type KeyboardEvent } from 'react';
+import { useEffect, useEffectEvent, useRef, useState, type PointerEvent, type KeyboardEvent } from 'react';
 import { BOARD, MAX_INPUTS, encodeTarget, initialState, step, verifyReplay, type BreakoutReplay, type BreakoutState } from './breakout-rules';
+import { AUTOSAVE_INTERVAL_MS, shouldAutosave } from './autosave';
 import { boardTarget, emptyClock, frameBudget } from './breakout-clock';
 import { createSaveAttempt, decodeCheckpoint, encodeCheckpoint, type GameApi, type LocalRun, type RankEntry, type SaveAttempt } from './local-client';
 
@@ -36,6 +37,18 @@ export function Breakout({api}: {api?: GameApi}) {
   const pending = useRef(false);
   const unacknowledged = useRef<SaveAttempt | null>(null);
   const [saveRetry, setSaveRetry] = useState(false);
+  const [acknowledgedAt, setAcknowledgedAt] = useState<number | null>(null);
+  const saveConflict = useRef(false);
+  const [saveBlocked, setSaveBlocked] = useState(false);
+  const saveClock = useRef({frame: 0, dueAt: 0});
+
+  function resetSaveProgress(frame = 0) {
+    clearSaveRetry();
+    saveConflict.current = false;
+    setSaveBlocked(false);
+    setAcknowledgedAt(null);
+    saveClock.current = {frame, dueAt: performance.now() + AUTOSAVE_INTERVAL_MS};
+  }
 
   function clearSaveRetry() {
     unacknowledged.current = null;
@@ -62,7 +75,7 @@ export function Breakout({api}: {api?: GameApi}) {
   }
 
   function begin(seed: number, run: LocalRun | null) {
-    clearSaveRetry();
+    resetSaveProgress();
     active.current = run;
     sim.current = {state: initialState(seed), seed, clock: emptyClock(), target: 0, used: 0, replay: [], paused: document.hidden};
     setStarted(true); setReceipt(null); setSubmitted(false); sync();
@@ -91,27 +104,35 @@ export function Breakout({api}: {api?: GameApi}) {
     sync();
   }
 
-  function saveGame() {
-    if (!api) return;
-    const run = active.current;
-    const current = sim.current;
-    if (!run || current.state.status !== 'playing') return;
+  function saveGame(manual: boolean) {
+    const run = active.current, current = sim.current;
+    if (!api || !run || document.hidden || current.state.status !== 'playing' || saveConflict.current) return;
+    const frame = current.state.frame;
+    if (!manual && !shouldAutosave({frame, now: performance.now(), previous: saveClock.current,
+      pending: pending.current, unacknowledged: unacknowledged.current !== null})) return;
     void withApi(async () => {
-      current.paused = true; current.clock = emptyClock(); sync();
-      const attempt = unacknowledged.current ?? createSaveAttempt(
+      if (manual) { current.paused = true; current.clock = emptyClock(); sync(); }
+      const retry = unacknowledged.current;
+      const attempt = retry ?? createSaveAttempt(
         revision.current, crypto.randomUUID(),
-        encodeCheckpoint(run, {frames: current.state.frame, inputs: current.replay}),
+        encodeCheckpoint(run, {frames: frame, inputs: current.replay}),
       );
+      const snapshotFrame = retry ? saveClock.current.frame : frame;
+      saveClock.current = {frame: snapshotFrame, dueAt: performance.now() + AUTOSAVE_INTERVAL_MS};
       unacknowledged.current = attempt;
       try {
         const save = await api.putSave(attempt);
+        if (save.revision !== revision.current + 1) throw new Error('INVALID_SAVE_RECEIPT');
         revision.current = save.revision;
         clearSaveRetry();
-        setNetwork('サーバーに保存しました。再開を押すと続けられます。');
+        setAcknowledgedAt(Date.now());
+        setNetwork(manual ? 'サーバーに保存しました。再開を押すと続けられます。' : '');
       } catch (error) {
+        current.paused = true; current.clock = emptyClock(); sync();
         const code = error instanceof Error ? error.message : '';
         if (['CONFLICT', 'BAD_REQUEST', 'IDEMPOTENCY_MISMATCH'].includes(code)) {
           clearSaveRetry();
+          saveConflict.current = true; setSaveBlocked(true);
           throw error;
         }
         setSaveRetry(true);
@@ -119,6 +140,13 @@ export function Breakout({api}: {api?: GameApi}) {
       }
     });
   }
+
+  const autosaveIfDue = useEffectEvent(() => { saveGame(false); });
+  useEffect(() => {
+    if (!usesServer) return;
+    const id = window.setInterval(() => autosaveIfDue(), 1000);
+    return () => window.clearInterval(id);
+  }, [usesServer]);
 
   function resumeSave() {
     if (!api) return;
@@ -129,7 +157,7 @@ export function Breakout({api}: {api?: GameApi}) {
       if (!checkpoint) { setNetwork('この保存は期限切れ、または読み込めない形式です。'); return; }
       const {state, run, inputs} = checkpoint;
       const used = inputs.at(-1)?.buttons ?? 0;
-      clearSaveRetry();
+      resetSaveProgress(state.frame);
       active.current = run; revision.current = record.revision;
       sim.current = {state, seed: run.seed, clock: emptyClock(), target: used, used, replay: inputs, paused: true};
       draw(canvas.current, state);
@@ -231,10 +259,12 @@ export function Breakout({api}: {api?: GameApi}) {
     <p>指でパドルを左右に動かします。画面を離れたら自動で停止し、タップで再開します。</p>
     {receipt !== null && <p>{usesServer ? 'サーバー再計算スコア' : 'ローカル再計算スコア'}: {receipt}</p>}
     {usesServer && <section aria-label="保存と順位表">
-      <button type="button" onClick={saveGame} disabled={busy || !hasStarted || view.status !== 'playing'}>{saveRetry ? '前回の保存を再試行' : '保存する'}</button>{' '}
+      <button type="button" onClick={() => saveGame(true)} disabled={busy || saveBlocked || !hasStarted || view.status !== 'playing'}>{saveRetry ? '前回の保存を再試行' : '保存する'}</button>{' '}
       <button type="button" onClick={resumeSave} disabled={busy}>保存を復元</button>{' '}
       <button type="button" onClick={submitResult} disabled={busy || view.status === 'playing' || submitted}>スコア登録</button>{' '}
       <button type="button" onClick={refreshRanking} disabled={busy}>順位表を取得</button>
+      <p>最終保存確認: {acknowledgedAt === null ? 'この画面では未確認' :
+        <time dateTime={new Date(acknowledgedAt).toISOString()}>{new Date(acknowledgedAt).toLocaleTimeString('ja-JP')}</time>}</p>
       <p role="status">{network}</p>
       <h3>順位表</h3>
       {ranking.length === 0 ? <p>表示中の記録なし</p> : <ol>{ranking.map((entry) => <li key={entry.rank}>{entry.displayName}：{entry.score}</li>)}</ol>}

@@ -32,6 +32,17 @@ try {
   assert.equal(saved.headers.get('cache-control'), 'no-store');
   assert.deepEqual(await (await call(savePath)).json(), {revision: 1, payload: {level: 2}});
   assert.equal((await call(savePath, 'PUT', {...data, requestId: 'smoke-0002'})).status, 409);
+  const concurrent = [
+    {expectedRevision: 1, requestId: 'smoke-0003', payload: {level: 3}},
+    {expectedRevision: 1, requestId: 'smoke-0004', payload: {level: 4}},
+  ];
+  const outcomes = await Promise.all(concurrent.map(value => call(savePath, 'PUT', value)));
+  assert.deepEqual(outcomes.map(outcome => outcome.status).sort(), [200, 409]);
+  const winner = concurrent[outcomes.findIndex(outcome => outcome.status === 200)];
+  const replay = await call(savePath, 'PUT', winner);
+  assert.equal(replay.status, 200);
+  assert.deepEqual(await replay.json(), {revision: 2, payload: winner.payload});
+  assert.deepEqual(await (await call(savePath)).json(), {revision: 2, payload: winner.payload});
   assert.equal((await call(savePath, 'GET', undefined, {Origin: 'https://elsewhere.test'})).status, 403);
   assert.equal((await call(savePath, 'GET', undefined, {Authorization: 'Bearer live'})).status, 400);
   assert.equal((await call(savePath, 'PUT', {data: 'x'.repeat(270_000)})).status, 413);
