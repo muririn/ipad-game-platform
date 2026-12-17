@@ -1,3 +1,5 @@
+import { URL } from 'node:url';
+import { log } from 'node:console';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
@@ -35,7 +37,7 @@ test('three 2 tap/s trajectories pay off after 75–125 seconds without a random
    const median=quant(time,.5),p90=quant(time,.9);
    assert.ok(r.every(x=>x.early<=9&&x.early<x.second&&x.second<x.seconds&&x.s.tier===6&&yieldOf(x.s)>=100));
    assert.ok(Math.min(...time)>=75&&Math.max(...time)<=125,name+': '+Math.min(...time)+'–'+Math.max(...time));
-   console.log(name+': median '+median+'s / p90 '+p90+'s / range '+Math.min(...time)+'–'+Math.max(...time)+'s');
+   log(name+': median '+median+'s / p90 '+p90+'s / range '+Math.min(...time)+'–'+Math.max(...time)+'s');
  }
 });
 test('later rarities require purchased title and advancing work; extras increase ore, not excavation shortcuts',()=>{
