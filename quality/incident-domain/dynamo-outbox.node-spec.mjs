@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
+import {deserialize, serialize} from 'node:v8';
 import {createDynamoIncidentOutbox} from './dynamo-outbox.ts';
 
 const fingerprint='v1:SAVE_CHECK_FAILED:warning';
@@ -11,7 +12,7 @@ function fixture() {
   const issues=new Set();
   let unknownCommit=false;
   const port={
-    async read(q) {assert.equal(q.ConsistentRead,true);return structuredClone(row);},
+    async read(q) {assert.equal(q.ConsistentRead,true);return deserialize(serialize(row));},
     async commit({TransactItems:[{Update:u},link]}) {
       const v=u.ExpressionAttributeValues;
       assert.equal(u.ConditionExpression,'#g = :g AND #c = :c AND '+(v[':rev']===undefined?'attribute_not_exists(#s)':'#s.#r = :rev'));
@@ -19,7 +20,7 @@ function fixture() {
       if(row.generation!==v[':g']||row.correlationId!==v[':c']||
           row.outboxState?.rev!==v[':rev']||issues.has(issue)) return false;
       if (issue) issues.add(issue);
-      row.outboxState=structuredClone(v[':next']);
+      row.outboxState=deserialize(serialize(v[':next']));
       row.acknowledgedGeneration=v[':ack'];
       if(unknownCommit) throw Error('ambiguous write');
       return true;
