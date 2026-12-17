@@ -9,6 +9,7 @@ import { URL, fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { App } from 'aws-cdk-lib';
 import { makeRuntimeCandidate } from './stack.mjs';
+import { checkUnreservedFirstCreate } from './unreserved-baseline.mjs';
 
 const read = (path, max) => {
   if (statSync(path).size > max) throw new Error('Input too large');
@@ -18,8 +19,10 @@ const read = (path, max) => {
 };
 let created;
 try {
-  if (process.argv.length !== 8) throw new Error('Expected protected pin, plan, S3 descriptor, downloaded S3 object, quota evidence, output directory');
-  const [pinPath, planPath, objectPath, bytesPath, quotaPath, outdir] = process.argv.slice(2);
+  const args = process.argv.slice(2);
+  const isolatedCreate = args.length === 8 && args[6] === '--unreserved-first-create';
+  if (args.length !== 6 && !isolatedCreate) throw new Error('Expected protected inputs and optional --unreserved-first-create EVIDENCE');
+  const [pinPath, planPath, objectPath, bytesPath, quotaPath, outdir, , createPath] = args;
   const json = (path) => JSON.parse(read(path, 65536));
   const pin = json(pinPath);
   const plan = json(planPath);
@@ -32,16 +35,41 @@ try {
     throw new Error('HOLD: checkout differs from the verified commit');
   }
   if (plan.mode !== 'PROTECTED_PLAN_ONLY' || plan.ingress !== 'held' ||
-      Object.hasOwn(plan, 'artifact') || pin.lambda_sha256 !== sha256 ||
+      (Object.hasOwn(plan, 'artifact') || Object.hasOwn(plan, 'protectedFirstCreateWithoutCapacity')) || pin.lambda_sha256 !== sha256 ||
       object.key !== objectKey || object.checksumSHA256 !== Buffer.from(sha256, 'hex').toString('base64')) {
     throw new Error('HOLD: release digest, S3 descriptor and protected plan must match');
+  }
+  const now = Date.now();
+  const recent = (value) => typeof value === 'string' &&
+    /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|\+00:00)$/.test(value) &&
+    Number.isFinite(Date.parse(value)) && now - Date.parse(value) >= 0 && now - Date.parse(value) <= 300_000;
+  let createEvidence;
+  if (isolatedCreate) {
+    const quotaEvidence = json(quotaPath);
+    createEvidence = json(createPath);
+    const limits = quotaEvidence.lambda_get_account_settings?.AccountLimit;
+    if (quotaEvidence.caller?.Account !== plan.account || quotaEvidence.region !== 'ap-northeast-1' ||
+        !recent(quotaEvidence.captured_at) || !recent(createEvidence.captured_at) ||
+        createEvidence.commit !== pin.commit || createEvidence.lambdaSha256 !== sha256 ||
+        !Number.isSafeInteger(limits?.ConcurrentExecutions) || !Number.isSafeInteger(limits?.UnreservedConcurrentExecutions) ||
+        limits.UnreservedConcurrentExecutions < 1 || limits.UnreservedConcurrentExecutions > limits.ConcurrentExecutions) {
+      throw new Error('HOLD: scoped first-create evidence');
+    }
   }
   // Prevent overwriting previously reviewed synth results.
   mkdirSync(outdir, {mode: 0o700});
   created = outdir;
   const app = new App({outdir, analyticsReporting: false, autoSynth: false});
-  makeRuntimeCandidate(app, {...plan, artifact:{bucket:object.bucket, objectVersion:object.versionId, sha256}});
-  app.synth();
+  makeRuntimeCandidate(app, {...plan,
+    ...(isolatedCreate ? {protectedFirstCreateWithoutCapacity:true} : {}),
+    artifact:{bucket:object.bucket, objectVersion:object.versionId, sha256}});
+  const assembly = app.synth();
+  if (isolatedCreate) {
+    const template = assembly.getStackArtifact('IpadGameRuntimeCandidate').template;
+    checkUnreservedFirstCreate(template, createEvidence, plan.account);
+    console.log('UNRESERVED_FIRST_CREATE_IAC_SYNTH_ONLY_NO_DEPLOY');
+    process.exit(0);
+  }
   const quota = fileURLToPath(new URL('../../preflight/lambda_concurrency.py', import.meta.url));
   const capacity = spawnSync('python3', [quota, plan.account, 'held',
     join(outdir, 'IpadGameRuntimeCandidate.template.json'), quotaPath], {encoding:'utf8'});
