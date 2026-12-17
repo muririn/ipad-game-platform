@@ -26,3 +26,11 @@ Local reproduction: main `c490583f8491bd0623eae36c0891aa2257540a1c`, Node 24, Vi
 - S3の [PutObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutObject.html) の条件付き書き込みが比較するのは **現在のETag**。Version IDの記録や読み返しを、同じバイトを再配置した場合も区別できる世代CASとして扱わない。複数ファイルは単一の更新ではない。隔離された書き手・中断後も処理が残らない読戻し・旧新ファイルの混在互換性・保持された旧版の完全なバイトを、実行経路で独立に証明できなければ停止する。契約のfixtureはどれも証明しない。このリポジトリには本番を承認する認証器・実行器を追加していない。
 - 不変アセットのキャッシュヘッダーはブラウザー向け。現行CloudFrontの静的キャッシュ無効は変更しない。S3で旧バージョンは30日経つと失われうる。切り戻しは独立に保持・照合した配布物が必要。新旧のアセットは消さない。
 - 初回は比較・復旧対象がないため、このプランナーでは扱わない。配信URLを知らせないだけではアクセスを閉じた証拠にならない。初回は [#35の判定票](../../infra/preflight/FIRST_RELEASE_EVIDENCE.md) と保護済みの公開前検証・戻し方を別途用意する。
+
+### 初回・静的配信だけの中断候補
+
+`node first-abort.mjs <現スタックのテンプレートJSON> <独立に固定したSHA-256> <証跡JSON> <新規出力ファイル>` は、東京の初回・単一S3 OACオリジンだけの候補で、CloudFrontの `Enabled` だけを `false` にした別ファイルを作る。既存ファイルを上書きせずAWSを呼ばない。証跡JSONの形式は `{"schemaVersion":1,"stack":"ipad-game-app-storage","region":"ap-northeast-1","firstRelease":true,"runtimeIngressHeld":true}`。これは作業者の記録であり、本番測定・認証・承認ではない。生成物の再開用途への流用禁止。
+
+適用の判断は #35 に従う。事前に短期資格情報下で現テンプレートと実環境を照合し、API/Cognitoの案内前、S3への直接公開なし、APIへの直接アクセスも実際に停止中、配布者が作業を中止済みであることを確認する。変更セットは対象Distributionの更新1件（置換なし）に限る。他資源の差分や未確定の書き込みがあれば停止する。反映完了後にCloudFront設定の無効化を読み戻し、利用者側の既存キャッシュとは別に、新しいクライアントで既知の入口・実ファイルが配信されないことを確認する。「反映中」「不明」では閉鎖済みとしない。資源やオブジェクトは消さない。API接続済み・前版ありにはこの手順を適用しない。
+
+[AWSの配信状態の説明](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/DownloadDistValuesGeneral.html)。
