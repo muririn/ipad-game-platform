@@ -2,7 +2,7 @@ import {createPkceClient} from './pkce';
 import {createCognitoProofVerifier,productionAuthConfig} from './cognito-proof';
 import {createProductionGameApi} from './game-api';
 
-export type BrowserAuthState = 'unavailable'|'pending'|'loggedOut'|'loginFailed'|'authenticated';
+export type BrowserAuthState = 'unavailable'|'pending'|'loggedOut'|'loginFailed'|'sessionEnded'|'authenticated';
 export function startBrowserAuth(browser: Window, env: Record<string, unknown>, send:typeof fetch) {
   const url = new URL(browser.location.href);
   const callback = url.pathname === '/auth/callback';
@@ -24,17 +24,17 @@ export function startBrowserAuth(browser: Window, env: Record<string, unknown>, 
   } catch { return unavailable(); }
   let state: BrowserAuthState = 'loggedOut';
   const sessionEnd = new AbortController();
-  const invalidate = () => {
-    state = 'loggedOut';
+  const invalidate = (next: 'loggedOut'|'sessionEnded') => {
+    state = next;
     client.forgetSession();
     sessionEnd.abort();
   };
   const stateNow = (): BrowserAuthState => {
-    if (state === 'authenticated' && !client.accessToken()) invalidate();
+    if (state === 'authenticated' && !client.accessToken()) invalidate('sessionEnded');
     return state;
   };
   // Own this lifecycle outside React so StrictMode cannot consume a flow twice.
-  browser.addEventListener('pagehide',invalidate);
+  browser.addEventListener('pagehide',()=>invalidate('loggedOut'));
   const completion = callback && (url.search || url.hash)
     ? client.complete(url.href).then(() => {
         state = sessionEnd.signal.aborted ? 'loggedOut' : 'authenticated';
@@ -49,13 +49,13 @@ export function startBrowserAuth(browser: Window, env: Record<string, unknown>, 
 
   return {
     state:stateNow, completion,
-    api:createProductionGameApi({accessToken:client.accessToken,signal:sessionEnd.signal,invalidate},send),
+    api:createProductionGameApi({accessToken:client.accessToken,signal:sessionEnd.signal,invalidate:()=>invalidate('sessionEnded')},send),
     signIn:async () => {
       try { browser.location.assign(await client.begin()); }
       catch { state = 'loginFailed'; }
     },
     signOut:() => {
-      invalidate();
+      invalidate('loggedOut');
       try { browser.location.replace(client.signOut()); }
       catch { state = 'loginFailed'; }
     },
