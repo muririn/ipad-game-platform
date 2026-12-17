@@ -4,6 +4,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
+import {App} from 'aws-cdk-lib';
+import {makeStack} from './app.mjs';
 import {buildFirstStorageArtifact,verifyFreshStorage,writeFirstStorageArtifact} from './first-release.mjs';
 
 test('same committed input produces identical bytes and an exact offline attestation',()=>{
@@ -11,6 +13,11 @@ test('same committed input produces identical bytes and an exact offline attesta
   assert.deepEqual(first,second);
   assert.equal(first.manifest.templateSha256,createHash('sha256').update(first.bytes).digest('hex'));
   assert.equal(first.manifest.awsExecuted,false);
+  assert.equal(first.manifest.ingress,'held');
+  const template=JSON.parse(first.bytes);
+  assert.equal(template.Resources.Cdn9963B1AD.Properties.DistributionConfig.Enabled,false);
+  assert.equal(template.Outputs.ReleaseUrl,undefined);
+  assert.ok(template.Outputs.HeldDistributionHostname);
 });
 
 test('rejects changed destination, extra service, missing cost tags or cost/protection drift',()=>{
@@ -21,11 +28,19 @@ test('rejects changed destination, extra service, missing cost tags or cost/prot
     r=>{r.Data.Properties.Tags=[];},
     r=>{r.Data.Properties.GlobalSecondaryIndexes[0].OnDemandThroughput.MaxReadRequestUnits=21;},
     r=>{r.Web3C8945DB.Properties.PublicAccessBlockConfiguration.BlockPublicPolicy=false;},
+    r=>{r.Cdn9963B1AD.Properties.DistributionConfig.Enabled=true;},
     r=>{r.Cdn9963B1AD.Properties.DistributionConfig.WebACLId='additional-service';},
   ]) {
     const template=JSON.parse(bytes);
     alter(template.Resources);
     assert.throws(()=>verifyFreshStorage(template,manifest),/Unexpected first storage release scope/);
+  }
+});
+
+test('held phase rejects legacy, API, callback, and runtime artifact options',()=>{
+  for (const opts of [{}, {freshProject:true,apiRegionalHost:'abcdefghij.execute-api.ap-northeast-1.amazonaws.com'},
+    {freshProject:true,callbackGuardOnly:true}, {freshProject:true,includeRuntimeArtifacts:true}]) {
+    assert.throws(()=>makeStack(new App(),{...opts,holdFirstIngress:true}),/Held ingress is limited/);
   }
 });
 

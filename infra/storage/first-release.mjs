@@ -50,6 +50,8 @@ export function verifyFreshStorage(template, target) {
     Object.values(web.Properties.PublicAccessBlockConfiguration).every(val=>val===true));
   require(web.Properties.VersioningConfiguration?.Status==='Enabled');
   const edge=cdn.Properties.DistributionConfig;
+  require(edge.Enabled===false && isDeepStrictEqual(Object.keys(template.Outputs).sort(),
+    ['HeldDistributionHostname','ReleaseBucket','ReleaseDistributionId']));
   require(edge.Origins?.length===1 && !edge.CacheBehaviors && !edge.WebACLId && !edge.Logging &&
     !edge.CustomErrorResponses && edge.DefaultCacheBehavior?.ViewerProtocolPolicy==='redirect-to-https');
 }
@@ -58,12 +60,12 @@ export function buildFirstStorageArtifact() {
   const temporary=mkdtempSync(join(tmpdir(),'ipad-storage-assembly-'));
   try {
     const app=new App({outdir:temporary,analyticsReporting:false});
-    const stack=makeStack(app,{freshProject:true});
+    const stack=makeStack(app,{freshProject:true,holdFirstIngress:true});
     const template=app.synth().getStackArtifact(stack.artifactId).template;
     verifyFreshStorage(template,{stackName:stack.stackName,region:stack.region});
     const bytes=JSON.stringify(ordered(template),null,2)+'\n';
     const manifest={schemaVersion:1,stackName,region,templateFile:'storage.template.json',templateSha256:sha256(bytes),
-      operation:'candidate-only',awsExecuted:false};
+      operation:'candidate-only',ingress:'held',awsExecuted:false};
     return {bytes,manifest};
   } finally {rmSync(temporary,{recursive:true,force:true});}
 }
