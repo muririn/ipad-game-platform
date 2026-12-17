@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>ホタル採集 | 反射ゲーム</title>
+<style>
+*{box-sizing:border-box}html{color-scheme:dark;background:#10262b;color:#fcf5de;font:16px system-ui,sans-serif}
+body{margin:0;padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(14px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));background:radial-gradient(ellipse at top,#31554f,#10262b 72%);min-height:100vh}
+main{max-width:42rem;margin:auto}.hero{display:grid;grid-template-columns:1fr auto;place-items:center stretch;gap:8px;padding:clamp(12px,3vw,24px);border:2px solid #69877a;border-radius:28px;background:linear-gradient(90deg,#17393df2 25%,#14343db8),url("./art.webp") center/cover,#17393d}
+h1{font-size:clamp(25px,6vw,44px);margin:.06em 0 .17em;line-height:1.16}p{margin:.3rem 0}.eyebrow{letter-spacing:.15em;color:#d9eea4;font-weight:800;font-size:.75rem}.description{max-width:32ch;line-height:1.42}
+.mascot{width:clamp(64px,19vw,130px);height:auto;overflow:visible}.eyes-miss,.eyes-combo{display:none}
+#mascot[data-mood="miss"] .eyes-normal,#mascot[data-mood="combo"] .eyes-normal{display:none}
+#mascot[data-mood="miss"] .eyes-miss,#mascot[data-mood="combo"] .eyes-combo{display:inline}
+#mascot[data-mood="hit"] svg{transform:rotate(-10deg) translateY(-3px)}
+#mascot[data-mood="combo"] svg{transform:rotate(10deg) scale(1.11);filter:drop-shadow(0 0 9px #fbdc70)}
+#mascot[data-mood="miss"] svg{transform:rotate(-9deg);opacity:.78}
+.mascot{transition:transform .16s ease,opacity .16s ease}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin:10px 0;text-align:center;font-variant-numeric:tabular-nums}
+.stats span{background:#193d44;border:1px solid #62837a;border-radius:17px;padding:.35em .15em;color:#e8f1d9}
+.stats b{color:#ffe387;font-size:1.24em}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px auto;width:min(100%,46vh,420px);min-width:min(100%,190px)}
+button{touch-action:manipulation;font:inherit;color:inherit;cursor:pointer;font-weight:800}
+.cell{aspect-ratio:1;min-height:46px;border:2px solid #53756e;border-radius:clamp(17px,4.5vw,27px);background:linear-gradient(#294e52,#203d45);font-size:clamp(22px,6vw,48px);color:#a8c3b0;box-shadow:0 4px 0 #102933}
+.cell[data-lit="true"]{background:#ffe88a;border-color:#fff5be;color:#344a22;box-shadow:0 4px 0 #aa843e,0 0 16px #e7d37166}
+button:focus-visible{outline:3px solid white;outline-offset:2px}.cell:disabled{cursor:default}
+.controls{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+.controls button{min-height:48px;border-radius:24px;padding:.5em 1.15em}
+#start{background:#fce288;color:#213921;border:2px solid #fff0a4;box-shadow:0 4px 0 #9b793e}
+#start:disabled{opacity:.68;cursor:default}
+#sound{min-width:7.2em;background:#244950;border:2px solid #78998b;color:#f6ffe5}
+#status{min-height:1.5em;text-align:center;font-weight:750;color:#fff2cb;margin:.7em 0 .32em}
+@media(orientation:landscape) and (max-height:650px){main{max-width:46rem;display:grid;grid-template-columns:1fr 1fr;column-gap:14px;align-items:center}.hero{grid-column:1;grid-row:1}.stats{grid-column:1;grid-row:2}.grid{grid-column:2;grid-row:1/5;width:min(100%,63vh,340px);min-width:0}#status{grid-column:1;grid-row:3}.controls{grid-column:1;grid-row:4}}
+@media(prefers-reduced-motion:reduce){.mascot{transition:none}}
+</style>
+</head>
+<body><main>
+<header class="hero"><div><p class="eyebrow">NIGHT FIELD / 01</p><h1>ホタル採集</h1><p class="description">30秒で、光ったマスの ✦ をタップ！ 5回連続でボーナス。空振りは −1 点。</p></div>
+<div id="mascot" data-mood="ready" aria-hidden="true"><svg class="mascot" viewBox="0 0 120 110">
+<ellipse cx="60" cy="99" rx="29" ry="5" fill="#09272f" opacity=".65"/>
+<path d="M47 62C18 38 11 66 38 77M73 62C102 38 109 66 82 77" fill="#a9e7cb" stroke="#21454b" stroke-width="3" stroke-linecap="round"/>
+<ellipse cx="60" cy="73" rx="22" ry="25" fill="#ffe783" stroke="#21454b" stroke-width="3"/>
+<path d="M55 43Q42 22 35 21M65 43Q80 22 85 21" fill="none" stroke="#8fd9bb" stroke-width="4" stroke-linecap="round"/>
+<circle cx="35" cy="20" r="5" fill="#ffe783"/><circle cx="85" cy="20" r="5" fill="#ffe783"/>
+<ellipse cx="60" cy="52" rx="24" ry="20" fill="#eff7a6" stroke="#21454b" stroke-width="3"/>
+<g class="eyes-normal" fill="#203938"><circle cx="51" cy="51" r="3"/><circle cx="69" cy="51" r="3"/><path d="M56 57q4 5 8 0" fill="none" stroke="#203938" stroke-width="2.5" stroke-linecap="round"/></g>
+<g class="eyes-miss" fill="none" stroke="#203938" stroke-width="2.7" stroke-linecap="round"><path d="m48 49 6 4-6 3m24-7-6 4 6 3m-15 4q3-3 6 0"/></g>
+<g class="eyes-combo" fill="none" stroke="#203938" stroke-width="2.5" stroke-linecap="round"><path d="m47 52 4-4 4 4m10 0 4-4 4 4m-17 5h8q-4 8-8 0"/></g>
+</svg></div></header>
+<p class="stats"><span>残り <b id="clock">30</b> 秒</span><span>得点 <b id="score">0</b></span><span>空振り <b id="miss">0</b></span></p>
+<div class="grid" id="grid" role="group" aria-label="採集エリア"></div>
+<p id="status" role="status">準備ができたら開始</p>
+<div class="controls"><button id="start" type="button">採集を始める</button><button id="sound" type="button" aria-label="ミュート" aria-pressed="false">音：オン</button></div>
+</main>
+<script type="module">
+import {begin,tap,tick} from './rules.mjs';
+import {makeGameSound} from './sound.mjs';
+const byId=id=>document.getElementById(id);
+const cells=[], audio=makeGameSound(window.AudioContext||window.webkitAudioContext);
+let state=null,frame=0,mute=false,lastMood='ready',moodUntil=0;
+function mood(value,now=0){
+  lastMood=value;moodUntil=now+530;byId('mascot').dataset.mood=value;
+}
+for(let i=0;i<9;i++){
+  const b=document.createElement('button');
+  b.className='cell';b.type='button';
+  b.addEventListener('click',()=>{
+    if(!state)return;
+    const previous=state,now=performance.now();
+    state=tap(state,i,now,Math.random());
+    const cue=state.hits>previous.hits?(state.combo%5===0?'combo':'hit'):state.miss>previous.miss?'miss':null;
+    if(cue){audio.unlock();audio.play(cue);mood(cue,now)}
+    draw();
+  });
+  byId('grid').append(b);cells.push(b);
+}
+function draw(){
+  const running=state?.phase==='playing';
+  cells.forEach((b,i)=>{
+    const lit=!!running&&i===state.target;
+    b.dataset.lit=String(lit);b.textContent=lit?'✦':'·';b.disabled=!running;
+    b.setAttribute('aria-label','マス'+(i+1)+(lit?' ホタル':''));
+  });
+  byId('score').textContent=state?.score??0;byId('miss').textContent=state?.miss??0;
+  byId('start').disabled=running||false;
+  if(state?.phase==='done'){
+    byId('clock').textContent=0;
+    byId('status').textContent='夜明け！ '+state.hits+' 匹・'+state.score+' 点';
+    byId('start').textContent='もう一度遊ぶ';
+  }else if(running)byId('status').textContent=state.note;
+}
+function loop(){
+  if(!state||state.phase!=='playing')return;
+  const now=performance.now(),prev=state;
+  if(lastMood!=='ready'&&now>=moodUntil)mood('ready');
+  state=tick(state,now,Math.random());
+  byId('clock').textContent=Math.ceil(Math.max(0,state.end-now)/1000);
+  if(prev!==state)draw();
+  if(state.phase==='playing')frame=requestAnimationFrame(loop);
+}
+byId('start').onclick=()=>{
+  cancelAnimationFrame(frame);audio.unlock();mood('ready');
+  state=begin(performance.now(),Math.random());draw();loop();
+};
+byId('sound').onclick=()=>{
+  mute=!mute;audio.mute(mute);
+  byId('sound').setAttribute('aria-pressed',String(mute));
+  byId('sound').textContent=mute?'音：オフ':'音：オン';
+  if(!mute)audio.unlock();
+};
+function interruptRound(){
+  if(state?.phase!=='playing')return;
+  cancelAnimationFrame(frame);audio.mute(true);audio.mute(mute);mood('ready');
+  state={...state,phase:'done'};draw();
+  byId('status').textContent='中断しました。もう一度遊べます。';
+}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)interruptRound()});
+window.addEventListener('pagehide',interruptRound);
+draw();
+</script>
+</body></html>
