@@ -29,8 +29,7 @@ test('normal held synthesis is unchanged; isolated create emits no reserved capa
  assert.throws(()=>checkUnreservedFirstCreate(checked,{...evidence,changeSetType:'UPDATE'},account),/CREATE_EVIDENCE/);
  assert.throws(()=>checkUnreservedFirstCreate(checked,{...evidence,functionRead:'AccessDeniedException'},account),/CREATE_EVIDENCE/);
  assert.throws(()=>checkUnreservedFirstCreate(checked,{...evidence,stackRead:'TIMEOUT'},account),/CREATE_EVIDENCE/);
- const injected=structuredClone(checked);
- injected.Resources.Late={Type:'AWS::Lambda::Permission'};
+ const injected={...checked,Resources:{...checked.Resources,Late:{Type:'AWS::Lambda::Permission'}}};
  assert.throws(()=>checkUnreservedFirstCreate(injected,evidence,account),/INGRESS_PRESENT/);
  assert.throws(()=>synth({protectedFirstCreateWithoutCapacity:true,ingress:'enabled'}),/distinct|separate plan/);
 });
