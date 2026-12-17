@@ -69,9 +69,9 @@ jobs:
           trails="$(aws_read cloudtrail describe-trails --region ap-northeast-1 --include-shadow-trails --output json | jq -er '.trailList | arrays | map(.TrailARN | strings) | unique | length')" || hold 'Tokyo-visible trails inconclusive'
           regions="$(aws_read ec2 describe-regions --region ap-northeast-1 --output json | jq -er '.Regions | arrays | map(.RegionName) | unique | .[]')" || hold 'Enabled-region metadata inconclusive'
           mapfile -t ordered <<<"$regions"
-          grep -Fxq ap-northeast-1 <<<"$regions" && (( {#ordered[@]} <= 40 )) || hold 'Enabled-region list invalid'
+          grep -Fxq ap-northeast-1 <<<"$regions" && (( ${#ordered[@]} <= 40 )) || hold 'Enabled-region list invalid'
           stores=0
-          for region in "{ordered[@]}"; do
+          for region in "${ordered[@]}"; do
             [[ "$region" =~ ^[a-z]{2}(-[a-z0-9]+)+-[0-9]+$ ]] || hold 'Enabled-region identifier invalid'
             n="$(aws_read cloudtrail list-event-data-stores --region "$region" --output json | jq -er '.EventDataStores | arrays | length')" || hold 'CloudTrail Lake inventory inconclusive'
             (( stores += n )) || true
