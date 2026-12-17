@@ -6,11 +6,13 @@ import { InMemoryScoreService } from '../ipad-f06/score-service.ts';
 import { makeLocalApi } from './local-api/router.ts';
 import { BREAKOUT_GAME_ID, breakoutScoreRules } from '../src/breakout-rules.ts';
 
+import { incidentBodyLimit, incidentPath, makeLocalIncidentIntake } from './local-api/incident.ts';
+
 export const devHost = '127.0.0.1';
 export const devPort = 5173;
 const host = `${devHost}:${devPort}`;
 const origin = `http://${host}`;
-const limit = 256 * 1024;
+const gameBodyLimit = 256 * 1024;
 
 function error(res: ServerResponse, status: number, code: string): void {
   res.writeHead(status, {'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Connection': 'close'});
@@ -20,6 +22,7 @@ function error(res: ServerResponse, status: number, code: string): void {
 export function localApiPlugin(): Plugin {
   const handle = makeLocalApi({
     origin, ownerId: 'local-dev',
+    incidents: makeLocalIncidentIntake(),
     saves: new SaveService(new InMemorySaveStore()),
     scores: new InMemoryScoreService({ [BREAKOUT_GAME_ID]: breakoutScoreRules }),
   });
@@ -33,6 +36,7 @@ export function localApiPlugin(): Plugin {
       for (const [key, value] of Object.entries(req.headers)) {
         if (value !== undefined) headers.set(key, Array.isArray(value) ? value.join(', ') : value);
       }
+      const limit = path.split('?', 1)[0] === incidentPath ? incidentBodyLimit : gameBodyLimit;
       const declared = headers.get('Content-Length');
       if (declared !== null && Number(declared) > limit) {
         error(res, 413, 'BODY_TOO_LARGE');

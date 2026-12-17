@@ -1,6 +1,7 @@
 import {useEffect,useState} from 'react';
 import {platformTitle} from './platform';
 import {Breakout} from './Breakout';
+import {LocalIncidentProbe} from './LocalIncidentProbe';
 import {localApiEnabled,localGameApi} from './local-client';
 import type {BrowserAuth, BrowserAuthState} from './auth/browser-auth';
 
@@ -26,6 +27,7 @@ export function App({auth}: {auth?: BrowserAuth}) {
     <h1>{platformTitle}</h1>
     {localApiEnabled ? <>
       <h2>ブロック崩し</h2><Breakout api={localGameApi}/>
+      <LocalIncidentProbe />
       <p>ローカル開発用です。保存と順位表はサーバープロセスの再起動で消えます。</p>
     </> : state === 'authenticated' && auth ? <>
       <button type="button" onClick={()=>{auth.signOut();setState(auth.state());}}>ログアウト</button>
