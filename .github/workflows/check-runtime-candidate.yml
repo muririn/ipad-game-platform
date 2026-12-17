@@ -1,5 +1,9 @@
 name: Check runtime candidate for held IaC planning
 on:
+  workflow_run:
+    workflows: [Verify]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       protected_pin:
@@ -9,15 +13,39 @@ on:
 permissions:
   actions: read
   contents: read
+concurrency:
+  group: ipad-game-runtime-candidate-main
+  cancel-in-progress: false
 jobs:
   check:
-    if: github.repository == 'muririn/ipad-game-platform' && github.ref == 'refs/heads/main' && github.event.repository.private
+    if: >-
+      github.repository == 'muririn/ipad-game-platform' &&
+      github.ref == 'refs/heads/main' && github.event.repository.private &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.id == github.event.repository.id &&
+       github.event.workflow_run.head_sha == github.sha))
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        if: github.event_name == 'workflow_run'
+        with:
+          node-version-file: '.nvmrc'
+          package-manager-cache: false
+      - name: Rebuild a trusted main Lambda candidate for comparison
+        if: github.event_name == 'workflow_run'
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          npm ci --ignore-scripts
+          npm run package:lambda -- "$RUNNER_TEMP/independent-main-build"
       - name: Test offline candidate and quota verifiers
         run: |
           python3 -m unittest discover -s quality/release-artifact -p test_verify_lambda_candidate.py
@@ -28,12 +56,35 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PIN: ${{ inputs.protected_pin }}
+          AUTO_RUN_ID: ${{ github.event.workflow_run.id }}
+          AUTO_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
         run: |
           set -euo pipefail
           umask 077
           tmp="$(mktemp -d)"
           trap 'rm -rf "$tmp"' EXIT
-          printf '%s' "$PIN" > "$tmp/pin"
+          repo="repos/muririn/ipad-game-platform"
+          gh api "$repo/git/ref/heads/main" > "$tmp/head"
+          test "$(jq -r '.object.sha' "$tmp/head")" = "$GITHUB_SHA"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
+            [[ "$AUTO_RUN_ID" =~ ^[0-9]{1,19}$ && "$AUTO_RUN_ATTEMPT" =~ ^[0-9]{1,19}$ ]]
+            gh api "$repo/actions/runs/$AUTO_RUN_ID" > "$tmp/run"
+            gh api "$repo/actions/workflows/verify.yml" > "$tmp/workflow"
+            artifact_name="ipad-lambda-candidate-$GITHUB_SHA-$AUTO_RUN_ATTEMPT"
+            gh api "$repo/actions/runs/$AUTO_RUN_ID/artifacts" -X GET -f "name=$artifact_name" > "$tmp/list"
+            digest="$(sha256sum "$RUNNER_TEMP/independent-main-build/lambda.zip" | cut -d ' ' -f1)"
+            jq -e -n --slurpfile run "$tmp/run" --slurpfile list "$tmp/list" --slurpfile wf "$tmp/workflow" \
+              --arg commit "$GITHUB_SHA" --arg digest "$digest" --arg name "$artifact_name" \
+              --argjson attempt "$AUTO_RUN_ATTEMPT" --argjson run_id "$AUTO_RUN_ID" '
+              if $list[0].total_count != 1 or ($list[0].artifacts|length) != 1 or
+                 $list[0].artifacts[0].name != $name then error("HOLD: candidate missing or ambiguous") else
+              {repo_id:$run[0].repository.id,workflow_id:$wf[0].id,commit:$commit,run_id:$run_id,
+               attempt:$attempt,artifact_id:$list[0].artifacts[0].id,
+               archive_sha256:($list[0].artifacts[0].digest|sub("^sha256:";"")),lambda_sha256:$digest} end
+            ' > "$tmp/pin"
+          else
+            printf '%s' "$PIN" > "$tmp/pin"
+          fi
           read -r run artifact < <(python3 -c '
           import json, sys
           p = json.load(open(sys.argv[1]))
@@ -42,8 +93,6 @@ jobs:
               sys.exit(2)
           print(*values)
           ' "$tmp/pin")
-          repo="repos/muririn/ipad-game-platform"
-          gh api "$repo/git/ref/heads/main" > "$tmp/head"
           gh api "$repo/actions/runs/$run" > "$tmp/run"
           gh api "$repo/actions/artifacts/$artifact" > "$tmp/artifact"
           curl -fsSL --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize 10485760 \
