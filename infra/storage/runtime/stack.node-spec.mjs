@@ -129,7 +129,7 @@ test('opaque greenfield uses the pre-existing boundary and removes every secret 
 test('protected Tokyo plan pins its real-shape inputs but never authorizes deployment', () => {
   const account = '222222222222';
   const options = {
-    mode:'PROTECTED_PLAN_ONLY', account, appOrigin:'https://d0123abcd1234.cloudfront.net',
+    mode:'PROTECTED_PLAN_ONLY', ingress:'held', account, appOrigin:'https://d0123abcd1234.cloudfront.net',
     domainPrefix:'ipad-game-fixture012', ownerMode:'opaque-greenfield',
     runtimeBoundaryArn:'arn:aws:iam::'+account+':policy/ipad-game-runtime-boundary',
     artifact:{bucket:'ipad-game-lambda-artifacts-'+account+'-ap-northeast-1',objectVersion:'NoNetworkCaseA',sha256:'1'.repeat(64)},
@@ -148,7 +148,14 @@ test('protected Tokyo plan pins its real-shape inputs but never authorizes deplo
   equal(fn.Environment.Variables.SCORE_OWNER_MODE,'opaque-greenfield');
   equal(res.some(r=>r.Type==='AWS::IAM::ManagedPolicy'),false);
   ok(!JSON.stringify(plan).includes('SCORE_OWNER_SECRET'));
+  equal(fn.ReservedConcurrentExecutions,0);
+  equal(plan.Outputs?.ApiOrigin,undefined);
+  ok(res.every(r=>!r.Type.startsWith('AWS::ApiGatewayV2::') && r.Type!=='AWS::Lambda::Permission'));
+
   for (const bad of [
+    {ingress:undefined},
+    {ingress:'automatic'},
+    {ingress:'enabled'},
     {appOrigin:options.appOrigin+'/callback'},
     {appOrigin:'https://game.example.com'},
     {runtimeBoundaryArn:options.runtimeBoundaryArn+'-unknown'},

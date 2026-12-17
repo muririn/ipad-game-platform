@@ -161,3 +161,5 @@ References: [DynamoDB transaction IAM](https://docs.aws.amazon.com/amazondynamod
 `makeRuntimeCandidate` の `PROTECTED_PLAN_ONLY` は東京・実アカウント形式・既に所有権の確認が済んでいるCloudFrontホスト・同じアカウントの固定境界ARN・バージョンとSHA-256で固定したLambda ZIP向け。対応するバンドルの明示的な `opaque-greenfield` だけを使い、鍵の方式や疑似エビデンスを受け付けない。ネットワーク呼出やAWS変更はしない。形の検査はAWSでの所有権・存在の確認ではない。
 
 先に東京ストレージ、CloudFront、S3の版、ZIP内容 hash、予算停止、境界の実ポリシー/版、既存スコア領域を別々に検証する。確認不能なら認証も配布も実行しない。変更セットもこの関数からは作らない。
+
+初回の保護済み候補は `ingress: 'held'` を明示します。実行枠は0で、API・呼び出し許可・API出力を作りません。Cognitoの招待限定画面は残るため、ゲートを通過するまで招待しません。保護済みランタイム案では `ingress: 'enabled'` を拒否します。停止保護の実地確認（対象と読戻し、通常の更新経路で停止を上書きできないこと）の後、`makeIngressCandidate` で別スタックの候補を合成します。固定 `live` alias と東京Cognito pool/clientは同じ対象から読戻して照合します。この候補は初回ランタイムの0を引き上げず、通常配布からのランタイム再適用も許可しません。公称枠4は実行経路のない合成専用fixtureでのみ表現できます。これは稼働済みAPIの切り戻し方法ではありません。切り戻しに使うと既存APIを削除する差分になるため停止してください。

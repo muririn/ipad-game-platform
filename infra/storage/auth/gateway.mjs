@@ -32,7 +32,6 @@ function validate(scope, appOrigin, domainPrefix) {
 }
 
 export class GameAuth extends Construct {
-  #stack;
   #clientId;
   #issuer;
   #wired = false;
@@ -40,7 +39,6 @@ export class GameAuth extends Construct {
   constructor(scope, id, { appOrigin, domainPrefix }) {
     validate(scope, appOrigin, domainPrefix);
     super(scope, id);
-    this.#stack = Stack.of(this);
 
     const pool = new CfnUserPool(this, 'UserPool', {
       adminCreateUserConfig: { allowAdminCreateUserOnly: true },
@@ -109,33 +107,38 @@ export class GameAuth extends Construct {
       throw new Error('Pass a Tokyo game Lambda or alias ARN');
     }
     this.#wired = true;
-    const api = new CfnApi(this, 'HttpApi', { protocolType: 'HTTP', name: 'ipad-game-authenticated' });
-    const authorizer = new CfnAuthorizer(this, 'Authorizer', {
+    return bindFixedGameApi(this, { handlerArn, clientId: this.#clientId, issuer: this.#issuer });
+  }
+}
+
+// Split composition candidate; the caller retains responsibility for admission.
+export function bindFixedGameApi(scope, {handlerArn, clientId, issuer}) {
+    const api = new CfnApi(scope, 'HttpApi', { protocolType: 'HTTP', name: 'ipad-game-authenticated' });
+    const authorizer = new CfnAuthorizer(scope, 'Authorizer', {
       apiId: api.ref, name: 'CognitoGameAccessToken', authorizerType: 'JWT',
       identitySource: ['$request.header.Authorization'],
-      jwtConfiguration: { audience: [this.#clientId], issuer: this.#issuer },
+      jwtConfiguration: { audience: [clientId], issuer: issuer },
     });
-    const integration = new CfnIntegration(this, 'GameLambda', {
+    const integration = new CfnIntegration(scope, 'GameLambda', {
       apiId: api.ref, integrationType: 'AWS_PROXY', integrationUri: handlerArn,
       payloadFormatVersion: '2.0', timeoutInMillis: 6000,
     });
-    const permissions = routes.map(({ id, method, invoke }) => new CfnPermission(this, id + 'Invoke', {
+    const permissions = routes.map(({ id, method, invoke }) => new CfnPermission(scope, id + 'Invoke', {
       action: 'lambda:InvokeFunction', functionName: handlerArn,
       principal: 'apigateway.amazonaws.com', sourceAccount: Aws.ACCOUNT_ID,
-      sourceArn: this.#stack.formatArn({
+      sourceArn: Stack.of(scope).formatArn({
         service: 'execute-api', resource: api.ref,
         resourceName: stageName + '/' + method + '/' + invoke,
       }),
     }));
-    const gatewayRoutes = routes.map(({ id, method, route, scope: requiredScope }) => new CfnRoute(this, id, {
+    const gatewayRoutes = routes.map(({ id, method, route, scope: requiredScope }) => new CfnRoute(scope, id, {
       apiId: api.ref, routeKey: method + ' ' + route, target: 'integrations/' + integration.ref,
       authorizationType: 'JWT', authorizerId: authorizer.ref, authorizationScopes: [requiredScope],
     }));
-    const stage = new CfnStage(this, 'Stage', {
+    const stage = new CfnStage(scope, 'Stage', {
       apiId: api.ref, stageName, autoDeploy: true,
       defaultRouteSettings: { detailedMetricsEnabled: false, throttlingRateLimit: 5, throttlingBurstLimit: 10 },
     });
     for (const dependency of [...permissions, ...gatewayRoutes]) stage.addResourceDependency(dependency);
     return Object.freeze({ apiId: api.ref, apiEndpoint: api.attrApiEndpoint });
-  }
 }
