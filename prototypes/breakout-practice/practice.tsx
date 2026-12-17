@@ -3,6 +3,7 @@ import {createRoot} from 'react-dom/client';
 import {Breakout} from '../../src/Breakout';
 import {feedback, notes, type Snapshot} from './feedback';
 import '../../src/style.css';
+import './shelf.css';
 import {trialDeadline} from './trial';
 function Practice() {
  const [muted,setMuted]=useState(false);
@@ -32,6 +33,26 @@ function Practice() {
  };
  return <div onClickCapture={unlock}><h1>ブロック崩し・練習</h1><p>ログイン不要の練習モードです。記録の保存・ランキング登録はありません。</p><svg role="img" aria-label="まるいマスコット、ポン" width="72" height="72" viewBox="0 0 72 72"><circle cx="36" cy="36" r="31" fill={face==='miss'?'#fca5a5':face==='clear'?'#fde68a':'#a5f3fc'}/><circle cx="25" cy="31" r="3" fill="#101a2c"/><circle cx="47" cy="31" r="3" fill="#101a2c"/><path d={face==='miss'?'M28 46 Q36 36 44 46':'M28 41 Q36 51 44 41'} fill="none" stroke="#101a2c" strokeWidth="3" strokeLinecap="round"/><circle cx="19" cy="40" r="3" fill="#f472b6"/><circle cx="53" cy="40" r="3" fill="#f472b6"/></svg><div><button type="button" aria-pressed={muted} onClick={()=>{if(sound.current)sound.current.master.gain.value=muted?0.45:0;setMuted(!muted);}}>ミュート {muted?'オン':'オフ'}</button></div><Breakout onPracticeFrame={update}/></div>;
 }
+function TrialShelf() {
+ const [playing,setPlaying]=useState(false);
+ const cartridge=useRef<HTMLButtonElement>(null);
+ const back=useRef<HTMLButtonElement>(null);
+ const userNavigated=useRef(false);
+ useEffect(()=>{
+  if(userNavigated.current)(playing?back:cartridge).current?.focus();
+ },[playing]);
+ const navigate=(next:boolean)=>{userNavigated.current=true;setPlaying(next);};
+ if(playing)return <><button className="trial-return" type="button" ref={back} onClick={()=>navigate(false)}>← カセット棚に戻る</button><Practice /></>;
+ return <section className="trial-shelf" aria-labelledby="trial-shelf-title">
+  <h1 id="trial-shelf-title">カセット棚</h1>
+  <p>試遊できるカセットを選んでください。</p>
+  <ul>
+   <li><button className="trial-cartridge" type="button" ref={cartridge} onClick={()=>navigate(true)}>ブロック崩し<small>遊べます</small></button></li>
+   <li><button className="trial-cartridge" type="button" disabled>音ゲー<small>準備中</small></button></li>
+   <li><button className="trial-cartridge" type="button" disabled>ホタル採集<small>準備中</small></button></li>
+  </ul>
+ </section>;
+}
 const root=createRoot(document.querySelector('#root')!);
 const deadline=trialDeadline(location.search);
 let timer:ReturnType<typeof setTimeout>|undefined;
@@ -50,7 +71,7 @@ function checkExpiry(){
   timer=setTimeout(checkExpiry,Math.min(2147483647,deadline-Date.now()));
  }
 }
-if(Date.now()<deadline)root.render(<Practice />);
+if(Date.now()<deadline)root.render(<TrialShelf />);
 if(Number.isFinite(deadline)){
  window.addEventListener('focus',checkExpiry,true);
  window.addEventListener('pageshow',checkExpiry,true);
