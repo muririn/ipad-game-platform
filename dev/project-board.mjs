@@ -1,0 +1,165 @@
+import {appendFileSync, readFileSync} from 'node:fs';
+import process from 'node:process';
+import {pathToFileURL} from 'node:url';
+
+const owner = 'muririn';
+const repo = `${owner}/ipad-game-platform`;
+const repoId = 1499292716;
+const api = 'https://api.github.com';
+const projectNumber = 1;
+const statuses = ['Todo', 'In Progress', 'In Review', 'Done'];
+const validNumber = n => Number.isSafeInteger(n) && n > 0;
+function issueNumber(v) {
+  if (typeof v !== 'string' || !/^[1-9][0-9]{0,9}$/.test(v)) return;
+  return Number(v);
+}
+const branchNumber = ref => typeof ref === 'string' ? issueNumber(/^issue-([1-9][0-9]{0,9})$/.exec(ref)?.[1]) : undefined;
+const sameRepo = r => r?.id === repoId && r.full_name === repo;
+
+function matchingPull(pr, branch) {
+  return sameRepo(pr?.head?.repo) && pr.head.ref === branch &&
+    sameRepo(pr?.base?.repo) && pr.base.ref === 'main';
+}
+
+// Event data chooses an issue number, never the desired status or code to run.
+export function classify(event, payload, dispatchOnMain = false) {
+  if (!sameRepo(payload?.repository)) return;
+  let n;
+  if (event === 'issues' && payload.action === 'opened' && !payload.issue?.pull_request) {
+    n = payload.issue?.number;
+  } else if (event === 'create' && payload.ref_type === 'branch') {
+    n = branchNumber(payload.ref);
+  } else if (event === 'pull_request_target' &&
+      ['opened', 'reopened', 'ready_for_review', 'closed'].includes(payload.action)) {
+    const ref = payload.pull_request?.head?.ref;
+    if (matchingPull(payload.pull_request, ref)) n = branchNumber(ref);
+  } else if (event === 'workflow_dispatch' && dispatchOnMain) {
+    n = issueNumber(payload.inputs?.issue_number);
+  }
+  return validNumber(n) ? n : undefined;
+}
+
+export function statusFromFacts(n, pulls, branchExists) {
+  if (!validNumber(n) || !Array.isArray(pulls) || pulls.length >= 100 || typeof branchExists !== 'boolean') {
+    throw new Error('Incomplete repository facts');
+  }
+  const relevant = pulls.filter(pr => matchingPull(pr, `issue-${n}`));
+  if (relevant.some(pr => pr.state === 'closed' && typeof pr.merged_at === 'string' && pr.merged_at.length > 0)) return 'Done';
+  if (relevant.some(pr => pr.state === 'open')) return 'In Review';
+  return branchExists ? 'In Progress' : 'Todo';
+}
+
+export function transition(current, desired) {
+  if (!statuses.includes(desired)) throw new Error('Unexpected desired status');
+  // A manual Done card is not reopened by lagging events. Keep a manual hold
+  // while the issue has no active branch or PR.
+  if (current === 'Done' || current === desired || (current === 'ブロック中' && desired === 'Todo')) return;
+  if (current && !statuses.includes(current) && current !== 'ブロック中') return;
+  return desired;
+}
+
+function nonEmpty(v) { return typeof v === 'string' && v.length > 0; }
+
+export async function synchronize({n, read, graphql, dryRun}) {
+  if (!validNumber(n)) throw new Error('Invalid issue');
+  const issue = await read(`/issues/${n}`);
+  if (issue?.number !== n || issue.pull_request || issue.repository_url !== `${api}/repos/${repo}` || !nonEmpty(issue.node_id)) {
+    throw new Error('Expected an issue in the configured repository');
+  }
+  const branch = `issue-${n}`;
+  const pulls = await read(`/pulls?state=all&base=main&head=${encodeURIComponent(`${owner}:${branch}`)}&per_page=100`);
+  const ref = await read(`/git/ref/heads/${branch}`, true);
+  if (ref !== null && ref?.ref !== `refs/heads/${branch}`) throw new Error('Unexpected branch response');
+  const desired = statusFromFacts(n, pulls, ref !== null);
+
+  const cfg = await graphql(`query Board($owner: String!, $number: Int!) {
+    viewer { login }
+    user(login: $owner) {
+      projectV2(number: $number) {
+        id number
+        field(name: "Status") { ... on ProjectV2SingleSelectField { id options { id name } } }
+      }
+    }
+  }`, {owner, number: projectNumber});
+  const p = cfg.user?.projectV2;
+  const f = p?.field;
+  if (cfg.viewer?.login !== owner || p?.number !== projectNumber || !nonEmpty(p.id) || !nonEmpty(f?.id) || !Array.isArray(f.options)) {
+    throw new Error('Expected project owner, project and Status field');
+  }
+  const options = Object.fromEntries(statuses.map(name => {
+    const matches = f.options.filter(o => o.name === name && nonEmpty(o.id));
+    if (matches.length !== 1) throw new Error('Missing or ambiguous Status option');
+    return [name, matches[0].id];
+  }));
+  if (dryRun) return {desired, changed: false};
+
+  // GitHub returns the existing item when its content is already in this project.
+  const added = await graphql(`mutation Add($project: ID!, $content: ID!) {
+    addProjectV2ItemById(input: {projectId: $project, contentId: $content}) { item { id } }
+  }`, {project: p.id, content: issue.node_id});
+  const itemId = added.addProjectV2ItemById?.item?.id;
+  if (!nonEmpty(itemId)) throw new Error('Project item not confirmed');
+  const data = await graphql(`query Item($item: ID!) {
+    node(id: $item) { ... on ProjectV2Item {
+      id isArchived project { id } content { ... on Issue { id } }
+      fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } }
+    } }
+  }`, {item: itemId});
+  const item = data.node;
+  if (item?.id !== itemId || item.project?.id !== p.id || item.content?.id !== issue.node_id ||
+      typeof item.isArchived !== 'boolean') throw new Error('Project item identity not confirmed');
+  if (item.isArchived) return {desired, changed: false};
+  const next = transition(item.fieldValueByName?.name, desired);
+  if (!next) return {desired, changed: false};
+  const result = await graphql(`mutation SetStatus($project: ID!, $item: ID!, $field: ID!, $option: String!) {
+    updateProjectV2ItemFieldValue(input: {
+      projectId: $project, itemId: $item, fieldId: $field, value: {singleSelectOptionId: $option}
+    }) { projectV2Item { id } }
+  }`, {project: p.id, item: itemId, field: f.id, option: options[next]});
+  if (result.updateProjectV2ItemFieldValue?.projectV2Item?.id !== itemId) throw new Error('Status update not confirmed');
+  return {desired, changed: true};
+}
+
+function jsonRequest(path, token, payload) {
+  return globalThis.fetch(api + path, {
+    headers: {accept: 'application/vnd.github+json', authorization: `Bearer ${token}`, 'content-type': 'application/json'},
+    method: payload ? 'POST' : 'GET', body: payload && JSON.stringify(payload), redirect: 'error',
+    signal: globalThis.AbortSignal.timeout(15000),
+  });
+}
+
+async function main() {
+  const env = process.env;
+  const payload = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8'));
+  const n = classify(env.GITHUB_EVENT_NAME, payload, env.GITHUB_REF === 'refs/heads/main');
+  if (process.argv[2] === 'classify') {
+    appendFileSync(env.GITHUB_OUTPUT, `issue=${n ?? ''}\n`);
+    return;
+  }
+  if (!n || String(n) !== env.BOARD_ISSUE) throw new Error('Validated issue not confirmed');
+  if (!env.PROJECT_BOARD_TOKEN) {
+    process.stdout.write('::notice::Project automation inactive: PROJECT_BOARD_TOKEN is not configured.\n');
+    return;
+  }
+  if (!env.REPO_READ_TOKEN) throw new Error('Missing repository read credential');
+  const read = async (path, allowAbsent = false) => {
+    const response = await jsonRequest(`/repos/${repo}${path}`, env.REPO_READ_TOKEN);
+    if (allowAbsent && response.status === 404) return null;
+    if (!response.ok || /rel="next"/.test(response.headers.get('link') ?? '')) throw new Error('Repository read incomplete');
+    return response.json();
+  };
+  const graphql = async (query, variables) => {
+    const response = await jsonRequest('/graphql', env.PROJECT_BOARD_TOKEN, {query, variables});
+    if (!response.ok) throw new Error('Project API request failed');
+    const decoded = await response.json();
+    if (decoded.errors?.length || !decoded.data) throw new Error('Project API access or configuration failed');
+    return decoded.data;
+  };
+  const dryRun = env.GITHUB_EVENT_NAME === 'workflow_dispatch' && String(payload.inputs?.dry_run) !== 'false';
+  const result = await synchronize({n, read, graphql, dryRun});
+  process.stdout.write(`#${n}: ${result.desired} (${dryRun ? 'dry run' : result.changed ? 'updated' : 'unchanged'})\n`);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch(() => { process.stderr.write('Project board sync stopped; check target, workflow inputs, credentials and Status options.\n'); process.exitCode = 1; });
+}
