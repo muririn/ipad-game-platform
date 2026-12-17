@@ -7,7 +7,7 @@ import {tagGameBilling} from './budget-scope.mjs';
 import {attachAuthenticatedEdge, noCacheOriginErrors, validatedGatewayHost} from './edge-phase2.mjs';
 
 // Default keeps the original stack/table identity. Opt in only for verified greenfield installs.
-export function makeStack(app, {freshProject = false, apiRegionalHost, callbackGuardOnly = false, includeRuntimeArtifacts = false} = {}) {
+export function makeStack(app, {freshProject = false, apiRegionalHost, callbackGuardOnly = false, includeRuntimeArtifacts = false, holdFirstIngress = false} = {}) {
   if (typeof callbackGuardOnly !== 'boolean' || (callbackGuardOnly && apiRegionalHost !== undefined)) {
     throw new TypeError('Conflicting edge phase options');
   }
@@ -16,6 +16,9 @@ export function makeStack(app, {freshProject = false, apiRegionalHost, callbackG
   if (typeof freshProject !== 'boolean') throw new TypeError('freshProject must be boolean');
   if (typeof includeRuntimeArtifacts !== 'boolean' || (includeRuntimeArtifacts && !freshProject)) {
     throw new TypeError('Runtime artifacts require the named project storage stack');
+  }
+  if (typeof holdFirstIngress !== 'boolean' || (holdFirstIngress && (!freshProject || authenticatedEdge || includeRuntimeArtifacts))) {
+    throw new TypeError('Held ingress is limited to new standalone storage');
   }
   const stack = new Stack(app, 'IpadGameStorage', {
     ...(freshProject ? {stackName: 'ipad-game-app-storage'} : {}),
@@ -36,6 +39,7 @@ export function makeStack(app, {freshProject = false, apiRegionalHost, callbackG
   const staticOrigin = S3BucketOrigin.withOriginAccessControl(web);
   const cdn = new Distribution(stack, 'Cdn', {
     defaultRootObject: 'index.html',
+    ...(holdFirstIngress ? {enabled:false} : {}),
     ...(authenticatedEdge ? {errorResponses:noCacheOriginErrors()} : {}),
     defaultBehavior: {
       origin: staticOrigin,
@@ -68,7 +72,8 @@ export function makeStack(app, {freshProject = false, apiRegionalHost, callbackG
   }
   new CfnOutput(stack, 'ReleaseBucket', {value: web.bucketName});
   new CfnOutput(stack, 'ReleaseDistributionId', {value: cdn.distributionId});
-  new CfnOutput(stack, 'ReleaseUrl', {value: `https://${cdn.distributionDomainName}`});
+  if (holdFirstIngress) new CfnOutput(stack, 'HeldDistributionHostname', {value:cdn.distributionDomainName});
+  else new CfnOutput(stack, 'ReleaseUrl', {value: `https://${cdn.distributionDomainName}`});
   if (includeRuntimeArtifacts) {
     const artifacts = new Bucket(stack, 'RuntimeArtifacts', {
       bucketName: `ipad-game-lambda-artifacts-${Aws.ACCOUNT_ID}-ap-northeast-1`,
