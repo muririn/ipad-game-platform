@@ -1,0 +1,86 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Private breakout practice asset and a non-public fixed-key three-hour URL signer
+Resources:
+  Asset:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      LifecycleConfiguration:
+        Rules:
+          - Id: DeleteOnlyExpiredPracticeAsset
+            Prefix: play/
+            ExpirationInDays: 1
+            Status: Enabled
+      Tags:
+        - Key: IpadGameBudgetScope
+          Value: ipad-game-platform
+  AssetPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Asset
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: RequireTLS
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource: [!GetAtt Asset.Arn, !Sub '${Asset.Arn}/*']
+            Condition:
+              Bool:
+                aws:SecureTransport: 'false'
+  SignerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: ReadOnlyOnePracticeAsset
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub '${Asset.Arn}/play/breakout.html'
+  Signer:
+    Type: AWS::Lambda::Function
+    Properties:
+      Runtime: python3.13
+      Handler: index.handler
+      Role: !GetAtt SignerRole.Arn
+      Timeout: 5
+      MemorySize: 128
+      Environment:
+        Variables:
+          ASSET_BUCKET: !Ref Asset
+      Code:
+        ZipFile: |
+          import os
+          import boto3
+          from botocore.config import Config
+          def handler(event, context):
+              if event != {"action": "issue-three-hour-breakout-trial"}:
+                  raise ValueError("Invalid request")
+              client = boto3.client("s3", config=Config(signature_version="s3v4", s3={"addressing_style":"virtual"}))
+              url = client.generate_presigned_url("get_object", Params={"Bucket": os.environ["ASSET_BUCKET"], "Key": "play/breakout.html", "ResponseCacheControl": "no-store", "ResponseContentType": "text/html; charset=utf-8", "ResponseContentDisposition": "inline"}, ExpiresIn=10800)
+              return {"url": url}
+Outputs:
+  AssetBucket:
+    Value: !Ref Asset
+  SignerFunction:
+    Value: !Ref Signer
