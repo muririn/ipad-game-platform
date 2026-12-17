@@ -24,6 +24,9 @@ APIや認証、配信物のアップロード、予算停止、本番の権限�
 ### Produce the first Tokyo storage candidate offline
 
 Run `node first-release.mjs <new-directory>` after installing this package's dependencies.
-The immutable candidate bundle contains only the canonical CloudFormation template and a detached SHA-256 manifest. It synthesizes exactly `ipad-game-app-storage` in Tokyo, without touching credentials, AWS, live data or an existing stack. It checks the tagged S3/CloudFront/DynamoDB set, private origin, retention and existing throughput limits; it is not a general CloudFormation policy validator.
+The immutable candidate bundle contains only the canonical CloudFormation template and a detached SHA-256 manifest. It synthesizes exactly `ipad-game-app-storage` in Tokyo, without touching credentials, AWS, live data or an existing stack. CloudFront is disabled
+(`Enabled: false`), the bucket stays private, and no public release URL or API route is emitted.
+The distribution hostname is inventory only, not a playable endpoint. Re-enabling it is a separate,
+reviewed change after the real budget stop and release checks pass. It checks the tagged S3/CloudFront/DynamoDB set, private origin, retention and existing throughput limits; it is not a general CloudFormation policy validator.
 
 Before any protected application, independently pin the commit and SHA-256, verify the account/empty namespace or hold, confirm cost scope and stopping conditions, and compare to the exact read-only change-set review in `../preflight/FIRST_RELEASE_EVIDENCE.md`. A matching hash proves file equality, not author approval, provider state or launch readiness. The existing Sydney IAM stack is unrelated to this Tokyo storage candidate.
