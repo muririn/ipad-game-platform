@@ -144,7 +144,7 @@ resources without an explicit cost review.
 | GitHub-publisher dispatcher | Dynamo consistent BatchGet/GetItem and conditional writes to exact health table/partition; GetSecretValue exact App key secret; scoped KMS decrypt only if a customer key is used; publish safe internal wake for notifier | deployment credentials, IAM change, GitHub Actions/repo contents, ability to publish owner SNS |
 | Owner-notifier | Health table conditional notification reservation and one SNS Publish-only ARN; exact log group | GitHub, health table broad scans, SNS subscribe or list, credential management |
 | AWS private alarms | Publish to one separately confirmed private SNS topic with restricted source-account/ARN | public Issue, event bodies |
-| GitHub App installation | One exact public repository (verify immutable repo ID), Issues read/write, mandatory Metadata read; pinned app, bot/installation IDs | Contents, Actions, Pull Requests, Administration, organization-wide access |
+| GitHub App installation | One exact configured private repository (verify immutable repo ID and keep visibility unchanged), Issues read/write, mandatory Metadata read; pinned app, bot/installation IDs | Contents, Actions, Pull Requests, Administration, organization-wide access |
 
 For Dynamo IAM, check exact IAM-required underlying actions for transactions
 and runtime conditions in IaC tests. Scope ARN and supported LeadingKeys to
@@ -182,8 +182,22 @@ publisher and notification lanes.
   exact permission map with read-only metadata when separately approved.
   Confirm recipient by private delivery while publication remains disabled.
   Canary uses a synthetic non-sensitive signal and verified short-lived App
-  token only after approval; verify exactly one public Issue on replay and no
-  public body leaks, then leave the operators an audited stop/recovery guide.
+  token only after approval; verify exactly one Issue in the configured
+  private repository on replay and no sensitive body content, then leave
+  the operators an audited stop/recovery guide.
+
+### Canary evidence (record separately)
+
+| State | Evidence for the same synthetic correlation |
+| --- | --- |
+| Issue linked | Read back exactly one Issue in the configured repository under the verified App identity. |
+| Provider accepted | The private notifier has a successful response for the durable reservation. This is not receipt by the owner. |
+| Delivered | Confirmed receipt by the approved private recipient, matched to the same opaque correlation. |
+
+A timeout or missing recipient confirmation leaves delivery unverified;
+neither triggers automatic resend. A linked Issue does not establish
+notification acceptance or delivery. Keep provider IDs, destination details,
+and proof artifacts out of the Issue and logs.
 
 ### Offline DynamoDB intake command planner
 
