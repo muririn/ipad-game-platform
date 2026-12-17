@@ -58,7 +58,7 @@ export function decodeCheckpoint(data: unknown, now = Date.now()) {
   if (item?.version !== 1 || !run || typeof run.runId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(run.runId) ||
       run.gameId !== BREAKOUT_GAME_ID || run.rulesVersion !== breakoutScoreRules.version ||
       typeof run.seed !== 'number' || !Number.isInteger(run.seed) || run.seed < 0 || run.seed > 0xffffffff ||
-      typeof run.expiresAt !== 'number' || !Number.isSafeInteger(run.expiresAt) || now >= run.expiresAt ||
+      typeof run.expiresAt !== 'number' || !Number.isSafeInteger(run.expiresAt) || run.expiresAt <= 0 ||
       typeof frames !== 'number' || !Number.isInteger(frames) || frames < 0 || frames >= MAX_FRAMES ||
       typeof packed !== 'string' || packed.length % 5 !== 0 || packed.length > MAX_INPUTS * 5 ||
       !/^[0-9a-z]*$/.test(packed)) return null;
@@ -70,7 +70,7 @@ export function decodeCheckpoint(data: unknown, now = Date.now()) {
     inputs.push({frame, buttons});
   }
   const state = reconstructReplay(run.seed, {frames, inputs});
-  return state?.status === 'playing' ? {state, run: run as LocalRun, inputs} : null;
+  return state?.status === 'playing' ? {state, run: run as LocalRun, inputs, ranked: now < run.expiresAt} : null;
 }
 
 export const localGameApi = {startRun,getSave,putSave,finishRun,getRanking};

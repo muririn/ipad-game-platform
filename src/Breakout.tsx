@@ -32,6 +32,7 @@ export function Breakout({api}: {api?: GameApi}) {
   const [busy, setBusy] = useState(false);
   const [ranking, setRanking] = useState<RankEntry[]>([]);
   const [submitted, setSubmitted] = useState(false);
+  const [restoredUnranked, setRestoredUnranked] = useState(false);
   const active = useRef<LocalRun | null>(null);
   const revision = useRef(0);
   const pending = useRef(false);
@@ -77,6 +78,7 @@ export function Breakout({api}: {api?: GameApi}) {
   function begin(seed: number, run: LocalRun | null) {
     resetSaveProgress();
     active.current = run;
+    setRestoredUnranked(false);
     sim.current = {state: initialState(seed), seed, clock: emptyClock(), target: 0, used: 0, replay: [], paused: document.hidden};
     setStarted(true); setReceipt(null); setSubmitted(false); sync();
     draw(canvas.current, sim.current.state);
@@ -154,8 +156,9 @@ export function Breakout({api}: {api?: GameApi}) {
       const record = await api.getSave();
       if (!record) { setNetwork('保存データがありません。'); return; }
       const checkpoint = decodeCheckpoint(record.payload);
-      if (!checkpoint) { setNetwork('この保存は期限切れ、または読み込めない形式です。'); return; }
-      const {state, run, inputs} = checkpoint;
+      if (!checkpoint) { setNetwork('この保存は読み込めない形式です。'); return; }
+      const {state, run, inputs, ranked} = checkpoint;
+      setRestoredUnranked(!ranked);
       const used = inputs.at(-1)?.buttons ?? 0;
       resetSaveProgress(state.frame);
       active.current = run; revision.current = record.revision;
@@ -169,7 +172,12 @@ export function Breakout({api}: {api?: GameApi}) {
   function submitResult() {
     if (!api) return;
     const current = sim.current, run = active.current;
-    if (!run || current.state.status === 'playing') return;
+    if (!run || restoredUnranked || current.state.status === 'playing') return;
+    if (Date.now() >= run.expiresAt) {
+      setRestoredUnranked(true);
+      setNetwork('スコア受付期限を過ぎました。');
+      return;
+    }
     void withApi(async () => {
       const accepted = await api.finishRun(run.runId, {frames: current.state.frame, inputs: current.replay});
       setReceipt(accepted.score); setSubmitted(true);
@@ -261,8 +269,9 @@ export function Breakout({api}: {api?: GameApi}) {
     {usesServer && <section aria-label="保存と順位表">
       <button type="button" onClick={() => saveGame(true)} disabled={busy || saveBlocked || !hasStarted || view.status !== 'playing'}>{saveRetry ? '前回の保存を再試行' : '保存する'}</button>{' '}
       <button type="button" onClick={resumeSave} disabled={busy}>保存を復元</button>{' '}
-      <button type="button" onClick={submitResult} disabled={busy || view.status === 'playing' || submitted}>スコア登録</button>{' '}
+      <button type="button" onClick={submitResult} disabled={busy || view.status === 'playing' || submitted || restoredUnranked}>スコア登録</button>{' '}
       <button type="button" onClick={refreshRanking} disabled={busy}>順位表を取得</button>
+      {restoredUnranked && <p role="status">ランキング対象外です。プレイと保存は続けられます。</p>}
       <p>最終保存確認: {acknowledgedAt === null ? 'この画面では未確認' :
         <time dateTime={new Date(acknowledgedAt).toISOString()}>{new Date(acknowledgedAt).toLocaleTimeString('ja-JP')}</time>}</p>
       <p role="status">{network}</p>
