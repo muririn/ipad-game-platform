@@ -173,11 +173,7 @@ export function Breakout({api}: {api?: GameApi}) {
     if (!api) return;
     const current = sim.current, run = active.current;
     if (!run || restoredUnranked || current.state.status === 'playing') return;
-    if (Date.now() >= run.expiresAt) {
-      setRestoredUnranked(true);
-      setNetwork('スコア受付期限を過ぎました。');
-      return;
-    }
+    // The server decides expiry and can return an already-committed receipt after expiry.
     void withApi(async () => {
       const accepted = await api.finishRun(run.runId, {frames: current.state.frame, inputs: current.replay});
       setReceipt(accepted.score); setSubmitted(true);
@@ -271,7 +267,7 @@ export function Breakout({api}: {api?: GameApi}) {
       <button type="button" onClick={resumeSave} disabled={busy}>保存を復元</button>{' '}
       <button type="button" onClick={submitResult} disabled={busy || view.status === 'playing' || submitted || restoredUnranked}>スコア登録</button>{' '}
       <button type="button" onClick={refreshRanking} disabled={busy}>順位表を取得</button>
-      {restoredUnranked && <p role="status">ランキング対象外です。プレイと保存は続けられます。</p>}
+      {restoredUnranked && <p role="status">{view.status === 'playing' ? 'ランキング対象外です。プレイと保存は続けられます。' : 'ランキング対象外のプレイです。スコアは登録されません。'}</p>}
       <p>最終保存確認: {acknowledgedAt === null ? 'この画面では未確認' :
         <time dateTime={new Date(acknowledgedAt).toISOString()}>{new Date(acknowledgedAt).toLocaleTimeString('ja-JP')}</time>}</p>
       <p role="status">{network}</p>
