@@ -6,6 +6,7 @@
   "scripts": {
     "test": "vitest run",
     "dev": "vite",
+    "dev:queue": "node dev/continuity-queue.mjs",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit && tsc -p ipad-f06-dynamo/tsconfig.json && tsc -p ipad-f05-dynamo/tsconfig.json && tsc -p server/runtime",
     "build": "vite build",

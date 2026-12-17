@@ -1,0 +1,45 @@
+{
+  "lanes": [
+    {
+      "id": "client-ci",
+      "state": "ci",
+      "dependsOn": [],
+      "attempts": 0,
+      "expected": {
+        "action": "required-checks",
+        "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "id": "release-approval",
+      "state": "approval",
+      "dependsOn": [],
+      "attempts": 0,
+      "expected": {
+        "action": "review-release",
+        "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    },
+    {
+      "id": "release-check",
+      "state": "local",
+      "dependsOn": [
+        "client-ci",
+        "release-approval"
+      ],
+      "attempts": 0
+    },
+    {
+      "id": "local-inflight",
+      "state": "running",
+      "dependsOn": [],
+      "attempts": 3
+    },
+    {
+      "id": "local-acceptance",
+      "state": "local",
+      "dependsOn": [],
+      "attempts": 0
+    }
+  ]
+}
