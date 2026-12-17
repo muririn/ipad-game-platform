@@ -36,7 +36,6 @@ test('mixer wins early production; saving wins the oven race',async()=>{
   return {ovenAt,total30,completeAt,total120:s.total};
  }
  const a=compare('always'),b=compare('save'),c=compare('none');
- console.log({always:a,save:b,noFurtherUpgrades:c,noAutomationManualTapPerSec:150});
  assert.ok(a.total30>b.total30&&b.total30===c.total30);
  assert.ok(b.ovenAt<a.ovenAt&&b.completeAt<a.completeAt);
  assert.ok(c.ovenAt===null&&c.completeAt===null);
