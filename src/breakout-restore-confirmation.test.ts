@@ -7,6 +7,7 @@ const hooks = vi.hoisted(() => ({ cursor: 0, values: [] as unknown[] }));
 vi.mock('react', async importOriginal => ({
   ...await importOriginal<typeof import('react')>(),
   useEffect: () => {},
+  useLayoutEffect: () => {},
   useEffectEvent: (effect: unknown) => effect,
   useRef: (initial: unknown) => {
     const slot = hooks.cursor++;
