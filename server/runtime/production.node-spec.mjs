@@ -250,3 +250,25 @@ test('opaque config forbids secret, mixed, unknown or silently switched identity
     {},
   ]) assert.throws(()=>readProductionConfig(env),{message:'Invalid production score owner configuration'});
 });
+
+test('opaque production release keeps saved games separate even with identical request IDs', async () => {
+  const {scoreOwnerKeyHex: legacyKey, ...http} = config;
+  assert.match(legacyKey, /^[0-9a-f]{64}$/);
+  const {call, calls} = fixture(undefined, {}, undefined, {...http, scoreOwnerMode:'opaque-greenfield'});
+  const command = {expectedRevision:0, requestId:'identical-save-id', payload:{checkpoint:'alice'}};
+
+  assert.deepEqual(await call('PUT', save, null, command), {status:401, body:{code:'UNAUTHORIZED'}});
+  assert.equal(calls.length, 0);
+  assert.deepEqual(await call('PUT', save, alice, command), {status:200, body:{revision:1, payload:command.payload}});
+
+  // The route is shared by all players; the signed-in account selects the record.
+  assert.deepEqual(await call('GET', save, bob), {status:200, body:null});
+  const bobPayload = {checkpoint:'bob'};
+  assert.deepEqual(await call('PUT', save, bob, {...command, payload:bobPayload}), {status:200, body:{revision:1, payload:bobPayload}});
+  assert.deepEqual(await call('GET', save, alice), {status:200, body:{revision:1, payload:command.payload}});
+  assert.deepEqual(await call('GET', save, bob), {status:200, body:{revision:1, payload:bobPayload}});
+
+  const beforeAnonymousRead = calls.length;
+  assert.deepEqual(await call('GET', save, null), {status:401, body:{code:'UNAUTHORIZED'}});
+  assert.equal(calls.length, beforeAnonymousRead);
+});
