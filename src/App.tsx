@@ -1,5 +1,6 @@
-import {useEffect,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {platformTitle} from './platform';
+import {CartridgeShelf} from './CartridgeShelf';
 import {Breakout} from './Breakout';
 import {LocalIncidentProbe} from './LocalIncidentProbe';
 import {localApiEnabled,localGameApi} from './local-client';
@@ -23,15 +24,25 @@ export function App({auth}: {auth?: BrowserAuth}) {
       window.removeEventListener('pagehide',update);
     };
   },[auth]);
+  const [game,setGame] = useState<'shelf'|'breakout'>('shelf');
+  const [opened,setOpened] = useState(false);
+  const restoreFocus = useRef(false);
+  const shelf = useRef<HTMLDivElement>(null);
+  const back = useRef<HTMLButtonElement>(null);
+  useEffect(()=>{
+    if (!restoreFocus.current) return;
+    restoreFocus.current = false;
+    if (game === 'shelf') shelf.current?.querySelector('button')?.focus();
+    else back.current?.focus();
+  },[game]);
+  const api = localApiEnabled ? localGameApi : state === 'authenticated' ? auth?.api : undefined;
+  const playing = Boolean(api) && game === 'breakout';
   return <main>
     <h1>{platformTitle}</h1>
     {localApiEnabled ? <>
-      <h2>ブロック崩し</h2><Breakout api={localGameApi}/>
-      <LocalIncidentProbe />
       <p>ローカル開発用です。保存と順位表はサーバープロセスの再起動で消えます。</p>
     </> : state === 'authenticated' && auth ? <>
       <button type="button" onClick={()=>{auth.signOut();setState(auth.state());}}>ログアウト</button>
-      <h2>ブロック崩し</h2><Breakout api={auth.api}/>
     </> : <>
       <p role="status">{state === 'unavailable' ? 'ログインはまだ利用できません。' :
         state === 'pending' ? 'ログインを確認しています…' :
@@ -42,5 +53,14 @@ export function App({auth}: {auth?: BrowserAuth}) {
         void auth.signIn().then(()=>{setStarting(false);setState(auth.state());});
       }}>ログイン</button>}
     </>}
+    <div ref={shelf} hidden={playing}>
+      <CartridgeShelf playable={Boolean(api)} onLaunch={()=>{restoreFocus.current=true;setOpened(true);setGame('breakout');}}/>
+    </div>
+    {api && opened && <div hidden={!playing}>
+      <button ref={back} type="button" onClick={()=>{restoreFocus.current=true;setGame('shelf');}}>カセット棚へ戻る</button>
+      <h2>ブロック崩し</h2>
+      <Breakout api={api} suspended={!playing}/>
+    </div>}
+    {localApiEnabled && <LocalIncidentProbe />}
   </main>;
 }
