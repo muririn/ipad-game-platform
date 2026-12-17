@@ -1,0 +1,71 @@
+<!doctype html><html lang="ja"><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-l7TWPS3COFPHF1Ui36Okj5bHo0giPxFys20rdLfc734='; style-src 'sha256-wnfRfkyPL0J9SY33nR199DgnMY49mrsYJy8zvhNIXmA='; connect-src 'none'; base-uri 'none'; form-action 'none'"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>深夜のねこパン工場</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:48rem;padding:16px;font:16px system-ui,sans-serif;background:#21192e;color:#fff2da}h1{font-size:clamp(1.7rem,6vw,3rem);margin:.2em 0}.panel{background:#45304d;border:2px solid #856383;border-radius:24px;padding:clamp(12px,3vw,24px)}.belt{display:grid;grid-template-columns:repeat(8,1fr);background:#251e33;border-bottom:6px dashed #98778e;border-radius:12px;text-align:center;font-size:clamp(17px,5vw,40px);padding:.4em 0;gap:2px}.belt span{opacity:.22}.belt .full{opacity:1}.stats{font-variant-numeric:tabular-nums}.controls{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}button{min-height:48px;border:2px solid #ffdfa0;border-radius:18px;background:#f8cf82;color:#321f32;padding:8px 15px;font:inherit;font-weight:800;touch-action:manipulation}button:disabled{background:#6b5268;color:#fff6e7;border-color:#896b82}button:focus-visible{outline:3px solid white;outline-offset:3px}#status{min-height:1.5em;color:#ffe2a1;font-weight:800}progress{width:100%;height:16px;accent-color:#ffc06f}.reset{margin-top:14px;background:transparent;color:#ffe6ca;border-color:#947388}
+</style></head><body><main>
+<p>🌙 まよなかのパン屋さん</p><h1>深夜のねこパン工場</h1>
+<p>まずは6個こねて、ちび猫コンベアを雇おう。ミキサー（18個）ならすぐ増産、オーブンに直行（38個）なら後半を先取り。ミキサー経由のオーブンは125個。24個焼くたびにおまけが6個！</p>
+<section class="panel" aria-label="工場">
+<p class="stats">手持ち <b id="bread">0</b> 個 ／ 毎秒 <b id="rate">0</b> 個 ／ 累計 <b id="total">0</b> 個</p>
+<div id="belt" class="belt" aria-hidden="true"></div>
+<label for="oven">オーブンの焼き上がり</label><progress id="oven" value="0" max="24"></progress>
+<p id="status" role="status">🐱 いっしょにパンをこねよう。</p>
+<div class="controls"><button id="knead">🥖 1個こねる</button><button id="upgrade" disabled>ちび猫コンベア：6個</button><button id="oven-buy" hidden>先に三毛猫オーブン：38個</button></div>
+<button id="reset" class="reset">最初から</button></section></main>
+<script type="module">const fresh=()=>({bread:0,total:0,rate:0,level:0,batch:0,bursts:0});
+const cost=s=>[6,18,125,175,500,1500][s.level]??null;
+const ovenCost=38;
+function buyOven(s){
+ if(s.level!==1||s.bread<ovenCost)return s;
+ return {...s,bread:s.bread-ovenCost,level:3,rate:12};
+}
+const award=(s,n)=>{
+ const batch=s.batch+n, ovens=Math.floor(batch/24);
+ const bonus=ovens*6;
+ return {...s,bread:s.bread+n+bonus,total:s.total+n+bonus,batch:batch%24,bursts:s.bursts+ovens};
+};
+const knead=s=>award(s,1);
+const tick=(s,ms)=>award(s,s.rate*Math.max(0,Math.min(2000,ms))/1000);
+function upgrade(s){
+ const price=cost(s);
+ if(price===null||s.bread<price)return s;
+ return {...s,bread:s.bread-price,level:s.level+1,rate:[1,4,12,32,80,150][s.level]};
+}
+
+const names=['ちび猫コンベア','肉球ミキサー','三毛猫オーブン','ねこ便ベルト','月夜の焼成機','銀河の猫工場'];
+const el=id=>document.getElementById(id);
+const cells=Array.from({length:8},()=>{const s=document.createElement('span');s.textContent='🥐';el('belt').append(s);return s});
+let state=fresh(),last=performance.now(),frame=0,lastDraw=0,quietUntil=0;
+function label(message){el('status').textContent=message}
+function paint(){
+ el('bread').textContent=Math.floor(state.bread);el('total').textContent=Math.floor(state.total);
+ el('rate').textContent=state.rate;el('oven').value=state.batch;
+ const fullness=Math.min(8,Math.ceil(state.level*1.2+state.batch/24));
+ cells.forEach((cell,i)=>cell.classList.toggle('full',i<fullness));
+ const price=cost(state);
+ el('oven-buy').hidden=state.level!==1;el('oven-buy').disabled=state.level!==1||state.bread<ovenCost;
+ el('upgrade').textContent=price===null?'銀河の猫工場：完成！':names[state.level]+'：'+price+'個';
+ el('upgrade').disabled=price===null||state.bread<price;
+}
+function advance(next,now){
+ if(next.bursts>state.bursts&&now>=quietUntil){
+  label('🔥 焼き上がりコンボ！ おまけパンを獲得');quietUntil=now+2400;
+ }
+ state=next;
+}
+function loop(now){
+ const elapsed=now-last;
+ if(elapsed>=100){advance(tick(state,elapsed),now);last=now;}
+ if(now-lastDraw>=180){paint();lastDraw=now;}
+ frame=requestAnimationFrame(loop);
+}
+function stop(){cancelAnimationFrame(frame);frame=0;}
+function start(){stop();last=performance.now();frame=requestAnimationFrame(loop);}
+el('knead').onclick=()=>{advance(knead(state),performance.now());paint()};
+el('upgrade').onclick=()=>{const next=upgrade(state);if(next===state)return;label('🐾 '+names[state.level]+' が動き出した！');state=next;paint()};
+el('oven-buy').onclick=()=>{const next=buyOven(state);if(next===state)return;state=next;label('🐈 ミキサーを飛ばして、三毛猫オーブンが開店！');paint()};
+el('reset').onclick=()=>{state=fresh();last=performance.now();quietUntil=0;label('🐱 新しい夜の営業を始めました。');paint()};
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();else start()});
+window.addEventListener('pagehide',stop);
+window.addEventListener('pageshow',()=>{if(!document.hidden)start()});
+paint();if(!document.hidden)start();
+</script></body></html>
