@@ -14,3 +14,25 @@ export function frameBudget(clock: ReturnType<typeof emptyClock>, timestamp: num
 export function boardTarget(clientX: number, left: number, width: number, logicalWidth: number) {
   return width > 0 ? Math.max(0, Math.min(logicalWidth, (clientX - left) * logicalWidth / width)) : null;
 }
+
+// A start reply may arrive after a full hide/show cycle. Check both current
+// visibility and whether the page was ever suspended after the tap.
+export function createStartFence() {
+  let epoch = 0;
+  return {
+    capture: () => epoch,
+    suspend: () => { epoch++; },
+    mustPause: (startToken: number, hidden: boolean) => hidden || startToken !== epoch,
+  };
+}
+
+export function attachBreakoutSuspension(document: EventTarget & { readonly hidden: boolean },
+  window: EventTarget, suspend: () => void) {
+  const onVisibility = () => { if (document.hidden) suspend(); };
+  document.addEventListener('visibilitychange', onVisibility);
+  window.addEventListener('pagehide', suspend);
+  return () => {
+    document.removeEventListener('visibilitychange', onVisibility);
+    window.removeEventListener('pagehide', suspend);
+  };
+}
