@@ -65,7 +65,9 @@ test('one command conditions receipt + group CAS and never rewrites publication 
   }
 });
 test('no caller-selected source/identity in input and canonical bounded content only', () => {
-  for (const body of [aBody + ' ', aBody.replace('warning', 'unknown'), aBody.replace('}', ',"source":"lambda"}'),
+  const unknownSeverity = JSON.stringify({code: 'SAVE_CHECK_FAILED', severity: 'unknown'});
+  const forgedSource = JSON.stringify({code: 'SAVE_CHECK_FAILED', severity: 'warning', source: 'lambda'});
+  for (const body of [aBody + ' ', unknownSeverity, forgedSource,
     '{"code":"secret","code":"SAVE_CHECK_FAILED","severity":"warning"}', 'x'.repeat(2049)]) {
     assert.equal(planIncidentAdmission(table, observation, body), undefined);
   }
