@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useRef, useState, type PointerEvent, type KeyboardEvent } from 'react';
 import { BOARD, MAX_INPUTS, encodeTarget, initialState, step, verifyReplay, type BreakoutReplay, type BreakoutState } from './breakout-rules';
 import { AUTOSAVE_INTERVAL_MS, shouldAutosave } from './autosave';
-import { boardTarget, emptyClock, frameBudget } from './breakout-clock';
+import { attachBreakoutSuspension, boardTarget, createStartFence, emptyClock, frameBudget } from './breakout-clock';
 import { createSaveAttempt, decodeCheckpoint, encodeCheckpoint, type GameApi, type LocalRun, type RankEntry, type SaveAttempt } from './local-client';
 
 type ReplayInput = BreakoutReplay['inputs'][number];
@@ -36,6 +36,7 @@ export function Breakout({api}: {api?: GameApi}) {
   const active = useRef<LocalRun | null>(null);
   const revision = useRef(0);
   const pending = useRef(false);
+  const startFence = useRef(createStartFence());
   const unacknowledged = useRef<SaveAttempt | null>(null);
   const [saveRetry, setSaveRetry] = useState(false);
   const [acknowledgedAt, setAcknowledgedAt] = useState<number | null>(null);
@@ -75,14 +76,16 @@ export function Breakout({api}: {api?: GameApi}) {
     setView({score: current.state.score, lives: current.state.lives, status: current.state.status, paused: current.paused});
   }
 
-  function begin(seed: number, run: LocalRun | null) {
+  function begin(seed: number, run: LocalRun | null, startToken = startFence.current.capture()) {
+    const paused = startFence.current.mustPause(startToken, document.hidden);
     resetSaveProgress();
     active.current = run;
     setRestoredUnranked(false);
-    sim.current = {state: initialState(seed), seed, clock: emptyClock(), target: 0, used: 0, replay: [], paused: document.hidden};
+    sim.current = {state: initialState(seed), seed, clock: emptyClock(), target: 0, used: 0, replay: [], paused};
     setStarted(true); setReceipt(null); setSubmitted(false); sync();
     draw(canvas.current, sim.current.state);
-    canvas.current?.focus();
+    if (!paused) canvas.current?.focus();
+    return paused;
   }
 
   function newGame() {
@@ -91,11 +94,12 @@ export function Breakout({api}: {api?: GameApi}) {
       begin(crypto.getRandomValues(new Uint32Array(1))[0] ?? 0, null);
       return;
     }
+    const startToken = startFence.current.capture();
     void withApi(async () => {
       const [run, saved] = await Promise.all([api.startRun(), api.getSave()]);
       revision.current = saved?.revision ?? 0;
-      begin(run.seed, run);
-      setNetwork('サーバーでプレイを開始しました。');
+      const paused = begin(run.seed, run, startToken);
+      setNetwork(paused ? 'プレイを準備しました。再開を押してください。' : 'サーバーでプレイを開始しました。');
     });
   }
 
@@ -193,13 +197,12 @@ export function Breakout({api}: {api?: GameApi}) {
 
   useEffect(() => {
     const pause = () => {
+      startFence.current.suspend();
       sim.current.paused = true;
       sim.current.clock = emptyClock();
       sync();
     };
-    const onVisibility = () => { if (document.hidden) pause(); };
-    document.addEventListener('visibilitychange', onVisibility);
-    window.addEventListener('pagehide', pause);
+    const detachSuspension = attachBreakoutSuspension(document, window, pause);
     draw(canvas.current, sim.current.state);
     let request: number;
     function tick(time: number) {
@@ -226,8 +229,7 @@ export function Breakout({api}: {api?: GameApi}) {
     request = requestAnimationFrame(tick);
     return () => {
       cancelAnimationFrame(request);
-      document.removeEventListener('visibilitychange', onVisibility);
-      window.removeEventListener('pagehide', pause);
+      detachSuspension();
     };
   }, [usesServer]);
 
