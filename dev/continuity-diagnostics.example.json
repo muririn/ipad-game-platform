@@ -1,0 +1,67 @@
+{
+  "asOf": "2030-01-02T12:30:00Z",
+  "lanes": [
+    {
+      "id": "client-ci",
+      "state": "ci",
+      "dependsOn": [],
+      "attempts": 0,
+      "expected": {
+        "action": "verify-build",
+        "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "evidence": {
+        "action": "verify-build",
+        "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "outcome": "failed"
+      },
+      "observation": {
+        "waitSince": "2030-01-02T12:00:00Z",
+        "lastProgress": {
+          "kind": "artifact",
+          "at": "2030-01-02T12:00:00Z"
+        },
+        "recheckAt": "2030-01-02T12:30:00Z"
+      }
+    },
+    {
+      "id": "playtest",
+      "state": "running",
+      "dependsOn": [],
+      "attempts": 1,
+      "observation": {
+        "waitSince": "2030-01-02T12:00:00Z",
+        "lastProgress": {
+          "kind": "local-check",
+          "at": "2030-01-02T12:10:00Z"
+        },
+        "recheckAt": "2030-01-02T12:30:00Z"
+      }
+    },
+    {
+      "id": "release-approval",
+      "state": "approval",
+      "dependsOn": [],
+      "attempts": 0,
+      "expected": {
+        "action": "review-release",
+        "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "observation": {
+        "waitSince": "2030-01-02T12:00:00Z",
+        "lastProgress": null,
+        "recheckAt": "2030-01-02T12:45:00Z"
+      }
+    },
+    {
+      "id": "local-check",
+      "state": "local",
+      "dependsOn": [],
+      "attempts": 0,
+      "observation": {
+        "lastProgress": null,
+        "recheckAt": "2030-01-02T12:30:00Z"
+      }
+    }
+  ]
+}
