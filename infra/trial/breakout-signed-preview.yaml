@@ -65,7 +65,6 @@ Resources:
       Role: !GetAtt SignerRole.Arn
       Timeout: 5
       MemorySize: 128
-      ReservedConcurrentExecutions: 1
       Environment:
         Variables:
           ASSET_BUCKET: !Ref Asset
