@@ -1,8 +1,17 @@
-<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>星工場</title><style>
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Bc/Ry/d6aCxBCT1ji/IrqdHLONKpEXkGaMWJcJUkzNQ='; style-src 'sha256-ny04IOGT5o8MqoN0y4kzCsZqfa6vJjZWYcZ5DHjMACE='; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>星工場</title><style>
 :root{color-scheme:dark;background:#101426;color:#fff0de;font:1rem/1.55 system-ui,sans-serif}body{margin:0}main{max-width:40rem;margin:auto;padding:max(1rem,env(safe-area-inset-top)) max(1rem,env(safe-area-inset-right)) max(1rem,env(safe-area-inset-bottom)) max(1rem,env(safe-area-inset-left))}h1{margin:0;font-size:2.2rem}.panel{background:#202844;border:1px solid #535e91;border-radius:1rem;padding:1rem;margin:1rem 0}.actions{display:grid;gap:.65rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr))}button{font:inherit;text-align:left;min-height:54px;touch-action:manipulation;background:#303b63;color:#fff0de;border:1px solid #a5afe9;border-radius:.6rem;padding:.5rem .65rem;cursor:pointer}button:disabled{opacity:.58;cursor:default}button:focus-visible{outline:3px solid #ffd578;outline-offset:2px}progress{width:100%;accent-color:#ffd578}.stream{height:2px;background:#626fad;overflow:hidden}.running .stream::after{content:'';display:block;width:25%;height:2px;background:#fff0a7;animation:flow 1s infinite linear}@keyframes flow{to{transform:translateX(400%)}}@media(prefers-reduced-motion:reduce){.running .stream::after{animation:none}}
-</style><body><main><h1>✦ 星工場</h1><p>星くずを集め、工場を育てて、小さな銀河を生み出そう。</p><section class="panel" id="factory"><strong id="dust">星くず 0</strong><p id="rate"></p><div class="stream" aria-hidden="true"></div><div class="actions"><button id="tap">星くずを拾う +1</button><button id="buy">集塵機をつくる</button><button id="lens">集光レンズを開発</button></div></section><section class="panel"><div id="milestone"></div><p id="tradeoff"></p><button id="ignite">炉を点火</button><progress id="progress" value="0" max="100"></progress><p id="galaxies"></p><button id="reset">銀河をつくる</button></section><p role="status" id="status"></p><details><summary>試遊について</summary><p>この版では記録を保存しません。タブを閉じると最初からです。タブを離れていた分は最大60秒まで生産します。</p></details><noscript>遊ぶにはJavaScriptを有効にしてください。</noscript></main><script>
+button[aria-pressed="true"]{outline:2px solid #ffe493;outline-offset:-2px} #delivery-title{font-size:1.15rem;margin:.15em 0}.field{position:relative;aspect-ratio:5/4;max-height:34rem;overflow:hidden;border:1px solid #7183c0;border-radius:1rem;background:radial-gradient(ellipse at 25% 15%,#384873,#181d38 70%);margin:.5rem 0;touch-action:manipulation}.field-star,.socket,.player{position:absolute;left:var(--x);top:var(--y);transform:translate(-50%,-50%)}.field-star,.socket{min-height:44px;min-width:44px;z-index:2;text-align:center;padding:.35em}.field-star{color:#fff4ab;border-color:#ae9d54;background:#40376a}.socket{z-index:3;color:#e1fff8;border-color:#64d4bc;background:#214253}.player{z-index:4;pointer-events:none;width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:#ffd28c;color:#241f34;font-weight:900;transition:left .26s linear, top .26s linear;box-shadow:0 0 0 2px #1c2139}.range{position:absolute;left:var(--x);top:var(--y);translate:-50% -50%;width:var(--sweep);aspect-ratio:1;border:2px dashed #7ce5c2;border-radius:50%;background:#78f7bf1c;pointer-events:none}.pull{position:absolute;left:var(--x);top:var(--y);color:#adffe0;font-size:1.1rem;pointer-events:none;animation:pull .27s ease-in both}@keyframes pull{to{left:var(--dest-x);top:var(--dest-y);opacity:.2}}.feed{position:absolute;left:var(--x);top:var(--y);translate:-50% -50%;color:#e7ecd1;pointer-events:none;font-size:.8rem}.feed[data-in=true]{color:#acf4d6;font-size:1.15rem}.field-help{font-size:.88rem}.panel{margin:.6rem 0;padding:.75rem}@media(prefers-reduced-motion:reduce){.player{transition:none}.pull{animation:none}}
+</style><body><main><h1>✦ 星工場</h1><p>星くずを集め、工場を育てて、小さな銀河を生み出そう。</p><section class="panel" id="factory"><strong id="dust">星くず 0</strong><p id="rate"></p><p class="field-help">地面をタップで移動。✦をタップして拾い、⚙の地点に集塵機を設置。星が多い地点ほどよく吸います。</p>
+<div id="field" class="field" role="group" aria-label="星くずの採集場"><div class="range" id="range" hidden aria-hidden="true"></div><span id="player" class="player" aria-hidden="true">ค</span><button id="socket" class="socket" type="button" aria-label="集塵機の設置地点">⚙</button><button id="socket-left" class="socket" type="button" aria-label="左の集塵機設置地点">⚙</button></div><p id="field-note" role="status">星くずに近づくと拾えます。</p><p id="machine-note"></p>
+<details><summary>代替操作・設備</summary><div class="actions"><button id="tap">星くずを拾う +1</button><button id="buy">集塵機をつくる</button><button id="lens">集光レンズを開発</button></div></details></section><section class="panel"><div id="milestone"></div><p id="tradeoff"></p><button id="ignite">炉を点火</button><progress id="progress" value="0" max="100"></progress><p id="galaxies"></p><button id="reset">銀河をつくる</button></section><section class="panel" aria-labelledby="delivery-title"><h2 id="delivery-title">第2章：星系への配達</h2><p id="route-info">行き先を先に決められます。最初の銀河を作るまでは費用なしで選び直せます。</p><div class="actions"><button id="near" aria-pressed="false">近距離航路</button><button id="deep" aria-pressed="false">深宇宙航路</button><button id="deliver">星くずを配達</button></div><p id="delivery-state"></p><p id="delivery-note" role="status"></p></section><p role="status" id="status"></p><details><summary>試遊について</summary><p>この版では記録を保存しません。タブを閉じると最初からです。タブを離れていた分は最大60秒まで生産します。</p></details><noscript>遊ぶにはJavaScriptを有効にしてください。</noscript></main><script id="game">
 const TARGET=325000;
-const initial=(galaxies=0)=>({dust:0,total:0,generators:0,lens:0,rotor:false,ignited:false,galaxies});
+const ROUTES={
+ near:{label:'近距離',systems:[['月の港',80],['青い灯台',340],['夕映え星系',900]]},
+ deep:{label:'深宇宙',systems:[['彗星の駅',170],['双子星系',400],['北極星の庭',560]]}
+};
+const initial=(galaxies=0,delivery={route:'near',delivered:0})=>({dust:0,total:0,generators:0,lens:0,rotor:false,ignited:false,galaxies,delivery});
+const order=s=>ROUTES[s.delivery.route].systems[s.delivery.delivered];
 const multiplier=s=>!s.ignited?1:s.total>=8500?100:10;
 const bank=s=>1+s.galaxies;
 const rate=s=>2*s.generators*(1+2*s.lens)*multiplier(s)*bank(s)*(s.rotor?1.25:1);
@@ -11,6 +20,11 @@ const lensPrice=s=>Math.ceil(60*4**s.lens);
 const add=(s,amount)=>({...s,dust:s.dust+amount,total:s.total+amount});
 const ignitionPrice=165;
 function evolve(s,action,seconds=0){
+ if((action==='near'||action==='deep')&&s.delivery.delivered===0&&action!==s.delivery.route)return {...s,delivery:{...s.delivery,route:action}};
+ if(action==='deliver'){
+  const need=order(s);
+  return s.galaxies>0&&need&&s.dust>=need[1]?{...s,dust:s.dust-need[1],delivery:{...s.delivery,delivered:s.delivery.delivered+1}}:s;
+ }
  if(action==='tap')return add(s,multiplier(s)*bank(s));
  if(action==='tick'){
   let left=Number.isFinite(seconds)?Math.max(0,Math.min(60,seconds)):0;
@@ -23,18 +37,83 @@ function evolve(s,action,seconds=0){
  if(action==='ignite'&&!s.ignited&&s.dust>=ignitionPrice)return {...s,dust:s.dust-ignitionPrice,ignited:true};
  if(action==='buy'&&s.dust>=buyPrice(s))return {...s,dust:s.dust-buyPrice(s),generators:s.generators+1,rotor:s.rotor||(!s.ignited&&s.generators===2)};
  if(action==='lens'&&s.generators>0&&s.dust>=lensPrice(s))return {...s,dust:s.dust-lensPrice(s),lens:s.lens+1};
- if(action==='reset'&&s.dust>=TARGET)return initial(s.galaxies+1);
+ if(action==='reset'&&s.dust>=TARGET)return initial(s.galaxies+1,s.delivery);
  return s;
 }
+const sites=[[17,20],[45,17],[77,19],[22,48],[48,47],[86,46],[18,80],[47,82]];
+function world(){return {x:40,y:65,stars:new Set(sites.map((_,i)=>i)),planned:null,seq:0};}
+function arrival(w,id){
+ if(w.planned!==id||!w.stars.has(id))return false;
+ w.stars.delete(id);w.planned=null;return true;
+}
+const deposits=[[13,63],[66,50],[78,58],[74,71],[61,66],[88,59],[56,78]];
+const pads={near:[18,65],rich:[70,61]};
+function reachable(s,pad){
+ const [x,y]=pads[pad],rad=suctionRadius(s);
+ return deposits.filter(([a,b])=>Math.hypot(x-a,(y-b)*.8)<=rad);
+}
+function suctionRadius(s){return Math.min(34,18+s.lens*5+Math.max(0,s.generators-1)*2);}
 if(typeof document!=='undefined'){
- let s=initial(),last=performance.now();
+ let s=initial(),last=performance.now(),w=world(),supply=0,pullIndex=0,drive=0,hiddenAt=null,pad="rich";
  const $=id=>document.getElementById(id);
  const num=n=>Math.floor(n).toLocaleString('ja-JP');
- function tick(){const n=performance.now();s=evolve(s,'tick',(n-last)/1000);last=n;}
+ const field=$('field'),actor=$('player');
+ function setPos(el,x,y){el.style.setProperty('--x',x+'%');el.style.setProperty('--y',y+'%');}
+ const pins=sites.map(([x,y],id)=>{
+  const b=document.createElement('button');b.type='button';b.className='field-star';b.textContent='✦';
+  b.setAttribute('aria-label','星くず '+(id+1));setPos(b,x,y);
+  b.onclick=()=>walk(x,y,id);field.append(b);return b;
+ });
+ const feeds=deposits.map(([x,y])=>{const e=document.createElement('span');e.className='feed';e.textContent='✧';e.setAttribute('aria-hidden','true');setPos(e,x,y);field.append(e);return e;});
+ setPos(actor,w.x,w.y);setPos($('socket'),...pads.rich);setPos($('socket-left'),...pads.near);
+ function walk(x,y,id=null){
+  w.x=x;w.y=y;setPos(actor,x,y);w.planned=id;const seq=++w.seq;
+  clearTimeout(drive);
+  if(id===null)return;
+  $('field-note').textContent='星くずまで移動中…';
+  drive=setTimeout(()=>{
+   if(w.seq!==seq||!arrival(w,id))return;
+   pins[id].hidden=true;s=add(s,1);$('field-note').textContent='星くずを拾った +1';render();
+   const generation=w;
+   setTimeout(()=>{if(w!==generation)return;w.stars.add(id);pins[id].hidden=false;},2200);
+  },270);
+ }
+ field.addEventListener('click',e=>{if(e.target.closest('button'))return;
+  const r=field.getBoundingClientRect();
+  walk(Math.max(5,Math.min(95,(e.clientX-r.left)*100/r.width)),Math.max(7,Math.min(93,(e.clientY-r.top)*100/r.height)));
+ });
+ function collectNearMachine(amount){
+  if(amount<=0)return;
+  const active=reachable(s,pad);
+  if(!active.length)return;
+  const [x,y]=active[pullIndex++%active.length],target=pads[pad],generation=w;
+  const particle=document.createElement('span');particle.className='pull';particle.textContent='✦';particle.setAttribute('aria-hidden','true');
+  setPos(particle,x,y);particle.style.setProperty('--dest-x',target[0]+'%');particle.style.setProperty('--dest-y',target[1]+'%');field.append(particle);
+  setTimeout(()=>{particle.remove();if(!document.hidden&&s.generators>0&&generation===w)s=add(s,amount);render();},270);
+ }
+ function tick(){
+  const n=performance.now(),elapsed=Math.min(.35,Math.max(0,(n-last)/1000));last=n;
+  if(document.hidden||hiddenAt!==null)return;
+  supply+=rate(s)*efficiency()*elapsed;
+  const batch=Math.floor(supply);supply-=batch;collectNearMachine(batch);
+ }
+ function efficiency(){return Math.min(1,reachable(s,pad).length/4);}
  function render(){
   $('dust').textContent='星くず '+num(s.dust);
-  $('rate').textContent='毎秒 +'+num(rate(s))+' ｜ 集塵機 '+s.generators+'台 ｜ レンズ '+s.lens+'枚'+(s.rotor?' ｜ 予熱ボーナス +25%':'');
+  $('rate').textContent='毎秒 +'+(rate(s)*efficiency()).toLocaleString('ja-JP',{maximumFractionDigits:1})+' ｜ 集塵機 '+s.generators+'台 ｜ レンズ '+s.lens+'枚'+(s.rotor?' ｜ 予熱ボーナス +25%':'');
   $('factory').classList.toggle('running',rate(s)>0);
+  $('range').hidden=s.generators===0;
+  setPos($('range'),...pads[pad]);
+  $('range').style.setProperty('--sweep',suctionRadius(s)*2+'%');
+  $('socket').setAttribute('aria-label',s.generators?'集塵機 '+s.generators+'台：増設またはレンズ':'集塵機の設置地点');
+  for(const [id,site,label] of [['socket','rich','右'],['socket-left','near','左']]){
+   const active=s.generators>0&&pad===site;
+   $(id).textContent=active?'⚙ '+s.generators:'⚙';
+   $(id).setAttribute('aria-label',active?label+'の集塵機：増設またはレンズ':s.generators?label+'へ集塵機を移設':label+'に集塵機を設置');
+  }
+  const source=reachable(s,pad);
+  feeds.forEach((el,i)=>{el.dataset.in=String(s.generators>0&&source.includes(deposits[i]));});
+  $('machine-note').textContent=s.generators?'集塵機：点線の内側から吸引 ／ 効率 '+(rate(s)*efficiency()).toLocaleString('ja-JP',{maximumFractionDigits:1})+'/秒・圏内 '+source.length+'箇所［レンズ '+s.lens+'］':'⚙の設置：星くず '+num(buyPrice(s))+' 個';
   $('tap').textContent='星くずを拾う +'+num(multiplier(s)*bank(s));
   $('buy').textContent='集塵機を増やす · '+num(buyPrice(s));
   $('buy').disabled=s.dust<buyPrice(s);
@@ -49,8 +128,31 @@ if(typeof document!=='undefined'){
   $('progress').value=Math.min(100,(100*earned)/next);
   $('galaxies').textContent='銀河 '+s.galaxies+'個 ｜ 永続生産 ×'+bank(s);
   $('reset').disabled=s.dust<TARGET;
+  const parcel=order(s), count=s.delivery.delivered, route=ROUTES[s.delivery.route].label;
+  $('near').disabled=count>0;$('deep').disabled=count>0;
+  for(const id of ['near','deep'])$(''+id).setAttribute('aria-pressed',String(id===s.delivery.route));
+  $('route-info').textContent='近距離：初便80・合計1,320。深宇宙：初便170・合計1,130。最初の配達まで選び直せます。';
+  $('delivery-state').textContent=parcel?(s.galaxies?'':'最初の銀河をつくると出航。 ')+route+' · '+count+'/3 · 次は'+parcel[0]+'（'+num(parcel[1])+'）':'第2章クリア！ 3つの星系へ届けました。工場はそのまま続けられます。';
+  $('deliver').textContent=parcel?parcel[0]+'へ配達 · '+num(parcel[1]):'配達完了';
+  $('deliver').disabled=!s.galaxies||!parcel||s.dust<parcel[1];
  }
- for(const id of ['tap','buy','lens','ignite','reset'])$(id).addEventListener('click',()=>{tick();const old=s;s=evolve(s,id);if(s!==old&&id!=='tap')$('status').textContent=id==='reset'?'銀河が誕生！工場を建て直すと、今度は生産力が ×'+bank(s)+'。':id==='buy'?'集塵機を設置した。':id==='ignite'?'炉が点火。稼働倍率 ×10。':'レンズを増設した。';render();});
- setInterval(()=>{if(!document.hidden){tick();render();}},200);document.addEventListener('visibilitychange',()=>{tick();render();});render();
+ for(const id of ['tap','buy','lens','ignite','reset'])$(id).addEventListener('click',()=>{tick();const old=s;s=evolve(s,id);if(id==='reset'&&s!==old){clearTimeout(drive);w=world();supply=0;setPos(actor,w.x,w.y);pins.forEach(pin=>{pin.hidden=false;});}if(s!==old&&id!=='tap')$('status').textContent=id==='reset'?'銀河が誕生！工場を建て直すと、今度は生産力が ×'+bank(s)+'。':id==='buy'?'集塵機を設置した。':id==='ignite'?'炉が点火。稼働倍率 ×10。':'レンズを増設した。';render();});
+ function install(site){
+  if(s.generators>0&&pad!==site){pad=site;supply=0;$('field-note').textContent='移設した。圏内の星と効率を見比べよう。';render();return;}
+  pad=site;
+  const id=s.generators===0||s.dust<lensPrice(s)?'buy':'lens';
+  if(s.dust<(id==='buy'?buyPrice(s):lensPrice(s))){$('field-note').textContent='ここに設置：星くずを '+buyPrice(s)+' 個集めよう。';return;}
+  $(id).click();$('field-note').textContent=id==='buy'?'設置した。点線の中の星を吸い込む。':'レンズで吸引範囲と効率が広がった。';
+ }
+ $('socket').onclick=()=>install('rich');$('socket-left').onclick=()=>install('near');
+ for(const id of ['near','deep','deliver'])$(id).addEventListener('click',()=>{tick();const before=s,parcel=order(s);s=evolve(s,id);
+ if(id==='deliver'&&s!==before)$('delivery-note').textContent=parcel[0]+'に届けた！'+(s.delivery.delivered===3?' 全便配達完了。':'');
+ render();
+ });
+ setInterval(()=>{if(!document.hidden){tick();render();}},200);document.addEventListener('visibilitychange',()=>{
+ if(document.hidden){hiddenAt=performance.now();clearTimeout(drive);w.seq++;w.planned=null;}
+ else {const now=performance.now();if(hiddenAt!==null)s=evolve(s,'tick',Math.min(60,(now-hiddenAt)/1000)*efficiency());hiddenAt=null;last=now;}
+ render();
+ });render();
 }
 </script></body></html>

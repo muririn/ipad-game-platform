@@ -2,7 +2,9 @@ import {URL} from 'node:url';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 const html=readFileSync(new URL('./index.html',import.meta.url),'utf8');
-export const {initial,evolve,rate,TARGET,multiplier}=runInNewContext(html.match(/<script>([\s\S]*?)<\/script>/)[1]+'\n({initial,evolve,rate,TARGET,multiplier})');
+const block=html.match(/<script id="game">([\s\S]*?)<\/script>/);
+if(!block)throw new Error('Missing pinned star factory engine');
+export const {initial,evolve,rate,TARGET,multiplier,world,arrival,reachable}=runInNewContext(block[1]+'\n({initial,evolve,rate,TARGET,multiplier,world,arrival,reachable})');
 export function simulate(mode, cap=2000){
  let s=initial(), ignition=null, high=null, engine=null;
  for(let t=1;t<=cap;t++){
