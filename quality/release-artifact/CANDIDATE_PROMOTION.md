@@ -1,0 +1,9 @@
+# Read-only Lambda promotion candidate verification
+
+This is a candidate-byte verifier, not a deploy command or an attestation authority. It never downloads an archive, extracts to disk, invokes candidate code, calls AWS, consumes a credential, or changes a branch. Run it with Python 3.11+ from **protected verifier code**, not the checkout or workflow being evaluated.
+
+    python3 verify_lambda_candidate.py pin.json current-main-ref.json workflow-run.json artifact.json candidate.zip
+
+The controller must authenticate its read-only GitHub source itself and fetch current main ref, completed run and artifact metadata for the one expected repository and IDs. Inputs correspond to GitHub REST get-a-reference (heads/main), get-a-workflow-run, and get-an-artifact. Use the bounded ZIP downloaded by an authorized path. The SHA-256 of the outer GitHub archive is distinct from the executable Lambda ZIP hash. Obtain that inner hash independently from an approved reproducible build; do not promote a value supplied only by the candidate or its own manifest. Trusted pin keys: integer repo_id, workflow_id, run_id, attempt, artifact_id; lowercase hexadecimal commit (40 chars), archive_sha256 and lambda_sha256 (64 chars each). Do not publish real pins or private response payloads.
+
+Read authoritative state again immediately before any consequential application: main might have advanced, a run or artifact may have expired, and a passing check is not a budget or rollback decision. The consumer must separately pin S3 bucket ownership, exact object VersionId and Lambda's base64 CodeSha256. Keep candidate retrieval and any write-capable release roles separate. No positive output authorizes release. Do not undo authorization or data-access restrictions to materialize an archive unavailable to this runner.

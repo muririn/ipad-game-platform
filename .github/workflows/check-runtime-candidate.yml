@@ -1,0 +1,54 @@
+name: Check runtime candidate for held IaC planning
+on:
+  workflow_dispatch:
+    inputs:
+      protected_pin:
+        description: Independently recorded candidate identity and SHA-256 digest JSON (no secrets)
+        required: true
+        type: string
+permissions:
+  actions: read
+  contents: read
+jobs:
+  check:
+    if: github.repository == 'muririn/ipad-game-platform' && github.ref == 'refs/heads/main' && github.event.repository.private
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Test offline candidate and quota verifiers
+        run: |
+          python3 -m unittest discover -s quality/release-artifact -p test_verify_lambda_candidate.py
+          python3 -m unittest discover -s infra/preflight -p test_lambda_concurrency.py
+      - name: Match the exact private Verify candidate
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PIN: ${{ inputs.protected_pin }}
+        run: |
+          set -euo pipefail
+          umask 077
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          printf '%s' "$PIN" > "$tmp/pin"
+          read -r run artifact < <(python3 -c '
+          import json, sys
+          p = json.load(open(sys.argv[1]))
+          values = [p["run_id"], p["artifact_id"]]
+          if not all(type(v) is int and 1 <= v < 10**20 for v in values):
+              sys.exit(2)
+          print(*values)
+          ' "$tmp/pin")
+          repo="repos/muririn/ipad-game-platform"
+          gh api "$repo/git/ref/heads/main" > "$tmp/head"
+          gh api "$repo/actions/runs/$run" > "$tmp/run"
+          gh api "$repo/actions/artifacts/$artifact" > "$tmp/artifact"
+          curl -fsSL --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize 10485760 \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/$repo/actions/artifacts/$artifact/zip" -o "$tmp/archive"
+          python3 quality/release-artifact/verify_lambda_candidate.py \
+            "$tmp/pin" "$tmp/head" "$tmp/run" "$tmp/artifact" "$tmp/archive"
+          test "$(gh api "$repo/git/ref/heads/main" --jq '.object.sha')" = "$GITHUB_SHA"
+          printf '%s\n' 'Candidate matched; AWS ingest, owner evidence, change set and approval remain HOLD.' >> "$GITHUB_STEP_SUMMARY"
