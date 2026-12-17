@@ -1,0 +1,846 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "iPad Game Tokyo structured incident signal routing; opt-in deployment, no raw logs.",
+  "Resources": {
+    "Metric0Warning": {
+      "Type": "AWS::Logs::MetricFilter",
+      "Properties": {
+        "LogGroupName": "/aws/lambda/ipad-game-platform-live-api",
+        "FilterPattern": "{ ($.schema = \"ipad-game.incident.v1\") && ($.code = \"SAVE_CHECK_FAILED\") && ($.severity = \"warning\") }",
+        "MetricTransformations": [
+          {
+            "MetricNamespace": "IpadGame/Incident",
+            "MetricName": "SAVE_CHECK_FAILED-warning",
+            "MetricValue": "1",
+            "Unit": "Count"
+          }
+        ]
+      }
+    },
+    "Alarm0Warning": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Properties": {
+        "AlarmName": "ipad-game-incident-SAVE_CHECK_FAILED-warning",
+        "Namespace": "IpadGame/Incident",
+        "MetricName": "SAVE_CHECK_FAILED-warning",
+        "Statistic": "Sum",
+        "Period": 300,
+        "EvaluationPeriods": 1,
+        "Threshold": 1,
+        "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+        "TreatMissingData": "notBreaching"
+      }
+    },
+    "Rule0Warning": {
+      "Type": "AWS::Events::Rule",
+      "Properties": {
+        "Name": "ipad-incident-0Warning",
+        "State": "ENABLED",
+        "EventPattern": {
+          "source": [
+            "aws.cloudwatch"
+          ],
+          "detail-type": [
+            "CloudWatch Alarm State Change"
+          ],
+          "account": [
+            {
+              "Ref": "AWS::AccountId"
+            }
+          ],
+          "region": [
+            "ap-northeast-1"
+          ],
+          "resources": [
+            {
+              "Fn::Sub": "arn:${AWS::Partition}:cloudwatch:ap-northeast-1:${AWS::AccountId}:alarm:ipad-game-incident-SAVE_CHECK_FAILED-warning"
+            }
+          ],
+          "detail": {
+            "alarmName": [
+              "ipad-game-incident-SAVE_CHECK_FAILED-warning"
+            ],
+            "state": {
+              "value": [
+                "ALARM"
+              ]
+            }
+          }
+        },
+        "Targets": [
+          {
+            "Arn": {
+              "Fn::Sub": "arn:${AWS::Partition}:lambda:ap-northeast-1:${AWS::AccountId}:function:ipad-game-incident-intake:live"
+            },
+            "Id": "IssueSignal",
+            "RetryPolicy": {
+              "MaximumEventAgeInSeconds": 900,
+              "MaximumRetryAttempts": 2
+            },
+            "InputTransformer": {
+              "InputPathsMap": {
+                "id": "$.id",
+                "at": "$.time"
+              },
+              "InputTemplate": "{\"schema\":\"ipad-game.incident-alarm.v1\",\"code\":\"SAVE_CHECK_FAILED\",\"severity\":\"warning\",\"alarmEventId\":<id>,\"transitionAt\":<at>}"
+            }
+          }
+        ]
+      }
+    },
+    "Invoke0Warning": {
+      "Type": "AWS::Lambda::Permission",
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Fn::Sub": "arn:${AWS::Partition}:lambda:ap-northeast-1:${AWS::AccountId}:function:ipad-game-incident-intake:live"
+        },
+        "Principal": "events.amazonaws.com",
+        "SourceArn": {
+          "Fn::GetAtt": [
+            "Rule0Warning",
+            "Arn"
+          ]
+        },
+        "SourceAccount": {
+          "Ref": "AWS::AccountId"
+        }
+      }
+    },
+    "Metric0Error": {
+      "Type": "AWS::Logs::MetricFilter",
+      "Properties": {
+        "LogGroupName": "/aws/lambda/ipad-game-platform-live-api",
+        "FilterPattern": "{ ($.schema = \"ipad-game.incident.v1\") && ($.code = \"SAVE_CHECK_FAILED\") && ($.severity = \"error\") }",
+        "MetricTransformations": [
+          {
+            "MetricNamespace": "IpadGame/Incident",
+            "MetricName": "SAVE_CHECK_FAILED-error",
+            "MetricValue": "1",
+            "Unit": "Count"
+          }
+        ]
+      }
+    },
+    "Alarm0Error": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Properties": {
+        "AlarmName": "ipad-game-incident-SAVE_CHECK_FAILED-error",
+        "Namespace": "IpadGame/Incident",
+        "MetricName": "SAVE_CHECK_FAILED-error",
+        "Statistic": "Sum",
+        "Period": 300,
+        "EvaluationPeriods": 1,
+        "Threshold": 1,
+        "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+        "TreatMissingData": "notBreaching"
+      }
+    },
+    "Rule0Error": {
+      "Type": "AWS::Events::Rule",
+      "Properties": {
+        "Name": "ipad-incident-0Error",
+        "State": "ENABLED",
+        "EventPattern": {
+          "source": [
+            "aws.cloudwatch"
+          ],
+          "detail-type": [
+            "CloudWatch Alarm State Change"
+          ],
+          "account": [
+            {
+              "Ref": "AWS::AccountId"
+            }
+          ],
+          "region": [
+            "ap-northeast-1"
+          ],
+          "resources": [
+            {
+              "Fn::Sub": "arn:${AWS::Partition}:cloudwatch:ap-northeast-1:${AWS::AccountId}:alarm:ipad-game-incident-SAVE_CHECK_FAILED-error"
+            }
+          ],
+          "detail": {
+            "alarmName": [
+              "ipad-game-incident-SAVE_CHECK_FAILED-error"
+            ],
+            "state": {
+              "value": [
+                "ALARM"
+              ]
+            }
+          }
+        },
+        "Targets": [
+          {
+            "Arn": {
+              "Fn::Sub": "arn:${AWS::Partition}:lambda:ap-northeast-1:${AWS::AccountId}:function:ipad-game-incident-intake:live"
+            },
+            "Id": "IssueSignal",
+            "RetryPolicy": {
+              "MaximumEventAgeInSeconds": 900,
+              "MaximumRetryAttempts": 2
+            },
+            "InputTransformer": {
+              "InputPathsMap": {
+                "id": "$.id",
+                "at": "$.time"
+              },
+              "InputTemplate": "{\"schema\":\"ipad-game.incident-alarm.v1\",\"code\":\"SAVE_CHECK_FAILED\",\"severity\":\"error\",\"alarmEventId\":<id>,\"transitionAt\":<at>}"
+            }
+          }
+        ]
+      }
+    },
+    "Invoke0Error": {
+      "Type": "AWS::Lambda::Permission",
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Fn::Sub": "arn:${AWS::Partition}:lambda:ap-northeast-1:${AWS::AccountId}:function:ipad-game-incident-intake:live"
+        },
+        "Principal": "events.amazonaws.com",
+        "SourceArn": {
+          "Fn::GetAtt": [
+            "Rule0Error",
+            "Arn"
+          ]
+        },
+        "SourceAccount": {
+          "Ref": "AWS::AccountId"
+        }
+      }
+    },
+    "Metric1Warning": {
+      "Type": "AWS::Logs::MetricFilter",
+      "Properties": {
+        "LogGroupName": "/aws/lambda/ipad-game-platform-live-api",
+        "FilterPattern": "{ ($.schema = \"ipad-game.incident.v1\") && ($.code = \"RANK_CHECK_FAILED\") && ($.severity = \"warning\") }",
+        "MetricTransformations": [
+          {
+            "MetricNamespace": "IpadGame/Incident",
+            "MetricName": "RANK_CHECK_FAILED-warning",
+            "MetricValue": "1",
+            "Unit": "Count"
+          }
+        ]
+      }
+    },
+    "Alarm1Warning": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Properties": {
+        "AlarmName": "ipad-game-incident-RANK_CHECK_FAILED-warning",
+        "Namespace": "IpadGame/Incident",
+        "MetricName": "RANK_CHECK_FAILED-warning",
+        "Statistic": "Sum",
+        "Period": 300,
+        "EvaluationPeriods": 1,
+        "Threshold": 1,
+        "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+        "TreatMissingData": "notBreaching"
+      }
+    },
+    "Rule1Warning": {
+      "Type": "AWS::Events::Rule",
+      "Properties": {
+        "Name": "ipad-incident-1Warning",
+        "State": "ENABLED",
+        "EventPattern": {
+          "source": [
+            "aws.cloudwatch"
+          ],
+          "detail-type": [
+            "CloudWatch Alarm State Change"
+          ],
+          "account": [
+            {
+              "Ref": "AWS::AccountId"
+            }
+          ],
+          "region": [
+            "ap-northeast-1"
+          ],
+          "resources": [
+            {
+              "Fn::Sub": "arn:${AWS::Partition}:cloudwatch:ap-northeast-1:${AWS::AccountId}:alarm:ipad-game-incident-RANK_CHECK_FAILED-warning"
+            }
+          ],
+          "detail": {
+            "alarmName": [
+              "ipad-game-incident-RANK_CHECK_FAILED-warning"
+            ],
+            "state": {
+              "value": [
+                "ALARM"
+              ]
+            }
+          }
+        },
+        "Targets": [
+          {
+            "Arn": {
+              "Fn::Sub": "arn:${AWS::Partition}:lambda:ap-northeast-1:${AWS::AccountId}:function:ipad-game-incident-intake:live"
+            },
+            "Id": "IssueSignal",
+            "RetryPolicy": {
+              "MaximumEventAgeInSeconds": 900,
+              "MaximumRetryAttempts": 2
+            },
+            "InputTransformer": {
+              "InputPathsMap": {
+                "id": "$.id",
+                "at": "$.time"
+              },
+              "InputTemplate": "{\"schema\":\"ipad-game.incident-alarm.v1\",\"code\":\"RANK_CHECK_FAILED\",\"severity\":\"warning\",\"alarmEventId\":<id>,\"transitionAt\":<at>}"
+            }
+          }
+        ]
+      }
+    },
+    "Invoke1Warning": {
+      "Type": "AWS::Lambda::Permission",
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Fn::Sub": "arn:${AWS::Partition}:lambda:ap-northeast-1:${AWS::AccountId}:function:ipad-game-incident-intake:live"
+        },
+        "Principal": "events.amazonaws.com",
+        "SourceArn": {
+          "Fn::GetAtt": [
+            "Rule1Warning",
+            "Arn"
+          ]
+        },
+        "SourceAccount": {
+          "Ref": "AWS::AccountId"
+        }
+      }
+    },
+    "Metric1Error": {
+      "Type": "AWS::Logs::MetricFilter",
+      "Properties": {
+        "LogGroupName": "/aws/lambda/ipad-game-platform-live-api",
+        "FilterPattern": "{ ($.schema = \"ipad-game.incident.v1\") && ($.code = \"RANK_CHECK_FAILED\") && ($.severity = \"error\") }",
+        "MetricTransformations": [
+          {
+            "MetricNamespace": "IpadGame/Incident",
+            "MetricName": "RANK_CHECK_FAILED-error",
+            "MetricValue": "1",
+            "Unit": "Count"
+          }
+        ]
+      }
+    },
+    "Alarm1Error": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Properties": {
+        "AlarmName": "ipad-game-incident-RANK_CHECK_FAILED-error",
+        "Namespace": "IpadGame/Incident",
+        "MetricName": "RANK_CHECK_FAILED-error",
+        "Statistic": "Sum",
+        "Period": 300,
+        "EvaluationPeriods": 1,
+        "Threshold": 1,
+        "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+        "TreatMissingData": "notBreaching"
+      }
+    },
+    "Rule1Error": {
+      "Type": "AWS::Events::Rule",
+      "Properties": {
+        "Name": "ipad-incident-1Error",
+        "State": "ENABLED",
+        "EventPattern": {
+          "source": [
+            "aws.cloudwatch"
+          ],
+          "detail-type": [
+            "CloudWatch Alarm State Change"
+          ],
+          "account": [
+            {
+              "Ref": "AWS::AccountId"
+            }
+          ],
+          "region": [
+            "ap-northeast-1"
+          ],
+          "resources": [
+            {
+              "Fn::Sub": "arn:${AWS::Partition}:cloudwatch:ap-northeast-1:${AWS::AccountId}:alarm:ipad-game-incident-RANK_CHECK_FAILED-error"
+            }
+          ],
+          "detail": {
+            "alarmName": [
+              "ipad-game-incident-RANK_CHECK_FAILED-error"
+            ],
+            "state": {
+              "value": [
+                "ALARM"
+              ]
+            }
+          }
+        },
+        "Targets": [
+          {
+            "Arn": {
+              "Fn::Sub": "arn:${AWS::Partition}:lambda:ap-northeast-1:${AWS::AccountId}:function:ipad-game-incident-intake:live"
+            },
+            "Id": "IssueSignal",
+            "RetryPolicy": {
+              "MaximumEventAgeInSeconds": 900,
+              "MaximumRetryAttempts": 2
+            },
+            "InputTransformer": {
+              "InputPathsMap": {
+                "id": "$.id",
+                "at": "$.time"
+              },
+              "InputTemplate": "{\"schema\":\"ipad-game.incident-alarm.v1\",\"code\":\"RANK_CHECK_FAILED\",\"severity\":\"error\",\"alarmEventId\":<id>,\"transitionAt\":<at>}"
+            }
+          }
+        ]
+      }
+    },
+    "Invoke1Error": {
+      "Type": "AWS::Lambda::Permission",
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Fn::Sub": "arn:${AWS::Partition}:lambda:ap-northeast-1:${AWS::AccountId}:function:ipad-game-incident-intake:live"
+        },
+        "Principal": "events.amazonaws.com",
+        "SourceArn": {
+          "Fn::GetAtt": [
+            "Rule1Error",
+            "Arn"
+          ]
+        },
+        "SourceAccount": {
+          "Ref": "AWS::AccountId"
+        }
+      }
+    },
+    "Metric2Warning": {
+      "Type": "AWS::Logs::MetricFilter",
+      "Properties": {
+        "LogGroupName": "/aws/lambda/ipad-game-platform-live-api",
+        "FilterPattern": "{ ($.schema = \"ipad-game.incident.v1\") && ($.code = \"NETWORK_TIMEOUT\") && ($.severity = \"warning\") }",
+        "MetricTransformations": [
+          {
+            "MetricNamespace": "IpadGame/Incident",
+            "MetricName": "NETWORK_TIMEOUT-warning",
+            "MetricValue": "1",
+            "Unit": "Count"
+          }
+        ]
+      }
+    },
+    "Alarm2Warning": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Properties": {
+        "AlarmName": "ipad-game-incident-NETWORK_TIMEOUT-warning",
+        "Namespace": "IpadGame/Incident",
+        "MetricName": "NETWORK_TIMEOUT-warning",
+        "Statistic": "Sum",
+        "Period": 300,
+        "EvaluationPeriods": 1,
+        "Threshold": 1,
+        "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+        "TreatMissingData": "notBreaching"
+      }
+    },
+    "Rule2Warning": {
+      "Type": "AWS::Events::Rule",
+      "Properties": {
+        "Name": "ipad-incident-2Warning",
+        "State": "ENABLED",
+        "EventPattern": {
+          "source": [
+            "aws.cloudwatch"
+          ],
+          "detail-type": [
+            "CloudWatch Alarm State Change"
+          ],
+          "account": [
+            {
+              "Ref": "AWS::AccountId"
+            }
+          ],
+          "region": [
+            "ap-northeast-1"
+          ],
+          "resources": [
+            {
+              "Fn::Sub": "arn:${AWS::Partition}:cloudwatch:ap-northeast-1:${AWS::AccountId}:alarm:ipad-game-incident-NETWORK_TIMEOUT-warning"
+            }
+          ],
+          "detail": {
+            "alarmName": [
+              "ipad-game-incident-NETWORK_TIMEOUT-warning"
+            ],
+            "state": {
+              "value": [
+                "ALARM"
+              ]
+            }
+          }
+        },
+        "Targets": [
+          {
+            "Arn": {
+              "Fn::Sub": "arn:${AWS::Partition}:lambda:ap-northeast-1:${AWS::AccountId}:function:ipad-game-incident-intake:live"
+            },
+            "Id": "IssueSignal",
+            "RetryPolicy": {
+              "MaximumEventAgeInSeconds": 900,
+              "MaximumRetryAttempts": 2
+            },
+            "InputTransformer": {
+              "InputPathsMap": {
+                "id": "$.id",
+                "at": "$.time"
+              },
+              "InputTemplate": "{\"schema\":\"ipad-game.incident-alarm.v1\",\"code\":\"NETWORK_TIMEOUT\",\"severity\":\"warning\",\"alarmEventId\":<id>,\"transitionAt\":<at>}"
+            }
+          }
+        ]
+      }
+    },
+    "Invoke2Warning": {
+      "Type": "AWS::Lambda::Permission",
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Fn::Sub": "arn:${AWS::Partition}:lambda:ap-northeast-1:${AWS::AccountId}:function:ipad-game-incident-intake:live"
+        },
+        "Principal": "events.amazonaws.com",
+        "SourceArn": {
+          "Fn::GetAtt": [
+            "Rule2Warning",
+            "Arn"
+          ]
+        },
+        "SourceAccount": {
+          "Ref": "AWS::AccountId"
+        }
+      }
+    },
+    "Metric2Error": {
+      "Type": "AWS::Logs::MetricFilter",
+      "Properties": {
+        "LogGroupName": "/aws/lambda/ipad-game-platform-live-api",
+        "FilterPattern": "{ ($.schema = \"ipad-game.incident.v1\") && ($.code = \"NETWORK_TIMEOUT\") && ($.severity = \"error\") }",
+        "MetricTransformations": [
+          {
+            "MetricNamespace": "IpadGame/Incident",
+            "MetricName": "NETWORK_TIMEOUT-error",
+            "MetricValue": "1",
+            "Unit": "Count"
+          }
+        ]
+      }
+    },
+    "Alarm2Error": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Properties": {
+        "AlarmName": "ipad-game-incident-NETWORK_TIMEOUT-error",
+        "Namespace": "IpadGame/Incident",
+        "MetricName": "NETWORK_TIMEOUT-error",
+        "Statistic": "Sum",
+        "Period": 300,
+        "EvaluationPeriods": 1,
+        "Threshold": 1,
+        "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+        "TreatMissingData": "notBreaching"
+      }
+    },
+    "Rule2Error": {
+      "Type": "AWS::Events::Rule",
+      "Properties": {
+        "Name": "ipad-incident-2Error",
+        "State": "ENABLED",
+        "EventPattern": {
+          "source": [
+            "aws.cloudwatch"
+          ],
+          "detail-type": [
+            "CloudWatch Alarm State Change"
+          ],
+          "account": [
+            {
+              "Ref": "AWS::AccountId"
+            }
+          ],
+          "region": [
+            "ap-northeast-1"
+          ],
+          "resources": [
+            {
+              "Fn::Sub": "arn:${AWS::Partition}:cloudwatch:ap-northeast-1:${AWS::AccountId}:alarm:ipad-game-incident-NETWORK_TIMEOUT-error"
+            }
+          ],
+          "detail": {
+            "alarmName": [
+              "ipad-game-incident-NETWORK_TIMEOUT-error"
+            ],
+            "state": {
+              "value": [
+                "ALARM"
+              ]
+            }
+          }
+        },
+        "Targets": [
+          {
+            "Arn": {
+              "Fn::Sub": "arn:${AWS::Partition}:lambda:ap-northeast-1:${AWS::AccountId}:function:ipad-game-incident-intake:live"
+            },
+            "Id": "IssueSignal",
+            "RetryPolicy": {
+              "MaximumEventAgeInSeconds": 900,
+              "MaximumRetryAttempts": 2
+            },
+            "InputTransformer": {
+              "InputPathsMap": {
+                "id": "$.id",
+                "at": "$.time"
+              },
+              "InputTemplate": "{\"schema\":\"ipad-game.incident-alarm.v1\",\"code\":\"NETWORK_TIMEOUT\",\"severity\":\"error\",\"alarmEventId\":<id>,\"transitionAt\":<at>}"
+            }
+          }
+        ]
+      }
+    },
+    "Invoke2Error": {
+      "Type": "AWS::Lambda::Permission",
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Fn::Sub": "arn:${AWS::Partition}:lambda:ap-northeast-1:${AWS::AccountId}:function:ipad-game-incident-intake:live"
+        },
+        "Principal": "events.amazonaws.com",
+        "SourceArn": {
+          "Fn::GetAtt": [
+            "Rule2Error",
+            "Arn"
+          ]
+        },
+        "SourceAccount": {
+          "Ref": "AWS::AccountId"
+        }
+      }
+    },
+    "Metric3Warning": {
+      "Type": "AWS::Logs::MetricFilter",
+      "Properties": {
+        "LogGroupName": "/aws/lambda/ipad-game-platform-live-api",
+        "FilterPattern": "{ ($.schema = \"ipad-game.incident.v1\") && ($.code = \"UNHANDLED_FAILURE\") && ($.severity = \"warning\") }",
+        "MetricTransformations": [
+          {
+            "MetricNamespace": "IpadGame/Incident",
+            "MetricName": "UNHANDLED_FAILURE-warning",
+            "MetricValue": "1",
+            "Unit": "Count"
+          }
+        ]
+      }
+    },
+    "Alarm3Warning": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Properties": {
+        "AlarmName": "ipad-game-incident-UNHANDLED_FAILURE-warning",
+        "Namespace": "IpadGame/Incident",
+        "MetricName": "UNHANDLED_FAILURE-warning",
+        "Statistic": "Sum",
+        "Period": 300,
+        "EvaluationPeriods": 1,
+        "Threshold": 1,
+        "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+        "TreatMissingData": "notBreaching"
+      }
+    },
+    "Rule3Warning": {
+      "Type": "AWS::Events::Rule",
+      "Properties": {
+        "Name": "ipad-incident-3Warning",
+        "State": "ENABLED",
+        "EventPattern": {
+          "source": [
+            "aws.cloudwatch"
+          ],
+          "detail-type": [
+            "CloudWatch Alarm State Change"
+          ],
+          "account": [
+            {
+              "Ref": "AWS::AccountId"
+            }
+          ],
+          "region": [
+            "ap-northeast-1"
+          ],
+          "resources": [
+            {
+              "Fn::Sub": "arn:${AWS::Partition}:cloudwatch:ap-northeast-1:${AWS::AccountId}:alarm:ipad-game-incident-UNHANDLED_FAILURE-warning"
+            }
+          ],
+          "detail": {
+            "alarmName": [
+              "ipad-game-incident-UNHANDLED_FAILURE-warning"
+            ],
+            "state": {
+              "value": [
+                "ALARM"
+              ]
+            }
+          }
+        },
+        "Targets": [
+          {
+            "Arn": {
+              "Fn::Sub": "arn:${AWS::Partition}:lambda:ap-northeast-1:${AWS::AccountId}:function:ipad-game-incident-intake:live"
+            },
+            "Id": "IssueSignal",
+            "RetryPolicy": {
+              "MaximumEventAgeInSeconds": 900,
+              "MaximumRetryAttempts": 2
+            },
+            "InputTransformer": {
+              "InputPathsMap": {
+                "id": "$.id",
+                "at": "$.time"
+              },
+              "InputTemplate": "{\"schema\":\"ipad-game.incident-alarm.v1\",\"code\":\"UNHANDLED_FAILURE\",\"severity\":\"warning\",\"alarmEventId\":<id>,\"transitionAt\":<at>}"
+            }
+          }
+        ]
+      }
+    },
+    "Invoke3Warning": {
+      "Type": "AWS::Lambda::Permission",
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Fn::Sub": "arn:${AWS::Partition}:lambda:ap-northeast-1:${AWS::AccountId}:function:ipad-game-incident-intake:live"
+        },
+        "Principal": "events.amazonaws.com",
+        "SourceArn": {
+          "Fn::GetAtt": [
+            "Rule3Warning",
+            "Arn"
+          ]
+        },
+        "SourceAccount": {
+          "Ref": "AWS::AccountId"
+        }
+      }
+    },
+    "Metric3Error": {
+      "Type": "AWS::Logs::MetricFilter",
+      "Properties": {
+        "LogGroupName": "/aws/lambda/ipad-game-platform-live-api",
+        "FilterPattern": "{ ($.schema = \"ipad-game.incident.v1\") && ($.code = \"UNHANDLED_FAILURE\") && ($.severity = \"error\") }",
+        "MetricTransformations": [
+          {
+            "MetricNamespace": "IpadGame/Incident",
+            "MetricName": "UNHANDLED_FAILURE-error",
+            "MetricValue": "1",
+            "Unit": "Count"
+          }
+        ]
+      }
+    },
+    "Alarm3Error": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Properties": {
+        "AlarmName": "ipad-game-incident-UNHANDLED_FAILURE-error",
+        "Namespace": "IpadGame/Incident",
+        "MetricName": "UNHANDLED_FAILURE-error",
+        "Statistic": "Sum",
+        "Period": 300,
+        "EvaluationPeriods": 1,
+        "Threshold": 1,
+        "ComparisonOperator": "GreaterThanOrEqualToThreshold",
+        "TreatMissingData": "notBreaching"
+      }
+    },
+    "Rule3Error": {
+      "Type": "AWS::Events::Rule",
+      "Properties": {
+        "Name": "ipad-incident-3Error",
+        "State": "ENABLED",
+        "EventPattern": {
+          "source": [
+            "aws.cloudwatch"
+          ],
+          "detail-type": [
+            "CloudWatch Alarm State Change"
+          ],
+          "account": [
+            {
+              "Ref": "AWS::AccountId"
+            }
+          ],
+          "region": [
+            "ap-northeast-1"
+          ],
+          "resources": [
+            {
+              "Fn::Sub": "arn:${AWS::Partition}:cloudwatch:ap-northeast-1:${AWS::AccountId}:alarm:ipad-game-incident-UNHANDLED_FAILURE-error"
+            }
+          ],
+          "detail": {
+            "alarmName": [
+              "ipad-game-incident-UNHANDLED_FAILURE-error"
+            ],
+            "state": {
+              "value": [
+                "ALARM"
+              ]
+            }
+          }
+        },
+        "Targets": [
+          {
+            "Arn": {
+              "Fn::Sub": "arn:${AWS::Partition}:lambda:ap-northeast-1:${AWS::AccountId}:function:ipad-game-incident-intake:live"
+            },
+            "Id": "IssueSignal",
+            "RetryPolicy": {
+              "MaximumEventAgeInSeconds": 900,
+              "MaximumRetryAttempts": 2
+            },
+            "InputTransformer": {
+              "InputPathsMap": {
+                "id": "$.id",
+                "at": "$.time"
+              },
+              "InputTemplate": "{\"schema\":\"ipad-game.incident-alarm.v1\",\"code\":\"UNHANDLED_FAILURE\",\"severity\":\"error\",\"alarmEventId\":<id>,\"transitionAt\":<at>}"
+            }
+          }
+        ]
+      }
+    },
+    "Invoke3Error": {
+      "Type": "AWS::Lambda::Permission",
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Fn::Sub": "arn:${AWS::Partition}:lambda:ap-northeast-1:${AWS::AccountId}:function:ipad-game-incident-intake:live"
+        },
+        "Principal": "events.amazonaws.com",
+        "SourceArn": {
+          "Fn::GetAtt": [
+            "Rule3Error",
+            "Arn"
+          ]
+        },
+        "SourceAccount": {
+          "Ref": "AWS::AccountId"
+        }
+      }
+    }
+  }
+}
