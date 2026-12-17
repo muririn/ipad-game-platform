@@ -5,7 +5,7 @@ on:
   create:
   pull_request_target:
     branches: [main]
-    types: [opened, reopened, ready_for_review, closed]
+    types: [opened, reopened, synchronize, ready_for_review, closed]
   workflow_dispatch:
     inputs:
       issue_number:
@@ -38,6 +38,9 @@ jobs:
           node-version: '24'
           package-manager-cache: false
       - id: target
+        # The first PR may run before main contains this implementation.
+        # Do not substitute the candidate branch to bootstrap the job.
+        if: hashFiles('dev/project-board.mjs') != ''
         run: node dev/project-board.mjs classify
 
   sync:

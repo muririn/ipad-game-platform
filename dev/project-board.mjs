@@ -30,7 +30,7 @@ export function classify(event, payload, dispatchOnMain = false) {
   } else if (event === 'create' && payload.ref_type === 'branch') {
     n = branchNumber(payload.ref);
   } else if (event === 'pull_request_target' &&
-      ['opened', 'reopened', 'ready_for_review', 'closed'].includes(payload.action)) {
+      ['opened', 'reopened', 'synchronize', 'ready_for_review', 'closed'].includes(payload.action)) {
     const ref = payload.pull_request?.head?.ref;
     if (matchingPull(payload.pull_request, ref)) n = branchNumber(ref);
   } else if (event === 'workflow_dispatch' && dispatchOnMain) {
