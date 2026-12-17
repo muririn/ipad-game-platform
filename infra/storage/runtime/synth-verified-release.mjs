@@ -1,8 +1,11 @@
 // Run only on a trusted checkout matching the verified GitHub pin.
+import { Buffer } from 'node:buffer';
+import console from 'node:console';
+import process from 'node:process';
 import { createHash } from 'node:crypto';
 import { readFileSync, statSync, mkdirSync, rmSync } from 'node:fs';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { URL, fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { App } from 'aws-cdk-lib';
 import { makeRuntimeCandidate } from './stack.mjs';
