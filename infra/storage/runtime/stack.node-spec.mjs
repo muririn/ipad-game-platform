@@ -129,7 +129,7 @@ test('opaque greenfield uses the pre-existing boundary and removes every secret 
 test('protected Tokyo plan pins its real-shape inputs but never authorizes deployment', () => {
   const account = '222222222222';
   const options = {
-    mode:'PROTECTED_PLAN_ONLY', account, appOrigin:'https://d0123abcd1234.cloudfront.net',
+    mode:'PROTECTED_PLAN_ONLY', ingress:'enabled', account, appOrigin:'https://d0123abcd1234.cloudfront.net',
     domainPrefix:'ipad-game-fixture012', ownerMode:'opaque-greenfield',
     runtimeBoundaryArn:'arn:aws:iam::'+account+':policy/ipad-game-runtime-boundary',
     artifact:{bucket:'ipad-game-lambda-artifacts-'+account+'-ap-northeast-1',objectVersion:'NoNetworkCaseA',sha256:'1'.repeat(64)},
@@ -148,7 +148,25 @@ test('protected Tokyo plan pins its real-shape inputs but never authorizes deplo
   equal(fn.Environment.Variables.SCORE_OWNER_MODE,'opaque-greenfield');
   equal(res.some(r=>r.Type==='AWS::IAM::ManagedPolicy'),false);
   ok(!JSON.stringify(plan).includes('SCORE_OWNER_SECRET'));
+  const heldApp = new App({outdir:join(outdir,'held')});
+  const heldStack = makeRuntimeCandidate(heldApp,{...options,ingress:'held'});
+  const held = heldApp.synth().getStackArtifact(heldStack.artifactId).template;
+  equal(heldStack.stackName,stack.stackName);
+  equal(held.Outputs?.ApiOrigin,undefined);
+  const ids = Object.keys(held.Resources);
+  ok(ids.length>0 && ids.length<Object.keys(plan.Resources).length);
+  for (const [id,resource] of Object.entries(held.Resources)) {
+    ok(!resource.Type.startsWith('AWS::ApiGatewayV2::') && resource.Type!=='AWS::Lambda::Permission');
+    const expected = JSON.parse(JSON.stringify(plan.Resources[id]));
+    if (resource.Type==='AWS::Lambda::Function') expected.Properties.ReservedConcurrentExecutions=0;
+    deepEqual(resource,expected,id);
+  }
+  ok(ids.some(id=>held.Resources[id].Type==='AWS::Lambda::Alias'));
+  ok(ids.some(id=>held.Resources[id].Type==='AWS::Cognito::UserPool'));
+
   for (const bad of [
+    {ingress:undefined},
+    {ingress:'automatic'},
     {appOrigin:options.appOrigin+'/callback'},
     {appOrigin:'https://game.example.com'},
     {runtimeBoundaryArn:options.runtimeBoundaryArn+'-unknown'},

@@ -26,9 +26,12 @@ function requireLiteral(input, pattern, wrong) {
 }
 
 function validate(options) {
-  const { account, appOrigin, domainPrefix, ownerMode, opaquePreflight, secretArn, artifact, mode, runtimeBoundaryArn } = options;
+  const { account, appOrigin, domainPrefix, ownerMode, opaquePreflight, secretArn, artifact, mode, runtimeBoundaryArn, ingress } = options;
   const plan = mode === planFlag;
   if (!plan && mode !== fixtureFlag) throw new Error('HOLD: runtime must use a synthetic fixture or an explicit protected plan');
+  if ((plan || ingress !== undefined) && ingress !== 'held' && ingress !== 'enabled') {
+    throw new Error('Explicit runtime ingress stage required');
+  }
   requireLiteral(account, /^[0-9]{12}$/, 'Explicit target account required');
   const expectedBoundary = 'arn:aws:iam::' + account + ':policy/ipad-game-runtime-boundary';
   if (plan) {
@@ -61,11 +64,11 @@ function validate(options) {
     throw new Error('Expected private release bucket and immutable non-null object version');
   }
   requireLiteral(sha256, /^[0-9a-f]{64}$/, 'Pinned SHA-256 for exact ZIP required');
-  return { account, appOrigin, domainPrefix, ownerMode, secretArn, plan, runtimeBoundaryArn, artifact: {bucket, objectVersion, sha256} };
+  return { account, appOrigin, domainPrefix, ownerMode, secretArn, plan, runtimeBoundaryArn, ingress, artifact: {bucket, objectVersion, sha256} };
 }
 
 export function makeRuntimeCandidate(app, options) {
-  const {account,appOrigin,domainPrefix,ownerMode,secretArn,artifact,plan,runtimeBoundaryArn} = validate(options);
+  const {account,appOrigin,domainPrefix,ownerMode,secretArn,artifact,plan,runtimeBoundaryArn,ingress} = validate(options);
   const stack = new Stack(app,'IpadGameRuntimeCandidate',{
     env:{account,region}, synthesizer:new BootstraplessSynthesizer(),
     ...(plan ? {stackName:'ipad-game-app-runtime'} : {}),
@@ -115,7 +118,7 @@ export function makeRuntimeCandidate(app, options) {
     functionName,
     code:{s3Bucket:artifact.bucket,s3Key:assetKeyBase + artifact.sha256 + '/lambda.zip',s3ObjectVersion:artifact.objectVersion},
     runtime:'nodejs24.x', handler:'index.handler', architectures:['arm64'],
-    memorySize:256, timeout:7, reservedConcurrentExecutions:4,
+    memorySize:256, timeout:7, reservedConcurrentExecutions:ingress === 'held' ? 0 : 4,
     role:role.attrArn,
     loggingConfig:{logFormat:'JSON',applicationLogLevel:'WARN',systemLogLevel:'WARN',logGroup:logGroupName},
     environment:{variables:{
@@ -133,6 +136,9 @@ export function makeRuntimeCandidate(app, options) {
   });
   version.applyRemovalPolicy(RemovalPolicy.RETAIN);
   const alias = new CfnAlias(stack,'LiveAlias',{name:'live',functionName:handler.ref,functionVersion:version.attrVersion});
+  // Initial stage only: leave nothing that can route to the versioned function.
+  // Do not use this stage as a rollback for an API that was previously opened.
+  if (ingress === 'held') return stack;
   const api = auth.bindGameApi(alias.attrAliasArn);
   new CfnOutput(stack,'ApiOrigin',{value:api.apiEndpoint});
   return stack;
