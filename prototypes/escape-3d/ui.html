@@ -1,0 +1,89 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>影の石室</title>
+<style>html{color-scheme:dark;background:#101620;color:#f9efdc;font:16px system-ui}main{max-width:55rem;margin:auto;padding:10px}h1,p{margin:.35em 0}canvas{display:block;width:100%;aspect-ratio:16/10;border-radius:12px;background:#0b101b;touch-action:none}nav{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}button{background:#202c40;color:#fff1d8;font:inherit;border:1px solid #a6b1c9;border-radius:8px;min-height:44px;padding:5px 11px}button:focus-visible{outline:3px solid #ffe289}#note{color:#ffda96}</style>
+<main><h1>影の石室</h1><p>ランプを点け、2体の石像を回して影の先端を壁の金の印に重ねよう。</p><canvas id="room" width="880" height="550" aria-label="石像と影のある3Dの部屋。指で視点移動"></canvas>
+<nav aria-label="視点"><button id="left" aria-label="左を見る">視点 ←</button><button id="right" aria-label="右を見る">視点 →</button><button id="forward">一歩前</button><button id="back">一歩後</button></nav>
+<nav aria-label="謎解き"><button id="lamp">ランプを点灯</button><button id="select">石像：左を選択中</button><button id="ccw">向き −</button><button id="cw">向き ＋</button><button id="door">扉を調べる</button><button id="emblem" hidden>隠し紋章を調べる</button><button id="again" hidden>もう一度</button></nav><p id="note" role="status">キャンバスを指でドラッグして見回せます。</p></main>
+<script type="module">
+/* MODEL */
+const c=document.querySelector('#room'),ctx=c.getContext('2d');
+let s=initial();
+let camera=[0,2.16,6.45],angle=0,drag, message='';
+let faces=[];
+function proj(p){
+ const dx=p[0]-camera[0], dz=p[2]-camera[2], dy=p[1]-camera[1], sn=Math.sin(angle), cs=Math.cos(angle);
+ const x=dx*cs+dz*sn, z=dx*sn-dz*cs;
+ if(z<.18)return null;
+ return [440+x*584/z,220-dy*584/z,z];
+}
+function face(pts,fill,line=null){
+ const p=pts.map(proj);if(p.some(x=>!x))return;
+ faces.push({points:p,fill,line,depth:p.reduce((n,v)=>n+v[2],0)/p.length});
+}
+function box(x,y,z,w,h,d,colors){
+ const p=[[x,y,z],[x+w,y,z],[x+w,y+h,z],[x,y+h,z],[x,y,z+d],[x+w,y,z+d],[x+w,y+h,z+d],[x,y+h,z+d]];
+ [[0,1,2,3],[4,5,6,7],[0,4,7,3],[1,5,6,2],[3,2,6,7]].forEach((f,i)=>face(f.map(v=>p[v]),colors[i%colors.length],'#1c2430'));
+}
+function polygon(pts,fill,line){
+ ctx.beginPath();ctx.moveTo(pts[0][0],pts[0][1]);for(const p of pts.slice(1))ctx.lineTo(p[0],p[1]);ctx.closePath();ctx.fillStyle=fill;ctx.fill();if(line){ctx.strokeStyle=line;ctx.stroke();}
+}
+function silhouette(i,step){
+ const x=i===0?-1.45:1.45, z=2.22, a=step*Math.PI/4, ux=Math.sin(a), uz=Math.cos(a), vx=uz,vz=-ux;
+ function p(f,h,w){return [x+ux*f+vx*w,h,z+uz*f+vz*w];}
+ return [p(-.2,1.48,-.085),p(.28,1.48,-.085),p(.28,1.39,-.16),tip(i,step),p(.28,1.75,.16),p(.28,1.67,.085),p(-.2,1.67,.085)];
+}
+function marker(p,fill,r){
+ const q=proj(p);if(!q)return;ctx.beginPath();ctx.arc(q[0],q[1],r,0,2*Math.PI);ctx.strokeStyle=fill;ctx.lineWidth=3;ctx.stroke();ctx.lineWidth=1;
+}
+function render(){
+ faces=[];
+ ctx.fillStyle='#101726';ctx.fillRect(0,0,880,550);
+ // Draw the wall as a continuous background, then its projected shadows and foreground solids.
+ const wall=[[-4,0,0],[4,0,0],[4,3.65,0],[-4,3.65,0]].map(proj);
+ if(wall.every(Boolean))polygon(wall,s.lamp?'#9c8264':'#504f56','#222b39');
+ const floor=[[-4,0,0],[4,0,0],[4,0,7],[-4,0,7]];
+ // Floor segments avoid clipping the entire polygon when moving the camera.
+ for(let z=0;z<5.8;z+=.55)for(let x=-4;x<4;x+=.75)face([[x,0,z],[x+.75,0,z],[x+.75,0,z+.55],[x,0,z+.55]],(Math.round(z/.55)+Math.round(x/.75))%2?'#514b4c':'#615655','#363943');
+ face([[-4,0,0],[-4,0,5.42],[-4,3.65,5.42],[-4,3.65,0]],'#3f4753','#1c2938');
+ face([[4,0,0],[4,0,5.42],[4,3.65,5.42],[4,3.65,0]],'#494755','#1c2938');
+ const door=[[-.52,0,.014],[.52,0,.014],[.52,1.65,.014],[-.52,1.65,.014]].map(proj);
+ if(door.every(Boolean))polygon(door,s.won?'#efc875':lit(s)?'#6ea088':'#292e35','#162030');
+ for(let i=0;i<2;i++){
+   const x=i===0?-1.45:1.45, shape=silhouette(i,s.statues[i]);
+   const outline=shape.map(p=>shadow(p,lamp)).map(proj);
+   if(s.lamp&&outline.every(Boolean))polygon(outline,'rgba(26,20,25,.8)');
+   marker(shadow(tip(i,targets[i]),lamp),'#ffcf66',9);
+   if(s.lamp)marker(shadow(tip(i,s.statues[i]),lamp),s.statues[i]===targets[i]?'#a3ffd0':'#fff1bc',4);
+   box(x-.33,0,1.9,.66,.59,.67,['#655d65','#817a82','#726977']);
+   box(x-.1,.59,2.12,.2,.96,.2,['#7b767b','#9a969e','#807781']);
+   face(shape,s.selected===i?'#f4d379':'#b4adb1','#322e3a');
+ }
+ for(const f of faces.sort((a,b)=>b.depth-a.depth))polygon(f.points,f.fill,f.line);
+ const q=proj(lamp);if(q){ctx.fillStyle=s.lamp?'#ffda85':'#687283';ctx.beginPath();ctx.arc(q[0],q[1],12,0,7);ctx.fill();}
+ const veiled=emblemVisible(s,angle);
+ if(veiled){
+   const mark=proj([-3.1,1.55,.03]);
+   if(mark){
+     const [x,y]=mark;ctx.save();ctx.translate(x,y);ctx.rotate(Math.PI/4);
+     ctx.shadowBlur=14;ctx.shadowColor='#ffe5a2';ctx.strokeStyle='#ffe5a2';ctx.lineWidth=3;
+     ctx.strokeRect(-11,-11,22,22);ctx.fillStyle='#ffd175';ctx.fillRect(-4,-4,8,8);ctx.restore();
+   }
+ }
+ document.querySelector('#emblem').hidden=!veiled;
+ document.querySelector('#again').hidden=!s.won;
+ document.querySelector('#select').textContent='石像：'+(s.selected?'右':'左')+'を選択中';
+ document.querySelector('#lamp').textContent=s.lamp?'ランプを消灯':'ランプを点灯';
+ document.querySelector('#note').textContent=s.won?(s.emblem?'脱出成功 ＋ 隠し紋章を発見！ 完全クリア。':veiled?'脱出成功。左の壁に隠し紋章が浮かんだ！':'脱出成功！ 石室の左側には、まだ秘密があるようです。'):message||(!s.lamp?'まずはランプを点けよう。':'影が合った数：'+s.statues.filter((v,i)=>v===targets[i]).length+' / 2');
+}
+const btn=(id,fn)=>document.querySelector('#'+id).addEventListener('click',()=>{message='';fn();render();});
+function turn(d){angle=Math.max(-.58,Math.min(.58,angle+d));}
+function walk(d){camera[2]=Math.max(4.85,Math.min(7.35,camera[2]+d));}
+btn('left',()=>turn(-.11));btn('right',()=>turn(.11));btn('forward',()=>walk(-.28));btn('back',()=>walk(.28));
+btn('lamp',()=>action(s,'lamp'));btn('select',()=>action(s,'select'));btn('ccw',()=>rotate(s,-1));btn('cw',()=>rotate(s,1));btn('door',()=>{action(s,'door');if(!s.won)message='扉は閉じている。ランプと2つの影を見直そう。';});
+btn('emblem',()=>{collectEmblem(s,angle);});
+btn('again',()=>{s=initial();camera=[0,2.16,6.45];angle=0;drag=undefined;});
+c.addEventListener('pointerdown',e=>{drag=e.clientX;c.setPointerCapture(e.pointerId);});
+c.addEventListener('pointermove',e=>{if(drag===undefined)return;turn((e.clientX-drag)*.006);drag=e.clientX;render();});
+for(const name of ['pointerup','pointercancel','lostpointercapture'])c.addEventListener(name,()=>{drag=undefined;});
+addEventListener('keydown',e=>{const map={ArrowLeft:'left',ArrowRight:'right',ArrowUp:'forward',ArrowDown:'back',q:'ccw',e:'cw'};if(document.activeElement instanceof HTMLButtonElement&&['q','e'].includes(e.key))return;if(map[e.key]){e.preventDefault();document.querySelector('#'+map[e.key]).click();}});
+render();
+</script></html>
