@@ -89,24 +89,26 @@ export function makeCloudWatchHandler({client,GetMetricDataCommand,queue,isOpera
     const abortSignal=globalThis.AbortSignal.timeout(Math.min(1500,Math.floor(remaining)-100));
     let recorded=0;
     let deferred=false;
+    let saturated=false;
     try {
       if (await isOperational(abortSignal)!==true || abortSignal.aborted) return {state:'held',recorded:0};
       const metrics=makeCloudWatchMetrics({client,GetMetricDataCommand,abortSignal});
       const boundedQueue={lambda:(id,body)=>abortSignal.aborted ? 'throttled' : queue.lambda(id,body,abortSignal)};
       for (const windowStart of work.windows) {
-        if (abortSignal.aborted) return {state:'deferred',recorded};
+        if (abortSignal.aborted) return {state:saturated?'saturated':'deferred',recorded};
         if (now-windowStart<minAge) {deferred=true; continue;}
         if (now-windowStart>maxAge || windowStart<0) continue;
         const result=await ingestClosedMetric({alarmHint:work.alarmHint,scheduledSignal:work.scheduledSignal,
           windowStart,now,metrics,queue:boundedQueue});
         recorded+=result.recorded;
-        if (result.state==='saturated') return {state:'saturated',recorded};
-        if (result.state==='deferred') return {state:'deferred',recorded};
+        // The neighboring closed window is independent and may be on its final sweep.
+        if (result.state==='saturated') {saturated=true; continue;}
+        if (result.state==='deferred') return {state:saturated?'saturated':'deferred',recorded};
         if (result.state!=='complete') deferred=true;
       }
-      return {state:deferred?'deferred':'complete',recorded};
+      return {state:saturated?'saturated':deferred?'deferred':'complete',recorded};
     } catch {
-      return {state:'deferred',recorded};
+      return {state:saturated?'saturated':'deferred',recorded};
     }
   };
 }

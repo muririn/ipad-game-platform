@@ -107,7 +107,7 @@ test('exact IaC takes metric filters, not a raw Logs subscription; encoded raw d
 });
 test('each exact EventBridge transformer reaches its matching closed metric and sanitized deduplicated records',async()=>{
  const filters=Object.values(resources).filter(r=>r.Type==='AWS::Logs::MetricFilter');
- const rules=Object.values(resources).filter(r=>r.Type==='AWS::Events::Rule');
+ const rules=Object.values(resources).filter(r=>r.Type==='AWS::Events::Rule' && r.Properties.EventPattern);
  assert.ok(rules.length>0); assert.equal(filters.length,rules.length);
  for(const rule of rules){
   const tr=rule.Properties.Targets[0].InputTransformer;
@@ -131,5 +131,53 @@ test('each exact EventBridge transformer reaches its matching closed metric and 
   assert.deepEqual(await f(input,context),{state:'complete',recorded:2});
   assert.deepEqual(await f({...input,alarmEventId:'00000000-0000-4000-8000-000000000001'},context),{state:'complete',recorded:0});
   assert.equal(receipts.size,2);
+ }
+});
+
+test('a saturated recent bucket never suppresses the neighboring valid bucket on its final sweep',async()=>{
+ const now=base+3*P;
+ const queue=new DurableIncidentQueue(':memory:',()=>now);
+ const queries=[];
+ const client={async send({input}){
+   const start=input.StartTime.getTime();
+   queries.push(start);
+   return result(input,start===base+P?31:10);
+ }};
+ try {
+   const run=makeCloudWatchHandler({client,GetMetricDataCommand:Command,queue,isOperational:async()=>true,clock:()=>now});
+   assert.deepEqual(await run(sweep(now),deadline),{state:'saturated',recorded:10});
+   assert.deepEqual(queries,[base+P,base]);
+   assert.deepEqual(await run(sweep(now),deadline),{state:'saturated',recorded:0});
+   assert.equal(queue.claim()?.generation,10);
+ } finally { queue.close(); }
+});
+
+test('each generated sweep transformer reconciles the older valid bucket after a saturated one',async()=>{
+ const filters=Object.values(resources).filter(r=>r.Type==='AWS::Logs::MetricFilter');
+ const sweeps=Object.values(resources).filter(r=>r.Type==='AWS::Events::Rule' && r.Properties.ScheduleExpression);
+ assert.equal(sweeps.length,8);
+ assert.equal(sweeps.length,filters.length);
+ const now=base+3*P;
+ for(const rule of sweeps){
+  const tr=rule.Properties.Targets[0].InputTransformer;
+  const upstream={time:toISO(now)};
+  const event=JSON.parse(tr.InputTemplate.replace(/<at>/g,()=>JSON.stringify(upstream[tr.InputPathsMap.at.slice(2)])));
+  const name=event.code+'-'+event.severity;
+  assert.ok(filters.some(r=>r.Properties.MetricTransformations[0].MetricName===name));
+  const queue=new DurableIncidentQueue(':memory:',()=>now);
+  const queried=[];
+  const client={async send({input}){
+   const start=input.StartTime.getTime();
+   queried.push(start);
+   assert.deepEqual(input.MetricDataQueries[0].MetricStat.Metric,{Namespace:'IpadGame/Incident',MetricName:name});
+   return result(input,start===base+P?31:10);
+  }};
+  try {
+   const run=makeCloudWatchHandler({client,GetMetricDataCommand:Command,queue,isOperational:async()=>true,clock:()=>now});
+   assert.deepEqual(await run(event,deadline),{state:'saturated',recorded:10});
+   assert.deepEqual(queried,[base+P,base]);
+   assert.deepEqual(await run(event,deadline),{state:'saturated',recorded:0});
+   assert.equal(queue.claim()?.generation,10);
+  } finally { queue.close(); }
  }
 });

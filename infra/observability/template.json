@@ -1,6 +1,26 @@
 {
   "AWSTemplateFormatVersion": "2010-09-09",
   "Description": "iPad Game Tokyo structured incident signal routing; opt-in deployment, no raw logs.",
+  "Parameters": {
+    "EnableSweeps": {
+      "Type": "String",
+      "Default": "false",
+      "AllowedValues": [
+        "true",
+        "false"
+      ]
+    }
+  },
+  "Conditions": {
+    "SweepsEnabled": {
+      "Fn::Equals": [
+        {
+          "Ref": "EnableSweeps"
+        },
+        "true"
+      ]
+    }
+  },
   "Resources": {
     "Metric0Warning": {
       "Type": "AWS::Logs::MetricFilter",
@@ -99,6 +119,57 @@
         "SourceArn": {
           "Fn::GetAtt": [
             "Rule0Warning",
+            "Arn"
+          ]
+        },
+        "SourceAccount": {
+          "Ref": "AWS::AccountId"
+        }
+      }
+    },
+    "Sweep0Warning": {
+      "Type": "AWS::Events::Rule",
+      "Properties": {
+        "Name": "ipad-sweep-0Warning",
+        "State": {
+          "Fn::If": [
+            "SweepsEnabled",
+            "ENABLED",
+            "DISABLED"
+          ]
+        },
+        "ScheduleExpression": "rate(5 minutes)",
+        "Targets": [
+          {
+            "Arn": {
+              "Fn::Sub": "arn:${AWS::Partition}:lambda:ap-northeast-1:${AWS::AccountId}:function:ipad-game-incident-intake:live"
+            },
+            "Id": "ClosedBucketSweep",
+            "RetryPolicy": {
+              "MaximumEventAgeInSeconds": 300,
+              "MaximumRetryAttempts": 1
+            },
+            "InputTransformer": {
+              "InputPathsMap": {
+                "at": "$.time"
+              },
+              "InputTemplate": "{\"schema\":\"ipad-game.incident-sweep.v1\",\"code\":\"SAVE_CHECK_FAILED\",\"severity\":\"warning\",\"scheduledAt\":<at>}"
+            }
+          }
+        ]
+      }
+    },
+    "SweepInvoke0Warning": {
+      "Type": "AWS::Lambda::Permission",
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Fn::Sub": "arn:${AWS::Partition}:lambda:ap-northeast-1:${AWS::AccountId}:function:ipad-game-incident-intake:live"
+        },
+        "Principal": "events.amazonaws.com",
+        "SourceArn": {
+          "Fn::GetAtt": [
+            "Sweep0Warning",
             "Arn"
           ]
         },
@@ -212,6 +283,57 @@
         }
       }
     },
+    "Sweep0Error": {
+      "Type": "AWS::Events::Rule",
+      "Properties": {
+        "Name": "ipad-sweep-0Error",
+        "State": {
+          "Fn::If": [
+            "SweepsEnabled",
+            "ENABLED",
+            "DISABLED"
+          ]
+        },
+        "ScheduleExpression": "rate(5 minutes)",
+        "Targets": [
+          {
+            "Arn": {
+              "Fn::Sub": "arn:${AWS::Partition}:lambda:ap-northeast-1:${AWS::AccountId}:function:ipad-game-incident-intake:live"
+            },
+            "Id": "ClosedBucketSweep",
+            "RetryPolicy": {
+              "MaximumEventAgeInSeconds": 300,
+              "MaximumRetryAttempts": 1
+            },
+            "InputTransformer": {
+              "InputPathsMap": {
+                "at": "$.time"
+              },
+              "InputTemplate": "{\"schema\":\"ipad-game.incident-sweep.v1\",\"code\":\"SAVE_CHECK_FAILED\",\"severity\":\"error\",\"scheduledAt\":<at>}"
+            }
+          }
+        ]
+      }
+    },
+    "SweepInvoke0Error": {
+      "Type": "AWS::Lambda::Permission",
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Fn::Sub": "arn:${AWS::Partition}:lambda:ap-northeast-1:${AWS::AccountId}:function:ipad-game-incident-intake:live"
+        },
+        "Principal": "events.amazonaws.com",
+        "SourceArn": {
+          "Fn::GetAtt": [
+            "Sweep0Error",
+            "Arn"
+          ]
+        },
+        "SourceAccount": {
+          "Ref": "AWS::AccountId"
+        }
+      }
+    },
     "Metric1Warning": {
       "Type": "AWS::Logs::MetricFilter",
       "Properties": {
@@ -309,6 +431,57 @@
         "SourceArn": {
           "Fn::GetAtt": [
             "Rule1Warning",
+            "Arn"
+          ]
+        },
+        "SourceAccount": {
+          "Ref": "AWS::AccountId"
+        }
+      }
+    },
+    "Sweep1Warning": {
+      "Type": "AWS::Events::Rule",
+      "Properties": {
+        "Name": "ipad-sweep-1Warning",
+        "State": {
+          "Fn::If": [
+            "SweepsEnabled",
+            "ENABLED",
+            "DISABLED"
+          ]
+        },
+        "ScheduleExpression": "rate(5 minutes)",
+        "Targets": [
+          {
+            "Arn": {
+              "Fn::Sub": "arn:${AWS::Partition}:lambda:ap-northeast-1:${AWS::AccountId}:function:ipad-game-incident-intake:live"
+            },
+            "Id": "ClosedBucketSweep",
+            "RetryPolicy": {
+              "MaximumEventAgeInSeconds": 300,
+              "MaximumRetryAttempts": 1
+            },
+            "InputTransformer": {
+              "InputPathsMap": {
+                "at": "$.time"
+              },
+              "InputTemplate": "{\"schema\":\"ipad-game.incident-sweep.v1\",\"code\":\"RANK_CHECK_FAILED\",\"severity\":\"warning\",\"scheduledAt\":<at>}"
+            }
+          }
+        ]
+      }
+    },
+    "SweepInvoke1Warning": {
+      "Type": "AWS::Lambda::Permission",
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Fn::Sub": "arn:${AWS::Partition}:lambda:ap-northeast-1:${AWS::AccountId}:function:ipad-game-incident-intake:live"
+        },
+        "Principal": "events.amazonaws.com",
+        "SourceArn": {
+          "Fn::GetAtt": [
+            "Sweep1Warning",
             "Arn"
           ]
         },
@@ -422,6 +595,57 @@
         }
       }
     },
+    "Sweep1Error": {
+      "Type": "AWS::Events::Rule",
+      "Properties": {
+        "Name": "ipad-sweep-1Error",
+        "State": {
+          "Fn::If": [
+            "SweepsEnabled",
+            "ENABLED",
+            "DISABLED"
+          ]
+        },
+        "ScheduleExpression": "rate(5 minutes)",
+        "Targets": [
+          {
+            "Arn": {
+              "Fn::Sub": "arn:${AWS::Partition}:lambda:ap-northeast-1:${AWS::AccountId}:function:ipad-game-incident-intake:live"
+            },
+            "Id": "ClosedBucketSweep",
+            "RetryPolicy": {
+              "MaximumEventAgeInSeconds": 300,
+              "MaximumRetryAttempts": 1
+            },
+            "InputTransformer": {
+              "InputPathsMap": {
+                "at": "$.time"
+              },
+              "InputTemplate": "{\"schema\":\"ipad-game.incident-sweep.v1\",\"code\":\"RANK_CHECK_FAILED\",\"severity\":\"error\",\"scheduledAt\":<at>}"
+            }
+          }
+        ]
+      }
+    },
+    "SweepInvoke1Error": {
+      "Type": "AWS::Lambda::Permission",
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Fn::Sub": "arn:${AWS::Partition}:lambda:ap-northeast-1:${AWS::AccountId}:function:ipad-game-incident-intake:live"
+        },
+        "Principal": "events.amazonaws.com",
+        "SourceArn": {
+          "Fn::GetAtt": [
+            "Sweep1Error",
+            "Arn"
+          ]
+        },
+        "SourceAccount": {
+          "Ref": "AWS::AccountId"
+        }
+      }
+    },
     "Metric2Warning": {
       "Type": "AWS::Logs::MetricFilter",
       "Properties": {
@@ -519,6 +743,57 @@
         "SourceArn": {
           "Fn::GetAtt": [
             "Rule2Warning",
+            "Arn"
+          ]
+        },
+        "SourceAccount": {
+          "Ref": "AWS::AccountId"
+        }
+      }
+    },
+    "Sweep2Warning": {
+      "Type": "AWS::Events::Rule",
+      "Properties": {
+        "Name": "ipad-sweep-2Warning",
+        "State": {
+          "Fn::If": [
+            "SweepsEnabled",
+            "ENABLED",
+            "DISABLED"
+          ]
+        },
+        "ScheduleExpression": "rate(5 minutes)",
+        "Targets": [
+          {
+            "Arn": {
+              "Fn::Sub": "arn:${AWS::Partition}:lambda:ap-northeast-1:${AWS::AccountId}:function:ipad-game-incident-intake:live"
+            },
+            "Id": "ClosedBucketSweep",
+            "RetryPolicy": {
+              "MaximumEventAgeInSeconds": 300,
+              "MaximumRetryAttempts": 1
+            },
+            "InputTransformer": {
+              "InputPathsMap": {
+                "at": "$.time"
+              },
+              "InputTemplate": "{\"schema\":\"ipad-game.incident-sweep.v1\",\"code\":\"NETWORK_TIMEOUT\",\"severity\":\"warning\",\"scheduledAt\":<at>}"
+            }
+          }
+        ]
+      }
+    },
+    "SweepInvoke2Warning": {
+      "Type": "AWS::Lambda::Permission",
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Fn::Sub": "arn:${AWS::Partition}:lambda:ap-northeast-1:${AWS::AccountId}:function:ipad-game-incident-intake:live"
+        },
+        "Principal": "events.amazonaws.com",
+        "SourceArn": {
+          "Fn::GetAtt": [
+            "Sweep2Warning",
             "Arn"
           ]
         },
@@ -632,6 +907,57 @@
         }
       }
     },
+    "Sweep2Error": {
+      "Type": "AWS::Events::Rule",
+      "Properties": {
+        "Name": "ipad-sweep-2Error",
+        "State": {
+          "Fn::If": [
+            "SweepsEnabled",
+            "ENABLED",
+            "DISABLED"
+          ]
+        },
+        "ScheduleExpression": "rate(5 minutes)",
+        "Targets": [
+          {
+            "Arn": {
+              "Fn::Sub": "arn:${AWS::Partition}:lambda:ap-northeast-1:${AWS::AccountId}:function:ipad-game-incident-intake:live"
+            },
+            "Id": "ClosedBucketSweep",
+            "RetryPolicy": {
+              "MaximumEventAgeInSeconds": 300,
+              "MaximumRetryAttempts": 1
+            },
+            "InputTransformer": {
+              "InputPathsMap": {
+                "at": "$.time"
+              },
+              "InputTemplate": "{\"schema\":\"ipad-game.incident-sweep.v1\",\"code\":\"NETWORK_TIMEOUT\",\"severity\":\"error\",\"scheduledAt\":<at>}"
+            }
+          }
+        ]
+      }
+    },
+    "SweepInvoke2Error": {
+      "Type": "AWS::Lambda::Permission",
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Fn::Sub": "arn:${AWS::Partition}:lambda:ap-northeast-1:${AWS::AccountId}:function:ipad-game-incident-intake:live"
+        },
+        "Principal": "events.amazonaws.com",
+        "SourceArn": {
+          "Fn::GetAtt": [
+            "Sweep2Error",
+            "Arn"
+          ]
+        },
+        "SourceAccount": {
+          "Ref": "AWS::AccountId"
+        }
+      }
+    },
     "Metric3Warning": {
       "Type": "AWS::Logs::MetricFilter",
       "Properties": {
@@ -737,6 +1063,57 @@
         }
       }
     },
+    "Sweep3Warning": {
+      "Type": "AWS::Events::Rule",
+      "Properties": {
+        "Name": "ipad-sweep-3Warning",
+        "State": {
+          "Fn::If": [
+            "SweepsEnabled",
+            "ENABLED",
+            "DISABLED"
+          ]
+        },
+        "ScheduleExpression": "rate(5 minutes)",
+        "Targets": [
+          {
+            "Arn": {
+              "Fn::Sub": "arn:${AWS::Partition}:lambda:ap-northeast-1:${AWS::AccountId}:function:ipad-game-incident-intake:live"
+            },
+            "Id": "ClosedBucketSweep",
+            "RetryPolicy": {
+              "MaximumEventAgeInSeconds": 300,
+              "MaximumRetryAttempts": 1
+            },
+            "InputTransformer": {
+              "InputPathsMap": {
+                "at": "$.time"
+              },
+              "InputTemplate": "{\"schema\":\"ipad-game.incident-sweep.v1\",\"code\":\"UNHANDLED_FAILURE\",\"severity\":\"warning\",\"scheduledAt\":<at>}"
+            }
+          }
+        ]
+      }
+    },
+    "SweepInvoke3Warning": {
+      "Type": "AWS::Lambda::Permission",
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Fn::Sub": "arn:${AWS::Partition}:lambda:ap-northeast-1:${AWS::AccountId}:function:ipad-game-incident-intake:live"
+        },
+        "Principal": "events.amazonaws.com",
+        "SourceArn": {
+          "Fn::GetAtt": [
+            "Sweep3Warning",
+            "Arn"
+          ]
+        },
+        "SourceAccount": {
+          "Ref": "AWS::AccountId"
+        }
+      }
+    },
     "Metric3Error": {
       "Type": "AWS::Logs::MetricFilter",
       "Properties": {
@@ -834,6 +1211,57 @@
         "SourceArn": {
           "Fn::GetAtt": [
             "Rule3Error",
+            "Arn"
+          ]
+        },
+        "SourceAccount": {
+          "Ref": "AWS::AccountId"
+        }
+      }
+    },
+    "Sweep3Error": {
+      "Type": "AWS::Events::Rule",
+      "Properties": {
+        "Name": "ipad-sweep-3Error",
+        "State": {
+          "Fn::If": [
+            "SweepsEnabled",
+            "ENABLED",
+            "DISABLED"
+          ]
+        },
+        "ScheduleExpression": "rate(5 minutes)",
+        "Targets": [
+          {
+            "Arn": {
+              "Fn::Sub": "arn:${AWS::Partition}:lambda:ap-northeast-1:${AWS::AccountId}:function:ipad-game-incident-intake:live"
+            },
+            "Id": "ClosedBucketSweep",
+            "RetryPolicy": {
+              "MaximumEventAgeInSeconds": 300,
+              "MaximumRetryAttempts": 1
+            },
+            "InputTransformer": {
+              "InputPathsMap": {
+                "at": "$.time"
+              },
+              "InputTemplate": "{\"schema\":\"ipad-game.incident-sweep.v1\",\"code\":\"UNHANDLED_FAILURE\",\"severity\":\"error\",\"scheduledAt\":<at>}"
+            }
+          }
+        ]
+      }
+    },
+    "SweepInvoke3Error": {
+      "Type": "AWS::Lambda::Permission",
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Fn::Sub": "arn:${AWS::Partition}:lambda:ap-northeast-1:${AWS::AccountId}:function:ipad-game-incident-intake:live"
+        },
+        "Principal": "events.amazonaws.com",
+        "SourceArn": {
+          "Fn::GetAtt": [
+            "Sweep3Error",
             "Arn"
           ]
         },
