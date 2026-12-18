@@ -12,18 +12,21 @@ function scenario(){
   live:{site,version,commit,kind:'provider_current_pointer',deployment:id,readAt:t+30},
   after:{...scope,readAt:t+40},qa:{site,version,commit,level:require,status:'pass',at:t+35,deployment:id,readAt:t+50}
  };
- const events=[];
+ const events=[], counts={};
  const options={registry:new Map([[catalogKey,site]]),clock:()=>t+60,
-  read:(name)=>{events.push(name);return data[name]},
-  attestLive:()=>{events.push('authority');return {site,authorized:true,audienceVerified:true,audience:'owner-only',
-    source:'authenticated_sites_current_pointer',current:true,observedAt:t+30,catalog:{key:catalogKey,site},
+  read:(name)=>{events.push(name);counts[name]=(counts[name]??0)+1;
+    if(counts[name]>1&&name==='live')return {...data.live,readAt:t+55};
+    if(counts[name]>1&&name==='after')return {...data.after,readAt:t+59};
+    return data[name];},
+  attestLive:(_scope,observation)=>{events.push('authority');return {site,authorized:true,audienceVerified:true,audience:'owner-only',
+    source:'authenticated_sites_current_pointer',current:true,observedAt:observation.readAt,catalog:{key:catalogKey,site},
     deploymentId:id,deployedAt:t-1000}}
  };
  return {input,data,events,options};
 }
 const all=['before','version','deploy','live','authority','after','qa'];
 const cases=[
- ['valid',()=>{},all,'matching_live_and_qa'],
+ ['valid',()=>{},[...all,'live','authority','after'],'matching_live_and_qa'],
  ['registry must be a genuine Map',x=>x.options.registry={get:()=>site},[],'read_scope_unverified'],
  ['malformed registered site still has zero calls',x=>{x.input.site='https://example.test';x.options.registry.set(catalogKey,x.input.site)},[],'read_scope_unverified'],
  ['numeric version must not be coerced',x=>x.input.version=47,[],'read_scope_unverified'],
@@ -81,7 +84,7 @@ test('invalid deadline configuration does not start reading',async()=>{
 test('keeps the observed current flag before the after read can rewrite proof',async()=>{
  const x=scenario(),oldRead=x.options.read,oldAttest=x.options.attestLive;
  let proof;
- x.options.attestLive=()=>{proof=oldAttest();proof.current=false;return proof;};
+ x.options.attestLive=(...args)=>{proof=oldAttest(...args);proof.current=false;return proof;};
  x.options.read=(name)=>{
   if(name==='after')proof.current=true;
   return oldRead(name);
@@ -92,11 +95,41 @@ test('keeps the observed current flag before the after read can rewrite proof',a
 test('keeps the observed nested catalog before QA can rewrite proof',async()=>{
  const x=scenario(),oldRead=x.options.read,oldAttest=x.options.attestLive;
  let proof;
- x.options.attestLive=()=>{proof=oldAttest();proof.catalog.key='wrong-title';return proof;};
+ x.options.attestLive=(...args)=>{proof=oldAttest(...args);proof.catalog.key='wrong-title';return proof;};
  x.options.read=(name)=>{
   if(name==='qa')proof.catalog.key=catalogKey;
   return oldRead(name);
  };
  assert.deepEqual(await read(x.input,x.options),{allow:false,reason:'different_title'});
  assert.deepEqual(x.events,all);
+});
+
+test('a publication switch during exact QA holds despite unchanged saved metadata',async()=>{
+ const x=scenario(), original=x.options.read;
+ let changed=false;
+ x.options.read=(name,...scope)=>{
+  const result=original(name,...scope);
+  if(name==='qa')changed=true;
+  return name==='live'&&changed?{...result,deployment:'p48',version:'v48',commit:'b'.repeat(40)}:result;
+ };
+ assert.deepEqual(await read(x.input,x.options),{allow:false,reason:'previous_or_other_live_version'});
+ assert.deepEqual(x.events,[...all,'live']);
+});
+test('replayed observation timestamp cannot attest present delivery',async()=>{
+ const x=scenario(), original=x.options.read;
+ x.options.read=(name,...scope)=>{
+  const result=original(name,...scope);
+  return name==='live'&&x.events.includes('qa')?{...result,readAt:x.data.qa.readAt}:result;
+ };
+ assert.deepEqual(await read(x.input,x.options),{allow:false,reason:'live_version_unverified'});
+ assert.deepEqual(x.events,[...all,'live']);
+});
+test('final provider proof must attest the fresh read timestamp and same scope',async()=>{
+ const x=scenario(), original=x.options.attestLive;
+ x.options.attestLive=(scope,live)=>{
+  assert.deepEqual(scope,{site,version,catalogKey});
+  return {...original(scope,live),observedAt:t+30};
+ };
+ assert.deepEqual(await read(x.input,x.options),{allow:false,reason:'live_authority_unverified'});
+ assert.deepEqual(x.events,[...all,'live','authority','after']);
 });
