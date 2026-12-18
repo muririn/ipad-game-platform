@@ -76,3 +76,25 @@ test('successful transport carrying a pre-outage sample is not source recovery',
  assert.deepEqual(s.display,{state:'observed',active:0});
  assert.deepEqual(s.notice,{kind:'recovered',at:start+33*m,durationMs:3*m});
 });
+
+for(const [name,event,loseObservation] of [
+ ['tick',{type:'tick',at:1800001},false],
+ ['same observation',{type:'fetched',at:1800001,observation:{at:1,slots:Array(6).fill('idle')}},false],
+ ['fresh observation',{type:'fetched',at:1800001,observation:{at:1800000,slots:Array(6).fill('idle')}},false],
+ ['missing whole observation',{type:'fetched',at:1800001,observation:{at:1800000,slots:Array(6).fill('idle')}},true],
+]){
+ test('corrupt persisted current endpoints: '+name,()=>{
+  const loaded=reduceFreshness(initialFreshness(),{
+   type:'fetched',at:1,observation:{at:1,slots:Array(6).fill('idle')},
+  }).state;
+  const corrupt=JSON.parse(JSON.stringify(loaded));
+  if(loseObservation)corrupt.lastObservation=null;
+  else delete corrupt.lastObservation.slots;
+  const saved=JSON.stringify(corrupt);
+  const result=reduceFreshness(corrupt,event);
+  assert.equal(result.accepted,false);
+  assert.equal(result.state,corrupt);
+  assert.deepEqual(result.display,{state:'unknown',reason:'invalid_persisted_observation'});
+  assert.equal(JSON.stringify(corrupt),saved);
+ });
+}
