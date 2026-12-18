@@ -72,18 +72,33 @@ export async function readTrialSequence(input,{registry,read,attestLive,clock,si
    return hold('live_version_unverified');
   if(live.version!==want.version||live.commit!==want.commit||live.deployment!==deploy.id)
    return hold('previous_or_other_live_version');
-  const rawProof=await race(()=>attestLive(scope,Object.freeze(live),signal),signal);
-  if(!rawProof||signal?.aborted)return hold('read_scope_unverified');
-  // Retain the observed values before after/QA can mutate the provider object.
-  const proof={
-   ...clean(rawProof,['authorized','audienceVerified','audience','site','observedAt','source','current','cacheBypassed','exactBinding','deploymentId','deployedAt']),
-   catalog:clean(rawProof.catalog,['key','site']),
+  const attest=async observation=>{
+   const rawProof=await race(()=>attestLive(scope,Object.freeze(observation),signal),signal);
+   if(!rawProof||signal?.aborted)return;
+   return {
+    ...clean(rawProof,['authorized','audienceVerified','audience','site','observedAt','source','current','cacheBypassed','exactBinding','deploymentId','deployedAt']),
+    catalog:clean(rawProof.catalog,['key','site']),
+   };
   };
+  const proof=await attest(live);
+  if(!proof)return hold('read_scope_unverified');
+  const sameSaved=after=>['revision','updated','saved','scope'].every(k=>before[k]===after[k]);
   const after=await get('after');
-  if(['revision','updated','saved','scope'].some(k=>before[k]!==after[k]))
-   return hold('changed_or_stale_read');
+  if(!sameSaved(after))return hold('changed_or_stale_read');
   const qa=await get('qa',{...ext,require:want.require});
-  return calc({want,before,version,deploy,live,after,qa,now:observeClock()},proof);
+  const initial=calc({want,before,version,deploy,live,after,qa,now:observeClock()},proof);
+  if(!initial.allow)return initial;
+  // Exact QA only attests a historical play. Re-read and independently attest
+  // the live binding, then bracket it with a final owner metadata snapshot.
+  const liveNow=await get('live',ext);
+  if(liveNow.readAt<=qa.readAt||liveNow.kind!==live.kind)return hold('live_version_unverified');
+  if(liveNow.version!==live.version||liveNow.commit!==live.commit||liveNow.deployment!==live.deployment)
+   return hold('previous_or_other_live_version');
+  const finalProof=await attest(liveNow);
+  if(!finalProof)return hold('read_scope_unverified');
+  const afterNow=await get('after');
+  if(!sameSaved(afterNow))return hold('changed_or_stale_read');
+  return calc({want,before,version,deploy,live:liveNow,after:afterNow,qa,now:observeClock()},finalProof);
  }catch{return hold('read_evidence_unavailable');}
  finally{
   if(deadline!==undefined)globalThis.clearTimeout(deadline);
