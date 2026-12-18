@@ -11,6 +11,7 @@ let door=restored, x=seated?-.93:restored?-.26:0,z=seated?7.42:restored?7.2:-3.1
 function yAt(z){return z>=0?.48:Math.max(0,Math.floor((z+2.5)/.76)*.16);}
 function resize(){
  if(!ctx)return;
+ if(press)press.blocked=true; // Layout changed after the user's down event.
  W=canvas.clientWidth;H=canvas.clientHeight;
  const d=Math.min(1.55,devicePixelRatio||1);
  canvas.width=Math.round(W*d);canvas.height=Math.round(H*d);ctx.setTransform(d,0,0,d,0,0);hits=[];dirty=true;status();
@@ -142,7 +143,52 @@ pad.onpointerup=pad.onpointercancel=pad.onlostpointercapture=e=>{if(e.pointerId=
 canvas.onpointerdown=e=>{tap={x:e.clientX,y:e.clientY,id:e.pointerId};};
 canvas.onpointercancel=()=>{tap=null;};
 canvas.onpointerup=e=>{if(!tap||tap.id!==e.pointerId)return;const d=Math.hypot(e.clientX-tap.x,e.clientY-tap.y);tap=null;const h=hits.find(([,x,y,w])=>Math.abs(x-e.clientX)<=w/2+2&&Math.abs(y-e.clientY)<=13);if(h)action(h[0],d);};
-act.onclick=()=>action(act.dataset.target);
+// Some embedded touch sequences end at the button without a browser click.
+ // Capture one real touch gesture and keep keyboard/mouse click semantics.
+ let press=null,lastTouch=null;
+ const fingers=new Set();
+ const isTouch=e=>e.isTrusted&&e.pointerType==='touch';
+ const overAct=e=>act.contains(document.elementFromPoint(e.clientX,e.clientY));
+ function clearActTouch(e){
+  if(press)lastTouch={t:e.timeStamp,x:press.x,y:press.y};
+  press=null;fingers.clear();
+ }
+ function suppressClick(e){
+  return e.pointerType==='touch'||e.sourceCapabilities?.firesTouchEvents===true
+    ||(lastTouch&&Math.abs(e.timeStamp-lastTouch.t)<900&&Math.hypot(e.clientX-lastTouch.x,e.clientY-lastTouch.y)<24);
+ }
+ document.addEventListener('pointerdown',e=>{
+  if(!isTouch(e))return;
+  fingers.add(e.pointerId);
+  if(press&&fingers.size>1)press.blocked=true;
+  if(!press&&!act.disabled&&e.isPrimary&&fingers.size===1&&overAct(e)){
+   press={id:e.pointerId,x:e.clientX,y:e.clientY,target:act.dataset.target,blocked:false};
+  }
+ },{capture:true,passive:true});
+ document.addEventListener('pointermove',e=>{
+  if(press?.id===e.pointerId&&Math.hypot(e.clientX-press.x,e.clientY-press.y)>12)press.blocked=true;
+ },{capture:true,passive:true});
+ document.addEventListener('pointerup',e=>{
+  if(!isTouch(e))return;
+  fingers.delete(e.pointerId);
+  if(press?.id!==e.pointerId)return;
+  const p=press;press=null;
+  lastTouch={t:e.timeStamp,x:e.clientX,y:e.clientY};
+  if(!p.blocked&&!fingers.size&&!act.disabled&&overAct(e)&&act.dataset.target===p.target&&Math.hypot(e.clientX-p.x,e.clientY-p.y)<=12){
+   action(p.target);
+  }
+ },{capture:true,passive:true});
+ document.addEventListener('pointercancel',e=>{
+  if(!isTouch(e))return;
+  fingers.delete(e.pointerId);
+  if(press?.id===e.pointerId){lastTouch={t:e.timeStamp,x:e.clientX,y:e.clientY};press=null;}
+ },{capture:true,passive:true});
+ addEventListener('blur',clearActTouch);
+ document.addEventListener('visibilitychange',clearActTouch);
+ act.onclick=e=>{
+  if(e.pointerType==='touch'||e.sourceCapabilities?.firesTouchEvents===true)return;
+  if(e.detail===0||!suppressClick(e))action(act.dataset.target);
+ };
 el('close').onclick=()=>{talk=false;el('talk').hidden=true;status();};
 function fail(){err=true;clear();cancelAnimationFrame(raf);el('recover').hidden=false;status();}
 function tick(t){
