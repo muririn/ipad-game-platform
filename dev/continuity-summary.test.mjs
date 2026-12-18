@@ -17,7 +17,7 @@ test('fixed six slots conserve 240 slot seconds and longest wait tie is stable',
  ];
  const result=sum(xs);
  assert.deepEqual(result.total,{active:30,missed:10,idle:0,unknown:180,
-   'wait:ci':10,'wait:approval':10,'wait:dependency':0,'wait:blocked':0});
+   'wait:ci':10,'wait:approval':10,'wait:dependency':0,'wait:blocked':0,'wait:handoff':0,'wait:launch':0});
  assert.equal(result.capacity,240);
  assert.equal(result.measured,60);
  assert.equal(result.coverage,.25);
