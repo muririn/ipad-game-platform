@@ -29,7 +29,7 @@ grep -Fxq ap-northeast-1 <<<"$regions" && (( ${#ordered[@]} <= 40 )) || hold 'En
 stores=0
 for region in "${ordered[@]}"; do
   [[ "$region" =~ ^[a-z]{2}(-[a-z0-9]+)+-[0-9]+$ ]] || hold 'Enabled-region identifier invalid'
-  n="$(aws_read cloudtrail list-event-data-stores --region "$region" --output json | jq -er '.EventDataStores | arrays | length')" || hold 'CloudTrail Lake inventory inconclusive'
+  n="$(aws_read cloudtrail list-event-data-stores --region "$region" --output json | jq -er 'select((.NextToken == null or .NextToken == "") and (.nextToken == null or .nextToken == "")) | .EventDataStores | arrays | length')" || hold 'CloudTrail Lake inventory inconclusive'
   (( stores += n )) || true
 done
 printf 'Tokyo Config recorders: %s (recording status observed for %s)\n' "$config_recorders" "$config_recording"
