@@ -1,0 +1,179 @@
+<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="%%CSP%%"><title>カセまるピンポン</title><style>
+:root{color-scheme:dark;background:#101a2d;color:#eef7ff;font:1rem/1.4 system-ui,sans-serif}body{margin:0}main{max-width:38rem;margin:auto;padding:max(.6rem,env(safe-area-inset-top)) max(.6rem,env(safe-area-inset-right)) max(.6rem,env(safe-area-inset-bottom)) max(.6rem,env(safe-area-inset-left))}h1,p{margin:.25rem 0 .5rem}header{display:flex;align-items:center;gap:.65rem}h1{font-size:clamp(1.25rem,5vw,1.8rem)}.mascot{position:relative;flex:0 0 50px;height:50px;display:grid;place-items:center;border-radius:50%;background:#9ae2ff;color:#06253b;font-size:1.25rem}.mascot[data-mood=joy]{background:#ffd166}.mascot[data-mood=regret]{background:#f6a7c1}.mascot img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}.mascot img[hidden]{display:none}.score{display:flex;gap:1rem;margin:.35rem 0;font-size:1.1rem}canvas{display:block;width:min(100%,33rem,calc((100svh - 12rem)*1.35));max-width:100%;height:auto;aspect-ratio:4/3;touch-action:none;border:1px solid #6c91aa;border-radius:.5rem;background:#142b3a}button{min-height:48px;padding:.4rem .8rem;font:inherit;background:#274762;color:inherit;border:1px solid #9ae2ff;border-radius:.5rem;cursor:pointer;touch-action:manipulation}button:focus-visible,canvas:focus-visible{outline:3px solid #ffd166}#status{min-height:1.5em;margin-top:.4rem}
+.mascot{isolation:isolate;flex:0 0 clamp(88px,18vw,152px);height:auto;aspect-ratio:1;overflow:visible;background:#284b59}.mascot img{object-fit:contain;pointer-events:none}.mascot[data-mood=joy]{background:#7f5128;transform:translateY(-5px) rotate(-4deg) scale(1.04)}.mascot[data-mood=regret]{background:#57425a;transform:translateY(4px) rotate(4deg) scale(.97)}.mascot{transition:transform .22s ease,opacity .18s ease}.mascot[data-mood=ready]{animation:arrival .32s ease-out both}@keyframes arrival{from{transform:scale(.92);opacity:.5}to{transform:scale(1);opacity:1}}#reaction{min-height:1.35em;color:#ffde9a;font-weight:700}#status,#tell{min-height:1.4em}
+@media(orientation:landscape) and (max-height:850px){main{max-width:57rem;display:grid;grid-template-columns:minmax(210px,1fr) minmax(260px,1.8fr);align-items:start;gap:.15rem .8rem}header{grid-column:1;flex-wrap:wrap}main>p,.score,main>button,main>#restart-confirm{grid-column:1}.mascot{flex-basis:clamp(80px,16vh,132px)}canvas{grid-column:2;grid-row:1/span 12;width:min(100%,calc((100svh - 1.5rem)*1.333));max-height:calc(100svh - 1.5rem)} }
+@media(prefers-reduced-motion:reduce){.mascot{transition:none;animation:none!important;transform:none!important}}
+</style></head><body><main><header><div class="mascot" id="mascot" data-mood="ready" data-asset-slot="kasemaru-ready kasemaru-joy kasemaru-regret" aria-hidden="true"><span id="face">•ᴗ•</span><img data-asset="kasemaru-ready" alt="" hidden><img data-asset="kasemaru-joy" alt="" hidden><img data-asset="kasemaru-regret" alt="" hidden></div><div><h1>カセまるピンポン</h1><p>あなた対CPU。3点先取！ この試合は保存されません。</p><p id="reaction"></p></div></header><p>「サーブする」で開始。盤面をなぞるとパドルが指についてきます。中央はまっすぐ、端は大きく曲がります。← → キーにも対応。</p><div class="score" aria-label="得点"><span id="player"></span><span id="cpu"></span><span id="rally"></span></div><canvas width="480" height="360" id="court" tabindex="0" aria-label="ピンポンの盤面。手前があなた、奥がCPU"></canvas><p role="status" id="status"></p><p id="tell">カセまる：まずは様子見。</p><button id="action" type="button">サーブする</button><button id="restart" type="button" hidden>試合をやり直す</button><div id="restart-confirm" hidden><p>今の点数は消えます。最初から始めますか？</p><button id="restart-cancel" type="button">戻る</button> <button id="restart-accept" type="button">点数を消して再戦</button></div><audio id="bgm-track" preload="none" loop></audio><button id="bgm-toggle" type="button" hidden aria-pressed="false">BGMをミュート</button><audio id="se-hit" preload="none"></audio><audio id="se-point" preload="none"></audio><audio id="se-finish" preload="none"></audio><button id="se-toggle" type="button" hidden aria-pressed="false">効果音をミュート</button><noscript>遊ぶにはJavaScriptを有効にしてください。</noscript></main><script>
+const W=480,H=360,R=6, PY=329,CY=31,PWIDTH=100,CWIDTH=70,GOAL=3;
+const clamp=(x,l,h)=>Math.max(l,Math.min(h,x));
+const initial=()=>({player:0,cpu:0,px:W/2,cx:W/2,phase:'ready',result:null,rally:0,hits:0,tactic:null,lastPoint:null,shot:null,trail:[],b:null,notice:'最初はあなたの方へ球が来ます。'});
+function aim(s,x){if(Number.isFinite(x))s.px=clamp(x,PWIDTH/2,W-PWIDTH/2);}
+function serve(s){
+ if(s.phase!=='ready')return;
+ const n=s.player+s.cpu;s.b={x:W/2,y:H/2,dx:[1.4,-1.7,1.9,-1.4,1.6][n%5],dy:3.8};
+ s.phase='playing';s.rally=0;s.hits=0;
+ s.tactic=s.cpu===GOAL-1?{target:s.player%2===0?104:376,used:false}:null;s.lastPoint=null;s.shot=null;s.trail=[];s.notice='白い印が、最初の落下地点。パドルを合わせよう。';
+}
+function award(s,who){
+ const why=who==='player'?(s.shot==='左'?'左コース':s.shot==='右'?'右コース':'中央への返球')+'がCPUのパドルを抜けた。':'球があなたのパドルを抜け、手前に落ちた。';
+ s.lastPoint={who,why};s[who]++;
+ if(s[who]>=GOAL){s.phase='done';s.result=who;s.notice=who==='player'?'あなたの勝ち！':'あなたの負け。次はパドルの端でコースを変えよう。';}
+ else{s.phase='ready';s.notice=who==='player'?'あなたの得点！':'CPUの得点。球が落ちる位置に先回りしよう。';}
+ s.notice=why+' '+s.notice;
+ s.b=null;
+}
+function landing(b){
+ const span=W-2*R;
+ const x=b.x-R+b.dx*Math.max(0,(PY-R-b.y)/b.dy);
+ const wrap=((x%(span*2))+span*2)%(span*2);
+ return R+(wrap<=span?wrap:span*2-wrap);
+}
+function step(s){
+ if(s.phase!=='playing')return;
+ const b=s.b, old=b.y;
+ const wobble=Math.sin((s.rally+1)*1.8)*27;
+ const target=b.dy<0&&b.y<155 ? b.x+wobble : W/2;
+ const cpuDelta=clamp((target-s.cx)*0.065,-2.6,2.6);
+ s.cx=clamp(s.cx+cpuDelta,CWIDTH/2,W-CWIDTH/2);
+ s.trail=[...s.trail.slice(-6),{x:b.x,y:b.y}];
+ b.x+=b.dx;b.y+=b.dy;
+ if(b.x<R||b.x>W-R){b.x=clamp(b.x,R,W-R);b.dx*=-1;}
+ const down=b.dy>0;
+ const line=down?PY-R:CY+R;
+ if((down?old<=line&&b.y>=line:old>=line&&b.y<=line)&&Math.abs(b.x-(down?s.px:s.cx))<=(down?PWIDTH:CWIDTH)/2+R){
+  const offset=(b.x-(down?s.px:s.cx))/((down?PWIDTH:CWIDTH)/2);
+  b.dx=clamp(offset*(down?6.0:3.8),-6,6);
+  if(Math.abs(b.dx)<0.65)b.dx=offset<0?-0.65:0.65;
+  b.dy=(down?-1:1)*Math.min(6.6,3.8+(++s.rally)*.25);
+  if(!down&&s.tactic&&!s.tactic.used){
+   // One deliberately telegraphed shot, slower than a normal CPU return.
+   const frames=(PY-R-line)/3.5;
+   b.dx=(s.tactic.target-b.x)/frames;b.dy=3.5;s.tactic.used=true;
+   s.notice='予告ショット！ 光った目印へ先回りしよう。';
+  }
+  if(down){s.hits++;s.shot=offset<-.3?'左':offset>.3?'右':'中央';
+   s.notice=s.shot==='中央'?'まっすぐ返した。':'パドルの端で '+s.shot+' のコースへ！';
+  }
+  b.y=line;
+ }
+ if(b.y>H+R)award(s,'cpu');else if(b.y< -R)award(s,'player');
+}
+if(typeof document!=='undefined'){
+ const $=id=>document.getElementById(id), canvas=$('court'), ctx=canvas.getContext('2d'), action=$('action');let s=initial(),time=0,acc=0,paused=false,confirming=false;
+ const bgm=$('bgm-track'),bgmToggle=$('bgm-toggle');
+ let bgmStarted=false,bgmMuted=false;
+ const cues=['hit','point','finish'];
+ const seToggle=$('se-toggle');
+ let seContext,seMuted=false,loading=false;
+ const decoded=new Map(),voices=new Set();
+ const hasSe=cues.every(id=>Boolean($('se-'+id).getAttribute('src')));
+ seToggle.hidden=!hasSe;
+ function stopSe(){for(const voice of voices){try{voice.stop()}catch{/* already ended */}}}
+ seToggle.onclick=()=>{seMuted=!seMuted;seToggle.setAttribute('aria-pressed',String(seMuted));seToggle.textContent=seMuted?'効果音のミュートを解除':'効果音をミュート';if(seMuted)stopSe();};
+ function unlockSe(){
+  if(!hasSe)return;
+  try {
+   if(!seContext){const Context=window.AudioContext||window.webkitAudioContext;if(!Context)return;seContext=new Context();}
+   if(seContext.state!=='running')void seContext.resume().catch(()=>{});
+   if(!loading){loading=true;for(const id of cues){
+    const base64=$('se-'+id).getAttribute('src').split(',')[1];
+    const bytes=Uint8Array.from(atob(base64),ch=>ch.charCodeAt(0));
+    void seContext.decodeAudioData(bytes.buffer).then(value=>decoded.set(id,value)).catch(()=>{});
+   }}
+  }catch{/* Audio is optional. */}
+ }
+ function playSe(id){
+  if(seMuted||document.hidden||!document.hasFocus()||seContext?.state!=='running'||!decoded.has(id))return;
+  try {
+   const voice=seContext.createBufferSource(),gain=seContext.createGain();
+   gain.gain.value=id==='hit'?.25:.48;voice.buffer=decoded.get(id);voice.connect(gain).connect(seContext.destination);
+   voices.add(voice);voice.onended=()=>{voices.delete(voice);voice.disconnect();gain.disconnect();};voice.start();
+  }catch{/* Keep play independent of sound. */}
+ }
+ const hasBgm=Boolean(bgm.getAttribute('src'));
+ bgmToggle.hidden=!hasBgm;bgm.volume=1;
+ function syncBgm(){
+  if(!hasBgm)return;
+  bgm.muted=bgmMuted;
+  if(!bgmStarted||bgmMuted||document.hidden||!document.hasFocus()||paused||confirming||s.phase!=='playing')bgm.pause();
+  else if(bgm.paused)void bgm.play().catch(()=>{});
+ }
+ bgmToggle.onclick=()=>{bgmMuted=!bgmMuted;bgmToggle.setAttribute('aria-pressed',String(bgmMuted));bgmToggle.textContent=bgmMuted?'BGMのミュートを解除':'BGMをミュート';syncBgm();};
+ const reduced=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+ const text=(id,t)=>{const e=$(id);if(e.textContent!==t)e.textContent=t;};
+ let domKey='';
+ function draw(){
+  const nextKey=[s.player,s.cpu,s.hits,s.phase,s.result,s.notice,paused,confirming].join('|');
+  if(domKey!==nextKey){domKey=nextKey;
+  text('player','あなた '+s.player);text('cpu','CPU '+s.cpu);text('rally',s.hits?'返球 '+s.hits:'');text('status',paused?'一時停止中。再開できます。':s.notice);
+  action.hidden=confirming||(s.phase==='playing'&&!paused);
+  $('restart').hidden=confirming||s.phase==='done'||(!s.player&&!s.cpu&&s.phase==='ready');
+  $('restart-confirm').hidden=!confirming;
+  text('action',paused?'再開する':s.phase==='done'?'もう一度対戦':'サーブする');
+  text('tell',s.cpu===GOAL-1&&s.phase!=='done'?
+   'カセまる「勝負どころだ！ 最初の返球は'+(s.player%2===0?'左':'右')+'へ」':
+   'カセまる「まずは様子見。真ん中を守るよ」');
+  const who=s.result??s.lastPoint?.who;
+  const mood=who==='cpu'?'joy':who==='player'?'regret':'ready';
+  text('reaction',s.result==='cpu'?'「勝った！ またやろう」':s.result==='player'?'「くやしい。もう一回！」':who==='cpu'?'「よし、1点！」':who==='player'?'「そのコースは読めなかった！」':'「よーし、いくよ！」');
+  if($('mascot').dataset.mood!==mood)$('mascot').dataset.mood=mood;
+  const images=[...$('mascot').querySelectorAll('img')];
+  for(const img of images)img.hidden=img.dataset.asset!==('kasemaru-'+mood)||!img.getAttribute('src');
+  $('face').hidden=images.some(img=>!img.hidden);
+  text('face',mood==='joy'?'^▽^':mood==='regret'?'•︵•':'•ᴗ•');
+  }
+  ctx.clearRect(0,0,W,H);
+  ctx.fillStyle='#446579';for(let i=6;i<W;i+=24)ctx.fillRect(i,H/2-1,12,2);
+  if(s.lastPoint){
+   ctx.fillStyle=s.lastPoint.who==='player'?'#f8aaae33':'#8ce5ff38';
+   ctx.fillRect(0,s.lastPoint.who==='player'?0:H-44,W,44);
+  }
+  if(s.tactic&&s.b){
+   ctx.beginPath();ctx.arc(s.tactic.target,PY,17,0,Math.PI*2);
+   ctx.strokeStyle='#ffc66c';ctx.lineWidth=3;ctx.stroke();
+  }
+  if(s.b?.dy>0&&s.hits===0&&s.player+s.cpu===0){
+   const x=landing(s.b);ctx.beginPath();ctx.arc(x,PY,13,0,Math.PI*2);
+   ctx.strokeStyle='#fff4bb';ctx.lineWidth=2;ctx.stroke();
+  }
+  if(!reduced&&s.b)for(const [i,p] of s.trail.entries()){
+   ctx.globalAlpha=.06+i*.065;ctx.beginPath();ctx.arc(p.x,p.y,3+i*.45,0,Math.PI*2);ctx.fillStyle='#a7e8ff';ctx.fill();
+  }
+  ctx.globalAlpha=1;
+  ctx.fillStyle='#f3abac';ctx.fillRect(s.cx-CWIDTH/2,CY-3,CWIDTH,6);
+  ctx.fillStyle='#8ce5ff';ctx.fillRect(s.px-PWIDTH/2,PY-3,PWIDTH,6);
+  const b=s.b??{x:W/2,y:H/2};ctx.beginPath();ctx.arc(b.x,b.y,R,0,Math.PI*2);ctx.fillStyle='#fff';ctx.fill();ctx.strokeStyle='#000';ctx.lineWidth=2;ctx.stroke();
+ }
+ let raf=0;
+ function redraw(){draw();syncBgm();if(!raf&&!paused&&!confirming&&!document.hidden&&s.phase==='playing')raf=requestAnimationFrame(frame);}
+ function frame(t){
+  raf=0;
+  if(paused||confirming||document.hidden||s.phase!=='playing')return;
+  if(time){acc+=Math.min(t-time,80);let stepped=false;while(acc>=1000/60){
+   const rally=s.rally, total=s.player+s.cpu;step(s);
+   if(s.player+s.cpu!==total)playSe(s.phase==='done'?'finish':'point');else if(s.rally!==rally)playSe('hit');
+   acc-=1000/60;stepped=true;}draw();if(stepped&&s.phase!=='playing')syncBgm();}
+  time=t;if(s.phase==='playing')raf=requestAnimationFrame(frame);
+ }
+ action.addEventListener('click',()=>{bgmStarted=true;unlockSe();if(paused){paused=false;}else if(s.phase==='done'){const x=s.px;s=initial();aim(s,x);serve(s);}else{serve(s);}acc=0;time=0;redraw();if(s.phase==='playing')canvas.focus({preventScroll:true});});
+ $('restart').onclick=()=>{
+  confirming=true;stopSe();acc=0;time=0;redraw();$('restart-cancel').focus({preventScroll:true});
+ };
+ function cancelRestart(){
+  confirming=false;acc=0;time=0;redraw();$('restart').focus({preventScroll:true});
+ }
+ $('restart-cancel').onclick=cancelRestart;
+ $('restart-confirm').addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();cancelRestart();}});
+ $('restart-accept').onclick=()=>{
+  s=initial();serve(s);confirming=false;paused=false;acc=0;time=0;redraw();canvas.focus({preventScroll:true});
+ };
+ function move(e){const r=canvas.getBoundingClientRect();aim(s,(e.clientX-r.left)*W/r.width);if(!raf)redraw();}
+ canvas.addEventListener('pointerdown',e=>{if(e.isPrimary){canvas.setPointerCapture(e.pointerId);move(e);}});
+ canvas.addEventListener('pointermove',e=>{if(e.pointerType==='mouse'||canvas.hasPointerCapture(e.pointerId))move(e);});
+ canvas.addEventListener('keydown',e=>{if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();aim(s,s.px+(e.key==='ArrowLeft'?-23:23));if(!raf)redraw();}});
+ function suspend(){if(s.phase==='playing')paused=true;stopSe();cancelAnimationFrame(raf);raf=0;acc=0;time=0;redraw();}
+ document.addEventListener('visibilitychange',()=>{if(document.hidden)suspend();});window.addEventListener('pagehide',suspend);
+ window.addEventListener('blur',()=>{bgm.pause();stopSe()});window.addEventListener('focus',syncBgm);
+ redraw();
+}
+</script></body></html>
