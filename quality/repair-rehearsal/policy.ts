@@ -7,7 +7,7 @@ const areas = {
   gameRules: ['src/breakout-rules.ts', 'src/breakout.test.ts'],
 } as const;
 type Area = keyof typeof areas;
-type Reason = 'scope' | 'ci-scope' | 'ci' | 'limit';
+type Reason = 'scope' | 'ci-scope' | 'ci-unknown' | 'ci' | 'limit';
 type Outcome = 'pending' | 'failed' | 'passed';
 export type Change = Readonly<{path: string; operation: 'modify' | 'add' | 'delete' | 'rename'}>;
 export type Attempt = Readonly<{
@@ -57,7 +57,7 @@ function same(a: readonly string[], b: readonly string[]) {
 function valid(snapshot: Snapshot): boolean {
   if (!snapshot || snapshot.schema !== 1 || !isIssue(snapshot.issue) || !isArea(snapshot.area) ||
       !Array.isArray(snapshot.attempts) || snapshot.attempts.length > MAX_ATTEMPTS ||
-      ![null, 'scope', 'ci-scope', 'ci', 'limit'].includes(snapshot.handoff)) return false;
+      ![null, 'scope', 'ci-scope', 'ci-unknown', 'ci', 'limit'].includes(snapshot.handoff)) return false;
   let revision = 0;
   const candidateHeads = new Set<string>();
   for (const [i, attempt] of snapshot.attempts.entries()) {
@@ -71,10 +71,10 @@ function valid(snapshot: Snapshot): boolean {
     revision += attempt.outcome === 'pending' ? 1 : 2;
   }
   const last = snapshot.attempts.at(-1);
-  if ((snapshot.handoff === 'ci' || snapshot.handoff === 'ci-scope') && last?.outcome !== 'failed') return false;
+  if ((snapshot.handoff === 'ci' || snapshot.handoff === 'ci-scope' || snapshot.handoff === 'ci-unknown') && last?.outcome !== 'failed') return false;
   if (snapshot.handoff === 'limit' && (last?.outcome !== 'failed' || last.generation !== MAX_ATTEMPTS)) return false;
   if (snapshot.handoff === 'ci' && last?.generation === MAX_ATTEMPTS) return false;
-  if (snapshot.handoff !== 'limit' && snapshot.handoff !== 'ci-scope' && last?.generation === MAX_ATTEMPTS && last.outcome === 'failed') return false;
+  if (snapshot.handoff !== 'limit' && snapshot.handoff !== 'ci-scope' && snapshot.handoff !== 'ci-unknown' && last?.generation === MAX_ATTEMPTS && last.outcome === 'failed') return false;
   if (snapshot.handoff === 'scope' && last && last.outcome !== 'failed') return false;
   return snapshot.revision === revision + (snapshot.handoff === 'scope' ? 1 : 0);
 }
@@ -120,7 +120,7 @@ export function createOfflineRehearsal(subject: Subject) {
             same(known.paths, paths)) return unchanged('duplicate');
         return unchanged('rejected'); // stale or conflicting proposal (race loser)
       }
-      if (snapshot.handoff === 'scope' || snapshot.handoff === 'ci-scope' || snapshot.handoff === 'limit') return unchanged('human-handoff');
+      if (snapshot.handoff === 'scope' || snapshot.handoff === 'ci-scope' || snapshot.handoff === 'ci-unknown' || snapshot.handoff === 'limit') return unchanged('human-handoff');
       if (last?.outcome === 'passed') return unchanged('rejected');
       if (last?.outcome === 'pending') return unchanged('busy');
       if (event.generation !== snapshot.attempts.length + 1 ||
@@ -134,6 +134,7 @@ export function createOfflineRehearsal(subject: Subject) {
         event.base === last.base && event.head === last.head) {
       const paths = canonicalPaths(identity.area, event.changes);
       const scopeMatches = !!paths && same(paths, last.paths);
+      const unknown = checks.some((check) => !['pass', 'fail'].includes(event.checks?.[check]));
       const passes = scopeMatches &&
         checks.every((check) => event.checks?.[check] === 'pass');
       const outcome = passes ? 'passed' : 'failed';
@@ -141,6 +142,7 @@ export function createOfflineRehearsal(subject: Subject) {
       const attempts: Attempt[] = [...snapshot.attempts.slice(0, -1), {...last, outcome}];
       if (passes) return next('eligible-in-rehearsal', attempts, null);
       if (!scopeMatches) return next('human-handoff', attempts, 'ci-scope');
+      if (unknown) return next('human-handoff', attempts, 'ci-unknown');
       if (last.generation === MAX_ATTEMPTS) return next('human-handoff', attempts, 'limit');
       return next('ci-blocked', attempts, 'ci');
     }
