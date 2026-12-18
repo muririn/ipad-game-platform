@@ -4,7 +4,8 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "vitest run && npm run test:incident-runtime",
+    "test": "vitest run && npm run test:incident-runtime && npm run test:cassette-collection",
+    "test:cassette-collection": "node --test prototypes/cassette-collection/catalog.node-spec.mjs",
     "test:incident-runtime": "node --test quality/incident-domain/cloudwatch-entrypoint.node-spec.mjs",
     "dev": "vite",
     "dev:queue": "node dev/continuity-queue.mjs",
