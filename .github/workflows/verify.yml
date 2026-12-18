@@ -103,32 +103,45 @@ jobs:
                   return json.load(handle)
 
           def binding(event, commit, context):
+              # Event/current base metadata can move; attest the immutable checkout's
+              # first parent and require the consumer to compare it with fresh main.
               repo, pr = event["repository"], event["pull_request"]
               number, head, base = event["number"], pr["head"], pr["base"]
               tested = context["GITHUB_SHA"]
+              parents = [p["sha"] for p in commit["parents"]]
+              if len(parents) != 2:
+                  raise ValueError("ANCESTRY")
+              tested_base, tested_head = parents
               run, attempt = context["GITHUB_RUN_ID"], context["GITHUB_RUN_ATTEMPT"]
               if (context["GITHUB_EVENT_NAME"] != "pull_request" or
                   repo["id"] != 1499292716 or repo["full_name"] != "muririn/ipad-game-platform" or
                   repo["private"] is not True or head["repo"]["id"] != repo["id"] or
-                  base["repo"]["id"] != repo["id"] or pr["user"]["id"] != 51231871 or
+                  base["repo"]["id"] != repo["id"]):
+                  raise ValueError("REPOSITORY")
+              if (pr["user"]["id"] != 51231871 or
                   pr["user"]["type"] != "User" or pr["draft"] is not False or pr["state"] != "open" or
                   type(number) is not int or not 1 <= number <= 999999999999 or
                   pr["number"] != number or context["GITHUB_REF"] != f"refs/pull/{number}/merge" or
-                  base["ref"] != "main" or head["ref"] == "main" or
-                  not all(re.fullmatch(r"[0-9a-f]{40}", x) for x in (tested, base["sha"], head["sha"])) or
+                  base["ref"] != "main" or head["ref"] == "main"):
+                  raise ValueError("PULL_REQUEST")
+              if (
+                  not all(re.fullmatch(r"[0-9a-f]{40}", x) for x in (tested, tested_base, tested_head, head["sha"])) or
                   not re.fullmatch(r"[1-9][0-9]{0,18}", run) or not re.fullmatch(r"[1-9][0-9]{0,8}", attempt) or
-                  tested in (base["sha"], head["sha"]) or base["sha"] == head["sha"] or
-                  commit["sha"] != tested or [p["sha"] for p in commit["parents"]] != [base["sha"], head["sha"]]):
-                  raise ValueError("not an exact PR checkout binding")
+                  tested in parents or tested_base == tested_head or
+                  commit["sha"] != tested or tested_head != head["sha"]):
+                  raise ValueError("EXACT_CHECKOUT")
               return {"schema":"ipad-game.verify-pr-checkout.v1", "repoId":repo["id"], "pr":number,
-                      "run":int(run), "attempt":int(attempt), "base":base["sha"], "head":head["sha"],
+                      "run":int(run), "attempt":int(attempt), "base":tested_base, "head":tested_head,
                       "testedMerge":tested}
 
           if __name__ == "__main__":
               try:
                   print(json.dumps(binding(read(sys.argv[1]), read(sys.argv[2]), os.environ), separators=(",", ":")))
-              except (KeyError, TypeError, ValueError, OSError):
-                  sys.exit("HOLD: Verify PR checkout binding is unavailable")
+              except ValueError as error:
+                  category = str(error)
+                  sys.exit("HOLD: " + (category if category in {"ANCESTRY", "REPOSITORY", "PULL_REQUEST", "EXACT_CHECKOUT"} else "MALFORMED"))
+              except (KeyError, TypeError, OSError):
+                  sys.exit("HOLD: UNAVAILABLE")
           PY
           )"
           printf 'VERIFY_PR_CHECKOUT_V1 %s\n' "$receipt"

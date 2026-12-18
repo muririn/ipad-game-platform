@@ -57,7 +57,7 @@ test('wrong or incomplete repo, ref, attempt and merge ancestry all hold',()=>{
    x=>x.environment.GITHUB_EVENT_NAME='push',
    x=>x.commit.parents.reverse(),
    x=>x.commit.parents.push({sha:'d'.repeat(40)}),
-   x=>x.commit.parents[0].sha='d'.repeat(40),
+   x=>x.commit.parents[1].sha='d'.repeat(40),
    x=>x.commit.sha='d'.repeat(40),
  ]){
    const x=fixture();modify(x);
@@ -65,4 +65,17 @@ test('wrong or incomplete repo, ref, attempt and merge ancestry all hold',()=>{
    assert.equal(rejected.status,1,rejected.stderr);
    assert.equal(rejected.stdout,'');
  }
+});
+
+
+test('a main advance does not replace the actual tested base',()=>{
+ const x=fixture();
+ x.event.pull_request.base.sha='d'.repeat(40);
+ const r=result(x);
+ assert.equal(r.status,0,r.stderr);
+ assert.equal(JSON.parse(r.stdout).base,x.commit.parents[0].sha);
+ const receipt=JSON.parse(r.stdout);
+ const canUseForCurrentMain=freshMain=>receipt.base===freshMain;
+ assert.equal(canUseForCurrentMain(x.event.pull_request.base.sha),false,'consumer must HOLD on new main');
+ assert.equal(canUseForCurrentMain(x.commit.parents[0].sha),true);
 });
