@@ -12,6 +12,7 @@ button:focus-visible{outline:3px solid #ffd796;outline-offset:3px}button:active{
 .mine svg{display:block;height:72px}.mine:active svg{transform:scale(.92)}#rare{color:#ffdf96;font-weight:700;min-height:2.7em}progress{width:100%;height:.9rem;accent-color:#f0c276}
 .foot{display:flex;gap:.7rem;align-items:center;flex-wrap:wrap}#status{color:#e6d4f0}#restart{min-height:48px}
 @media(prefers-reduced-motion:reduce){*{transition:none}.mine:active svg{transform:none}}
+#restart-dialog{max-width:min(28rem,calc(100% - 2rem));border:2px solid #b484d8;border-radius:1rem;background:#251834;color:#ffeaf9;padding:1rem}#restart-dialog::backdrop{background:#100919cf}#restart-dialog button{margin:.35rem .35rem 0 0;min-height:48px}
 </style></head><body><main>
 <div class="eyebrow">放置採掘・短編試作</div><h1>地底の鉱石王</h1>
 <p>岩を叩いて最初の掘削機を買おう。最初の結晶で一気に掘りやすくなる。その力で排水と支柱を整え、奥の二層を掘り抜こう。3種そろえば100倍だ。</p>
@@ -30,6 +31,7 @@ button:focus-visible{outline:3px solid #ffd796;outline-offset:3px}button:active{
 <p id="rare" role="status" aria-live="polite">まだ結晶は見つかっていない。</p>
 <label id="pityLabel" for="pity">次の結晶は残り最大18回</label><progress id="pity" max="18" value="0"></progress></section>
 <div class="foot"><button id="restart" type="button">最初から</button><span id="status">鉱石はゲーム内だけで使えます。通信・課金なし。</span></div>
+<dialog id="restart-dialog" aria-labelledby="restart-title"><h2 id="restart-title">最初からやり直しますか？</h2><p>鉱石、装備、坑道、図鑑の進み具合が消えます。</p><button id="restart-cancel" type="button">続ける</button><button id="restart-confirm" type="button">進行を消してやり直す</button></dialog>
 <script id="game">
 const rares=['月灯石','逆さ氷晶','地核の王冠'];
 const boosts=[1,6,24,100];
@@ -119,8 +121,16 @@ if(typeof document!=='undefined') {
  by('buybot').addEventListener('click',()=>{current=buy(current,'bot');render();});
  by('buytool').addEventListener('click',()=>{current=buy(current,'tool');render();});
  by('shaft').addEventListener('click',()=>{current=buy(current,'shaft');render();});
- by('restart').addEventListener('click',()=>{current=first(newSeed());previous=performance.now();render();});
+ const resetDialog=by('restart-dialog');
+ by('restart').addEventListener('click',()=>{if(!resetDialog.open){resetDialog.showModal();by('restart-cancel').focus();}});
+ by('restart-cancel').addEventListener('click',()=>resetDialog.close());
+ resetDialog.addEventListener('close',()=>{previous=performance.now();});
+ by('restart-confirm').addEventListener('click',()=>{
+   if(!resetDialog.open)return;
+   current=first(newSeed());previous=performance.now();resetDialog.close();render();
+ });
  setInterval(()=>{
+   if(resetDialog.open)return;
    const now=performance.now();
    const elapsed=Math.floor((now-previous)/1000);
    if(elapsed<=0)return;

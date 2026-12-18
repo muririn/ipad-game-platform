@@ -52,10 +52,17 @@ test('later rarities require purchased title and advancing work; extras increase
  s={...s,work:shafts[1].work-1};s=mine(s);
  assert.equal(s.rares,2);assert.equal(s.shaft,1);assert.equal(s.work,0);
 });
-test('tappable UI renders initial gate and resets it, without external resources',()=>{
+test('tappable UI preserves progress until reset is confirmed, without external resources',()=>{
  const nodes=new Map();
  const node=id=>{
-   if(!nodes.has(id))nodes.set(id,{textContent:'',addEventListener(name,fn){assert.equal(name,'click');this.click=fn;}});
+   if(!nodes.has(id))nodes.set(id,{
+     textContent:'',open:false,
+     addEventListener(name,fn){assert.ok(['click','close'].includes(name));this[name+'Handler']=fn;},
+     click(){this.clickHandler();},
+     showModal(){assert.equal(id,'restart-dialog');this.open=true;},
+     close(){assert.equal(id,'restart-dialog');this.open=false;this.closeHandler();},
+     focus(){this.focused=true;},
+   });
    return nodes.get(id);
  };
  runInNewContext(script,{document:{getElementById:node},crypto:{getRandomValues:()=>[123]},
@@ -64,6 +71,13 @@ test('tappable UI renders initial gate and resets it, without external resources
  for(let i=0;i<25;i++)node('mine').click();
  assert.equal(node('shaft').disabled,false);
  node('shaft').click();assert.match(node('shaft').textContent,/掘削中/);
- node('restart').click();assert.equal(node('shaft').disabled,true);
+ const before=node('shaft').textContent;
+ node('restart-confirm').click();assert.equal(node('shaft').textContent,before);
+ node('restart').click();assert.equal(node('restart-dialog').open,true);
+ assert.equal(node('restart-cancel').focused,true);assert.equal(node('shaft').textContent,before);
+ node('restart-cancel').click();assert.equal(node('restart-dialog').open,false);
+ assert.equal(node('shaft').textContent,before);
+ node('restart').click();node('restart-confirm').click();
+ assert.equal(node('restart-dialog').open,false);assert.equal(node('shaft').disabled,true);
  assert.doesNotMatch(html,/<script[^>]+src=|<link\b|fetch\(|https?:\/\//);
 });
