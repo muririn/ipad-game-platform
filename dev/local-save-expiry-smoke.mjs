@@ -66,6 +66,18 @@ try {
   assert.equal(firstSave.status, 200);
   const firstReceipt = await firstSave.json();
 
+  // A second view started from revision zero, but has different progress.
+  // The stale write must not replace the saved replay or become a success.
+  const otherState = initialState(run.seed);
+  step(otherState, 0);
+  step(otherState, 0);
+  const staleSave = await writeSave(0, 'expiry-http-smoke-competing', otherState);
+  assert.equal(staleSave.status, 409);
+  assert.deepEqual(await staleSave.json(), {code: 'CONFLICT'});
+  const winner = await readSave();
+  assert.deepEqual(winner, firstReceipt);
+  assert.equal(decodeCheckpoint(winner.payload)?.state.frame, 1);
+
   now = run.expiresAt - 1;
   const before = await readSave();
   assert.deepEqual(before, firstReceipt);

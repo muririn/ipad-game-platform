@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useEffectEvent, useRef, useState, type PointerEvent, type KeyboardEvent } from 'react';
 import { BOARD, MAX_INPUTS, encodeTarget, initialState, step, verifyReplay, type BreakoutReplay, type BreakoutState } from './breakout-rules';
+import { createBreakoutSound } from './breakout-sound';
 import { AUTOSAVE_INTERVAL_MS, shouldAutosave } from './autosave';
 import { attachBreakoutSuspension, boardTarget, createStartFence, emptyClock, frameBudget } from './breakout-clock';
 import { createSaveAttempt, decodeCheckpoint, encodeCheckpoint, type GameApi, type LocalRun, type RankEntry, type SaveAttempt } from './local-client';
@@ -23,6 +24,11 @@ function draw(canvas: HTMLCanvasElement | null, game: BreakoutState) {
 
 export function Breakout({api, onPracticeFrame, suspended = false}: {api?: GameApi; suspended?: boolean; onPracticeFrame?: (result: Pick<BreakoutState, 'score' | 'lives' | 'status'>) => void}) {
   const usesServer = Boolean(api);
+  const [sound] = useState(() => createBreakoutSound(() => new AudioContext(), () => !document.hidden));
+  const [soundOn, setSoundOn] = useState(false);
+  function toggleSound() {
+    if (!suspended) void sound.toggle().then(enabled => { if (enabled) sound.pulse('brick'); setSoundOn(sound.isOn()); });
+  }
   const canvas = useRef<HTMLCanvasElement>(null);
   const sim = useRef({ state: initialState(0), seed: 0, clock: emptyClock(), target: 0, used: 0, replay: [] as ReplayInput[], paused: true });
   const [view, setView] = useState<View>({score: 0, lives: 3, status: 'playing', paused: true});
@@ -65,7 +71,7 @@ export function Breakout({api, onPracticeFrame, suspended = false}: {api?: GameA
       const code = error instanceof Error ? error.message : '';
       setNetwork(code === 'CONFLICT' ? '別画面で保存が更新されました。保存を復元してからやり直してください。' :
         code === 'API_TIMEOUT' ? '通信の応答がありません。もう一度お試しください。' :
-        code === 'SAVE_UNCONFIRMED' ? '保存結果を確認できません。前回と同じ内容で再試行できます。' :
+        code === 'SAVE_UNCONFIRMED' ? '保存結果を確認できません。「前回の保存を再試行」で確認するまで、最初からの開始と復元は停止します。' :
         code === 'RUN_EXPIRED' ? 'スコア受付期限を過ぎました。' :
         code === 'AUTH_REQUIRED' ? 'ログインし直してください。' : 'サーバーで操作を完了できませんでした。');
     } finally { pending.current = false; setBusy(false); }
@@ -90,7 +96,7 @@ export function Breakout({api, onPracticeFrame, suspended = false}: {api?: GameA
   }
 
   function newGame() {
-    if (document.hidden) return;
+    if (document.hidden || unacknowledged.current) return;
     if (!api) {
       begin(crypto.getRandomValues(new Uint32Array(1))[0] ?? 0, null);
       return;
@@ -156,7 +162,7 @@ export function Breakout({api, onPracticeFrame, suspended = false}: {api?: GameA
   }, [usesServer]);
 
   function resumeSave() {
-    if (!api) return;
+    if (!api || unacknowledged.current) return;
     void withApi(async () => {
       const record = await api.getSave();
       if (!record) { setNetwork('保存データがありません。'); return; }
@@ -187,8 +193,14 @@ export function Breakout({api, onPracticeFrame, suspended = false}: {api?: GameA
         setNetwork('画面の得点とサーバーの再計算結果が一致しません。記録にはサーバーの得点が使われます。');
         return;
       }
-      setRanking(await api.getRanking());
-      setNetwork('サーバーでスコアを再計算し、順位表を更新しました。');
+      try {
+        setRanking(await api.getRanking());
+        setNetwork('サーバーでスコアを再計算し、順位表を更新しました。');
+      } catch (error) {
+        setNetwork(error instanceof Error && error.message === 'AUTH_REQUIRED'
+          ? 'スコアは記録されました。順位表を見るにはログインし直してください。'
+          : 'スコアは記録されました。順位表だけ取得できませんでした。「順位表を取得」で再試行できます。');
+      }
     });
   }
 
@@ -199,14 +211,16 @@ export function Breakout({api, onPracticeFrame, suspended = false}: {api?: GameA
 
   useLayoutEffect(() => {
     if (!suspended) return;
+    sound.silence(); setSoundOn(false);
     startFence.current.suspend();
     sim.current.paused = true;
     sim.current.clock = emptyClock();
     sync();
-  },[suspended]);
+  },[suspended,sound]);
 
   useEffect(() => {
     const pause = () => {
+      sound.silence(); setSoundOn(false);
       startFence.current.suspend();
       sim.current.paused = true;
       sim.current.clock = emptyClock();
@@ -232,6 +246,9 @@ export function Breakout({api, onPracticeFrame, suspended = false}: {api?: GameA
           if (!usesServer) setReceipt(verifyReplay(current.seed, {frames: current.state.frame, inputs: current.replay}));
         }
         if (frames > 0) draw(canvas.current, current.state);
+        if (sim.current.state.status === 'won') sound.pulse('win');
+        else if (lives > current.state.lives) sound.pulse('miss');
+        else if (score < current.state.score) sound.pulse('brick');
         if (score !== current.state.score || lives !== current.state.lives || current.paused) sync();
       }
       request = requestAnimationFrame(tick);
@@ -240,8 +257,9 @@ export function Breakout({api, onPracticeFrame, suspended = false}: {api?: GameA
     return () => {
       cancelAnimationFrame(request);
       detachSuspension();
+      sound.silence();
     };
-  }, [usesServer]);
+  }, [usesServer,sound]);
 
   function pointer(event: PointerEvent<HTMLCanvasElement>) {
     if (sim.current.paused || !event.isPrimary) return;
@@ -258,8 +276,9 @@ export function Breakout({api, onPracticeFrame, suspended = false}: {api?: GameA
   }
 
   return <section aria-label="ブロック崩し">
-    <button type="button" onClick={newGame} disabled={busy}>{hasStarted ? '最初から' : 'プレイ開始'}</button>{' '}
+    <button type="button" onClick={newGame} disabled={busy || saveRetry}>{hasStarted ? '最初から' : 'プレイ開始'}</button>{' '}
     <button type="button" onClick={togglePause} disabled={busy || saveRetry || !hasStarted || view.status !== 'playing'}>{view.paused ? '再開' : '一時停止'}</button>
+    <button type="button" onClick={toggleSound} aria-pressed={soundOn} disabled={suspended}>{soundOn ? '効果音をオフ' : '効果音をオン'}</button>
     <p>スコア {view.score} / 残機 {view.lives}</p>
     <p role="status">{view.status === 'won' ? 'クリア' : view.status === 'lost' ? 'ゲーム終了' : view.paused ? '一時停止中' : 'プレイ中'}</p>
     <canvas ref={canvas} className="game-board" width={BOARD.width} height={BOARD.height} tabIndex={0}
@@ -276,7 +295,7 @@ export function Breakout({api, onPracticeFrame, suspended = false}: {api?: GameA
     {receipt !== null && <p>{usesServer ? 'サーバー再計算スコア' : 'ローカル再計算スコア'}: {receipt}</p>}
     {usesServer && <section aria-label="保存と順位表">
       <button type="button" onClick={() => saveGame(true)} disabled={busy || saveBlocked || !hasStarted || view.status !== 'playing'}>{saveRetry ? '前回の保存を再試行' : '保存する'}</button>{' '}
-      <button type="button" onClick={resumeSave} disabled={busy}>保存を復元</button>{' '}
+      <button type="button" onClick={resumeSave} disabled={busy || saveRetry}>保存を復元</button>{' '}
       <button type="button" onClick={submitResult} disabled={busy || view.status === 'playing' || submitted || restoredUnranked}>スコア登録</button>{' '}
       <button type="button" onClick={refreshRanking} disabled={busy}>順位表を取得</button>
       {restoredUnranked && <p role="status">{view.status === 'playing' ? 'ランキング対象外です。プレイと保存は続けられます。' : 'ランキング対象外のプレイです。スコアは登録されません。'}</p>}

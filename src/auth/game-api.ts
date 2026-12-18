@@ -1,5 +1,5 @@
 import {BREAKOUT_GAME_ID, breakoutScoreRules, type BreakoutReplay} from '../breakout-rules';
-import type {LocalRun, LocalSave, RankEntry, SaveAttempt} from '../local-client';
+import {verifySaveReceipt, type LocalRun, type LocalSave, type RankEntry, type SaveAttempt} from '../local-client';
 import {readBoundedJson} from './bounded-json';
 
 const game = '/api/games/' + BREAKOUT_GAME_ID;
@@ -35,10 +35,13 @@ function score(value: unknown): {score:number} {
 }
 function ranking(value: unknown): RankEntry[] {
   if (!Array.isArray(value) || value.length > 20) throw unavailable();
+  let previousScore = Number.POSITIVE_INFINITY;
   return value.map((row,index) => {
     const {rank,displayName,score} = fields(row);
     if (rank !== index+1 || typeof displayName !== 'string' || displayName.length > 100 ||
-        !integer(score,0)) throw unavailable();
+        !integer(score,0) || score > previousScore) throw unavailable();
+    // The API owns tie-breaks; do not sort or display private metadata here.
+    previousScore = score;
     return {rank,displayName,score};
   });
 }
@@ -95,7 +98,7 @@ export function createProductionGameApi(session: Session, send: typeof fetch) {
   return {
     startRun:()=>request(game+'/runs','POST',run),
     getSave:()=>request(game+'/save','GET',value=>value===null ? null : save(value)),
-    putSave:(attempt:SaveAttempt)=>request(game+'/save','PUT',save,attempt.serialized),
+    putSave:async (attempt:SaveAttempt)=>verifySaveReceipt(attempt, await request(game+'/save','PUT',save,attempt.serialized)),
     finishRun:(runId:string,replay:BreakoutReplay)=>{
       if (!safeId(runId)) return Promise.reject(unavailable());
       return request('/api/runs/'+runId+'/finish','POST',score,JSON.stringify({replay,displayName:'プレイヤー'}));

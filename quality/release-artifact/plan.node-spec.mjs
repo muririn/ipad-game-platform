@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {planRelease,planRollback} from './plan.mjs';
+import {planRelease,planRollback,verifyRollbackReadback} from './plan.mjs';
 
 const stable = ['icon-180.png','icon-192.png','icon-512.png','manifest.webmanifest','sw.js','index.html'];
 const types = {js:'text/javascript; charset=utf-8',css:'text/css; charset=utf-8',html:'text/html; charset=utf-8',
@@ -61,4 +61,29 @@ test('recover a verified partial publish; retain immutable files, restore only a
   assert.throws(()=>planRollback({...input,receipts:receipts.slice(1)}),/receipt/);
   current.set(stable[0],{...current.get(stable[0]),version:'v3'});
   assert.throws(()=>planRollback({...input,current:[...current.values()]}),/unknown or newer/);
+});
+
+test('independent restore readback requires fresh exact version, previous bytes and retained immutables', () => {
+  const f = fixture(), steps = planRelease(f).steps.slice(0,4);
+  const partial = new Map(f.observed.map(item=>[item.key,item]));
+  for (const step of steps) partial.set(step.key,row(f.next.files.find(e=>e.path===step.key),'v2'));
+  const input = {...f,beforePublish:f.observed,current:[...partial.values()],
+    receipts:steps.map(({key,fence,sha256})=>({key,fence,sha256,version:'v2'}))};
+  const rollback = planRollback(input), restored = new Map(partial);
+  const restoreReceipts = rollback.steps.map(({key,fence,sha256})=>({key,fence,sha256,version:'v3'}));
+  for (const {key} of restoreReceipts) restored.set(key,row(f.previous.files.find(e=>e.path===key),'v3'));
+  const postRestore = [...restored.values()];
+  assert.deepEqual(verifyRollbackReadback({...input,postRestore,restoreReceipts}),
+    {restoredRevision:f.previous.revision,immutableObjectsRetained:true});
+  assert.throws(()=>verifyRollbackReadback({...input,postRestore,restoreReceipts:[]}),/receipt/);
+  assert.throws(()=>verifyRollbackReadback({...input,postRestore,restoreReceipts:restoreReceipts.map(r=>({...r,version:'v1'}))}),/receipt/);
+  assert.throws(()=>verifyRollbackReadback({...input,postRestore,restoreReceipts:restoreReceipts.map(r=>({...r,version:'v2'}))}),/receipt/);
+  assert.throws(()=>verifyRollbackReadback({...input,postRestore,restoreReceipts:[...restoreReceipts].reverse()}),/receipt/);
+  assert.throws(()=>verifyRollbackReadback({...input,postRestore,restoreReceipts:[{...restoreReceipts[0],key:steps[0].key},restoreReceipts[1]]}),/receipt/);
+  assert.throws(()=>verifyRollbackReadback({...input,postRestore,restoreReceipts:[restoreReceipts[0],restoreReceipts[0]]}),/receipt/);
+  assert.throws(()=>verifyRollbackReadback({...input,postRestore,restoreReceipts:[{...restoreReceipts[0],fence:'another'},restoreReceipts[1]]}),/receipt/);
+  assert.throws(()=>verifyRollbackReadback({...input,postRestore:postRestore.map(r=>r.key===stable[0]?{...r,version:'v4'}:r),restoreReceipts}),/expected version/);
+  assert.throws(()=>verifyRollbackReadback({...input,postRestore:postRestore.map(r=>r.key===stable[0]?{...r,cacheControl:'wrong'}:r),restoreReceipts}),/exact prior bytes/);
+  assert.throws(()=>verifyRollbackReadback({...input,postRestore:postRestore.map(r=>r.key===stable[0]?{...r,sha256:'b'.repeat(64)}:r),restoreReceipts}),/exact prior bytes/);
+  assert.throws(()=>verifyRollbackReadback({...input,postRestore:postRestore.filter(r=>r.key!==steps[0].key),restoreReceipts}),/Immutable object/);
 });

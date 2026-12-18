@@ -1,0 +1,244 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {spawnSync} from 'node:child_process';
+import {execPath} from 'node:process';
+import {gzipSync} from 'node:zlib';
+import { URL } from 'node:url';
+import {makeCloudWatchHandler,makeCloudWatchMetrics,makeTokyoCloudWatchHandler} from './cloudwatch-entrypoint.mjs';
+import {DurableIncidentQueue} from './durable.ts';
+
+const base=Date.parse('2026-12-17T12:00:00Z');
+const P=300000;
+const deadline={getRemainingTimeInMillis:()=>2500};
+const toISO=t=>new Date(t).toISOString().replace('.000Z','Z');
+const catalog='SAVE_CHECK_FAILED';
+class Command {constructor(input){ this.input=input; }}
+const metric={region:'ap-northeast-1',namespace:'IpadGame/Incident',statistic:'Sum',metricName:'SAVE_CHECK_FAILED-warning',
+  periodSeconds:300,startMs:base,endMs:base+P};
+function result(input,sum=10) {
+ return {MetricDataResults:[{Id:'closedbucket',StatusCode:'Complete',
+   Values:[sum],Timestamps:[input.StartTime]}]};
+}
+const alarm={schema:'ipad-game.incident-alarm.v1',code:catalog,severity:'warning',
+ alarmEventId:'c4c1c1c9-6542-e61b-6ef0-8c4d36933a92',transitionAt:toISO(base+P)};
+const sweep=t=>({schema:'ipad-game.incident-sweep.v1',code:catalog,severity:'warning',scheduledAt:toISO(t)});
+
+test('SDK uses exact Tokyo metric and verifies complete, unpaginated and correctly timestamped response',async()=>{
+ let seen;
+ let morph=x=>x;
+ const client={async send(command,options){
+   assert.ok(command instanceof Command);
+   assert.equal(options.abortSignal.aborted,false);
+   seen=command.input;
+   return morph(result(seen));
+ }};
+ const metrics=makeCloudWatchMetrics({client,GetMetricDataCommand:Command,abortSignal:{aborted:false}});
+ assert.equal(await metrics.readClosedSum(metric),10);
+ assert.equal(seen.StartTime.toISOString(),'2026-12-17T12:00:00.000Z');
+ assert.equal(seen.EndTime.toISOString(),'2026-12-17T12:05:00.000Z');
+ assert.deepEqual(seen.MetricDataQueries,[{Id:'closedbucket',ReturnData:true,MetricStat:{
+   Metric:{Namespace:'IpadGame/Incident',MetricName:'SAVE_CHECK_FAILED-warning'},Period:300,Stat:'Sum',
+ }}]);
+ assert.equal(await metrics.readClosedSum({...metric,metricName:'arbitrary-name'}),undefined);
+ for(const adjust of [
+   data=>({...data,NextToken:'next'}),
+   data=>{ data.MetricDataResults[0].StatusCode='PartialData'; return data; },
+   data=>{ data.MetricDataResults[0].Timestamps=[new Date(base+P)]; return data; },
+   data=>{ data.MetricDataResults[0].Timestamps=[]; data.MetricDataResults[0].Values=[]; return data; },
+   ()=>{throw new Error('sensitive AWS message');},
+ ]) {
+   morph=adjust;
+   assert.equal(await metrics.readClosedSum(metric),undefined);
+ }
+});
+
+test('alarm not counted; eventually available datapoint is retried and deduplicated across alarms and sweep',async()=>{
+ let now=base+P;
+ let ready=false;
+ let calls=0;
+ const queue=new DurableIncidentQueue(':memory:',()=>now);
+ const client={async send({input}){
+   calls++;
+   if (input.StartTime.getTime()===base && ready) return result(input);
+   return {MetricDataResults:[{Id:'closedbucket',StatusCode:'Complete',Timestamps:[],Values:[]}]};
+ }};
+ try {
+   const run=makeCloudWatchHandler({client,GetMetricDataCommand:Command,queue,isOperational:async()=>true,clock:()=>now});
+   assert.deepEqual(await run(alarm,deadline),{state:'deferred',recorded:0});
+   assert.equal(calls,0);
+   now+=P;
+   assert.deepEqual(await run(sweep(now),deadline),{state:'deferred',recorded:0});
+   assert.equal(calls,2);
+   now+=P;
+   ready=true;
+   assert.deepEqual(await run(sweep(now),deadline),{state:'deferred',recorded:10});
+   assert.equal((await run(alarm,deadline)).recorded,0);
+   assert.equal(queue.claim()?.generation,10);
+ } finally { queue.close(); }
+});
+test('future/stale events, missing durable dependencies and closed budget never read metrics',async()=>{
+ const run=makeCloudWatchHandler({clock:()=>base+2*P});
+ assert.equal((await run(sweep(base+2*P),deadline)).state,'held');
+ assert.equal((await run(sweep(base+3*P),deadline)).state,'ignored');
+ assert.equal((await run(sweep(base-P),deadline)).state,'ignored');
+ assert.equal((await run({...alarm,reason:'private'},deadline)).state,'ignored');
+ const denied=makeCloudWatchHandler({clock:()=>base+2*P,GetMetricDataCommand:Command,
+    isOperational:async()=>false,queue:{lambda:()=>assert.fail('writes')},client:{send:()=>assert.fail('reads')}});
+ assert.equal((await denied(sweep(base+2*P),deadline)).state,'held');
+});
+test('deployment composition pins Tokyo and one SDK attempt', async()=>{
+ let config;
+ class Client { constructor(input){config=input;} send(){assert.fail('closed gate');} }
+ const run=makeTokyoCloudWatchHandler({CloudWatchClient:Client,GetMetricDataCommand:Command,
+   queue:{lambda:()=>assert.fail('closed gate')},clock:()=>base+2*P,isOperational:async()=>false});
+ assert.deepEqual(config,{region:'ap-northeast-1',maxAttempts:1});
+ assert.equal((await run(sweep(base+2*P),deadline)).state,'held');
+});
+
+const resources=JSON.parse(readFileSync(new URL('../../infra/observability/template.json',import.meta.url))).Resources;
+const mockEvent={id:'00000000-0000-4000-8000-000000000000',time:'2026-12-17T12:05:00Z'};
+const make=(send,queue,gate=()=>true)=>makeCloudWatchHandler({client:{send},GetMetricDataCommand:class{constructor(input){this.input=input}},queue:{lambda:queue},isOperational:gate,clock:()=>Date.parse('2026-12-17T12:10:00Z')});
+const context={getRemainingTimeInMillis:()=>3000};
+test('exact IaC takes metric filters, not a raw Logs subscription; encoded raw data never reaches scope gate or SDK',async()=>{
+ assert.equal(Object.values(resources).some(r=>r.Type==='AWS::Logs::SubscriptionFilter'),false);
+ const data=gzipSync(JSON.stringify({messageType:'DATA_MESSAGE',logEvents:[{id:'fixture',message:'SYNTHETIC_PRIVATE_CANARY'}]})).toString('base64');
+ const never=()=>assert.fail('unauthorized boundary call');
+ const f=make(never,never,never);
+ for(const event of [{awslogs:{data}},{awslogs:{data:'malformed'}},{...mockEvent,source:'aws.cloudwatch',detail:{}}]) assert.deepEqual(await f(event,context),{state:'ignored',recorded:0});
+});
+test('each exact EventBridge transformer reaches its matching closed metric and sanitized deduplicated records',async()=>{
+ const filters=Object.values(resources).filter(r=>r.Type==='AWS::Logs::MetricFilter');
+ const rules=Object.values(resources).filter(r=>r.Type==='AWS::Events::Rule' && r.Properties.EventPattern);
+ assert.ok(rules.length>0); assert.equal(filters.length,rules.length);
+ for(const rule of rules){
+  const tr=rule.Properties.Targets[0].InputTransformer;
+  const input=JSON.parse(tr.InputTemplate.replace(/<(id|at)>/g,(_,k)=>JSON.stringify(mockEvent[tr.InputPathsMap[k].slice(2)])));
+  const signal={code:input.code,severity:input.severity};
+  const [filter]=filters.filter(x=>x.Properties.MetricTransformations[0].MetricName===signal.code+'-'+signal.severity);
+  assert.ok(filter);
+  const expected=filter.Properties.MetricTransformations[0];
+  const receipts=new Map();
+  const f=make(async({input})=>{
+   const q=input.MetricDataQueries[0];
+   assert.deepEqual(q.MetricStat.Metric,{Namespace:expected.MetricNamespace,MetricName:expected.MetricName});
+   assert.equal(q.MetricStat.Stat,'Sum');
+   assert.equal(input.StartTime.toISOString(),'2026-12-17T12:00:00.000Z');
+   return {MetricDataResults:[{Id:'closedbucket',StatusCode:'Complete',Values:[2],Timestamps:[input.StartTime]}]};
+  },(key,body)=>{
+   assert.deepEqual(JSON.parse(body),signal);assert.notEqual(key,mockEvent.id);
+   if(receipts.has(key)) return 'duplicate';
+   receipts.set(key,body);return 'recorded';
+  });
+  assert.deepEqual(await f(input,context),{state:'complete',recorded:2});
+  assert.deepEqual(await f({...input,alarmEventId:'00000000-0000-4000-8000-000000000001'},context),{state:'complete',recorded:0});
+  assert.equal(receipts.size,2);
+ }
+});
+
+test('a saturated recent bucket never suppresses the neighboring valid bucket on its final sweep',async()=>{
+ const now=base+3*P;
+ const queue=new DurableIncidentQueue(':memory:',()=>now);
+ const queries=[];
+ const client={async send({input}){
+   const start=input.StartTime.getTime();
+   queries.push(start);
+   return result(input,start===base+P?31:10);
+ }};
+ try {
+   const run=makeCloudWatchHandler({client,GetMetricDataCommand:Command,queue,isOperational:async()=>true,clock:()=>now});
+   assert.deepEqual(await run(sweep(now),deadline),{state:'saturated',recorded:10});
+   assert.deepEqual(queries,[base+P,base]);
+   assert.deepEqual(await run(sweep(now),deadline),{state:'saturated',recorded:0});
+   assert.equal(queue.claim()?.generation,10);
+ } finally { queue.close(); }
+});
+
+test('each generated sweep transformer reconciles the older valid bucket after a saturated one',async()=>{
+ const filters=Object.values(resources).filter(r=>r.Type==='AWS::Logs::MetricFilter');
+ const sweeps=Object.values(resources).filter(r=>r.Type==='AWS::Events::Rule' && r.Properties.ScheduleExpression);
+ assert.equal(sweeps.length,8);
+ assert.equal(sweeps.length,filters.length);
+ const now=base+3*P;
+ for(const rule of sweeps){
+  const tr=rule.Properties.Targets[0].InputTransformer;
+  const upstream={time:toISO(now)};
+  const event=JSON.parse(tr.InputTemplate.replace(/<at>/g,()=>JSON.stringify(upstream[tr.InputPathsMap.at.slice(2)])));
+  const name=event.code+'-'+event.severity;
+  assert.ok(filters.some(r=>r.Properties.MetricTransformations[0].MetricName===name));
+  const queue=new DurableIncidentQueue(':memory:',()=>now);
+  const queried=[];
+  const client={async send({input}){
+   const start=input.StartTime.getTime();
+   queried.push(start);
+   assert.deepEqual(input.MetricDataQueries[0].MetricStat.Metric,{Namespace:'IpadGame/Incident',MetricName:name});
+   return result(input,start===base+P?31:10);
+  }};
+  try {
+   const run=makeCloudWatchHandler({client,GetMetricDataCommand:Command,queue,isOperational:async()=>true,clock:()=>now});
+   assert.deepEqual(await run(event,deadline),{state:'saturated',recorded:10});
+   assert.deepEqual(queried,[base+P,base]);
+   assert.deepEqual(await run(event,deadline),{state:'saturated',recorded:0});
+   assert.equal(queue.claim()?.generation,10);
+  } finally { queue.close(); }
+ }
+});
+const restartBase=Date.parse('2026-12-17T12:00:00Z'), restartNow=restartBase+600000;
+const restartEvent={schema:'ipad-game.incident-alarm.v1',code:'SAVE_CHECK_FAILED',severity:'warning',alarmEventId:'c4c1c1c9-6542-e61b-6ef0-8c4d36933a92',transitionAt:'2026-12-17T12:05:00Z'};
+function restartIntake(queue,time){
+  return makeCloudWatchHandler({clock:()=>time,queue,isOperational:async()=>true,
+    GetMetricDataCommand:class{constructor(input){this.input=input}},
+    client:{async send({input}){return {MetricDataResults:[{Id:'closedbucket',StatusCode:'Complete',Timestamps:[input.StartTime],Values:[10]}]}}},
+  })(restartEvent,{getRemainingTimeInMillis:()=>3000});
+}
+
+const bootstrap = `
+import assert from 'node:assert/strict';
+import {DurableIncidentQueue} from ${JSON.stringify(new URL('./durable.ts',import.meta.url).href)};
+import {makeCloudWatchHandler} from ${JSON.stringify(new URL('./cloudwatch-entrypoint.mjs',import.meta.url).href)};
+const base=Date.parse('2026-12-17T12:00:00Z'), now=base+600000;
+const event={schema:'ipad-game.incident-alarm.v1',code:'SAVE_CHECK_FAILED',severity:'warning',alarmEventId:'c4c1c1c9-6542-e61b-6ef0-8c4d36933a92',transitionAt:'2026-12-17T12:05:00Z'};
+function intake(queue,time){
+  return makeCloudWatchHandler({clock:()=>time,queue,isOperational:async()=>true,
+    GetMetricDataCommand:class{constructor(input){this.input=input}},
+    client:{async send({input}){return {MetricDataResults:[{Id:'closedbucket',StatusCode:'Complete',Timestamps:[input.StartTime],Values:[10]}]}}},
+  })(event,{getRemainingTimeInMillis:()=>3000});
+}
+
+  const queue=new DurableIncidentQueue(process.argv[1],()=>now);
+  assert.equal((await intake(queue,now)).recorded,10);
+  const claim=queue.claim(); 
+  assert.equal(claim.generation,10);
+  assert.deepEqual(queue.reconcile(claim,{complete:true,matches:[]}),{state:'create-once'});
+  process.kill(process.pid,'SIGKILL');
+`;
+test('restart after uncertain create keeps sticky reservation and exact receipts',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'incident-restart-'));
+  const db=join(dir,'queue.sqlite');
+  try{
+    const child=spawnSync(execPath,['--input-type=module','--eval',bootstrap,db],{encoding:'utf8'});
+    assert.equal(child.signal,'SIGKILL',child.stderr);
+    let time=restartNow+1000;
+    const queue=new DurableIncidentQueue(db,()=>time);
+    try{
+      assert.equal((await restartIntake(queue,time)).recorded,0);
+      assert.equal(queue.claim(),undefined);
+      time=restartNow+31000;
+      const claim=queue.claim();
+      assert.equal(claim.generation,10);
+      assert.deepEqual(queue.reconcile(claim,{complete:true,matches:[]}),{state:'blocked'});
+      const match={number:123,managed:true,correlation:claim.payload.correlationId};
+      assert.deepEqual(queue.reconcile(claim,{complete:false,matches:[match]}),{state:'blocked'});
+      assert.deepEqual(queue.reconcile(claim,{complete:true,matches:[{...match,managed:false}]}),{state:'blocked'});
+      assert.deepEqual(queue.reconcile(claim,{complete:true,matches:[match]}),{state:'linked',issue:123});
+      assert.equal(queue.acknowledge(claim),true);
+    } finally { queue.close(); }
+    const reopened=new DurableIncidentQueue(db,()=>restartNow+32000);
+    try{
+      assert.equal((await restartIntake(reopened,restartNow+32000)).recorded,0);
+      assert.equal(reopened.claim(),undefined);
+    } finally { reopened.close(); }
+  } finally {rmSync(dir,{recursive:true,force:true})}
+});

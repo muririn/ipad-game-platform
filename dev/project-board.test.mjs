@@ -95,6 +95,14 @@ describe('project board lifecycle', () => {
     }
   });
 
+
+  it('does not mutate if two Status names resolve to the same option ID', async () => {
+    const options = sortOptions.map(o => o.name === 'Done' ? {...o, id: sortOptions[0].id} : o);
+    const f = fixture({options, pulls: [merged]});
+    await expect(f.run()).rejects.toThrow('Ambiguous Status option IDs');
+    expect(f.calls).toHaveBeenCalledTimes(1);
+    expect(f.calls.mock.calls[0][0]).toMatch(/^query Board/);
+  });
   it('does not regress Done, override an archived card, or rewrite an identical status', async () => {
     for (const f of [fixture({status: 'Done'}), fixture({archived: true}), fixture({pulls: [merged], status: 'Done'})]) {
       expect((await f.run()).changed).toBe(false);

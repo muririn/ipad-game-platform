@@ -122,6 +122,13 @@ describe('F12 offline repair-attempt policy', () => {
     const pending = harness.decide(s, event);
     expect(pending.status).toBe('reserved');
     const uncertain = harness.sample({...ci(), changes, checks: {...ci().checks, replayCompatibility: 'unknown'}});
-    expect(harness.decide(pending.snapshot, uncertain).status).toBe('ci-blocked');
+    const stopped = harness.decide(pending.snapshot, uncertain);
+    expect(stopped).toMatchObject({status: 'human-handoff', snapshot: {handoff: 'ci-unknown'}});
+    const restarted = createOfflineRehearsal(rules);
+    const restored = JSON.parse(JSON.stringify(stopped.snapshot));
+    expect(restarted.decide(restored, restarted.sample({...proposal(2), changes}))).toEqual({
+      status: 'human-handoff', snapshot: restored,
+    });
+    expect(restarted.decide(restored, restarted.sample({...ci(), changes})).status).toBe('rejected');
   });
 });

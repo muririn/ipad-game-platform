@@ -1,0 +1,53 @@
+<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>なくしたページを集める</title><style>
+:root{color-scheme:dark;background:#131e2c;color:#f8efd7;font:1rem/1.65 system-ui,sans-serif}body{margin:0}main{max-width:43rem;margin:auto;padding:max(1rem,env(safe-area-inset-top)) max(1rem,env(safe-area-inset-right)) max(1rem,env(safe-area-inset-bottom)) max(1rem,env(safe-area-inset-left))}h1{font-size:clamp(1.5rem,5vw,2.4rem);margin:.4rem 0}.badge{color:#b4e2d5}.panel{background:#1f3041;border:1px solid #587477;border-radius:1rem;padding:1rem}.actions{display:grid;gap:.6rem;grid-template-columns:repeat(auto-fit,minmax(min(12rem,100%),1fr));margin-top:1rem}button{font:inherit;text-align:left;min-height:48px;cursor:pointer;color:inherit;background:#304954;border:1px solid #86b9ae;border-radius:.55rem;padding:.45rem .7rem;touch-action:manipulation}button:focus-visible,h2:focus-visible{outline:3px solid #ffe282;outline-offset:3px}.note{min-height:1.5em;color:#ffe282}#restart{margin-top:1rem}</style></head><body><main><p class="badge">紙の旅人 · 第一章</p><h1>なくしたページを集める</h1><p id="pages">ページ 0 / 3</p><section class="panel" aria-labelledby="heading"><h2 id="heading" tabindex="-1"></h2><p id="story"></p><p id="feedback" class="note" role="status"></p><div class="actions" id="choices"></div></section><button id="restart" type="button">最初から</button><noscript>遊ぶにはJavaScriptを有効にしてください。</noscript></main><script>
+const sequence=['tea','watch','shoe'];
+function start(){return {scene:'entry',pages:[],keys:[],message:''};}
+function visit(s,action){
+ const t={...s,message:''};const n=action.id;
+ if(n==='go'){t.scene=action.place;return t;}
+ if(n==='collect'){
+   if(!t.pages.includes(t.scene)){t.pages=[...t.pages,t.scene];t.message='なくしたページを拾った。';}else t.message='この場所のページは、もう持っている。';
+ }
+ if(n==='ring'){
+   if(action.symbol!==sequence[t.keys.length]){t.keys=[];t.message='鐘が低く鳴った。入力は最初に戻った。手がかりを確かめよう。';}
+   else {t.keys=[...t.keys,action.symbol];t.message=t.keys.length===3?'鍵穴が開いた。':'澄んだ音がした。あと'+(3-t.keys.length)+'つ。';}
+ }
+ if(n==='door'){if(t.pages.length===3&&t.keys.length===3)t.scene='oz';else t.message='扉には3枚のページと、3つの合図が必要だ。';}
+ return t;
+}
+const places={
+ entry:['ひっくり返った庭','あなたが拾った本には、表紙だけが残っていた。「わたしの明日を探して」と余白が光る。池、お茶会、鐘の塔に、ちぎれた紙の匂いがする。'],
+ pond:['逆さまの池','池の底に時計が浮かぶ。紙のカエルが言った。「最後の合図は、歩くたびに床へお礼をするものだよ。」'],
+ table:['雨宿りのお茶会','空の椅子に、お茶が二杯。帽子の仕立て屋が言う。「お客より先に着くのは湯気さ。わたしたちの合図も同じだよ。」'],
+ tower:['三つの鐘の塔','鐘には、カップ・時計・靴の絵がある。欄干の落書きには「最初と最後のあいだを、針が歩く」と書いてある。'],
+ oz:['次章予告：風の向こうの黄色い道','三枚のページが一枚の地図になった。扉の向こうには黄色い道。遠くで、雲を縫い留めていた風車がはずれる。「地図の最後の駅、星が走るところで待つ」と小さな切符に書かれていた。第二章はオズへ。その先に、銀河鉄道の夜が待っている。']
+};
+const directions={pond:'逆さまの池へ',table:'雨宿りのお茶会へ',tower:'三つの鐘の塔へ'};
+function options(s){
+ const a=[];
+ if(s.scene==='oz')return a;
+ if(s.scene!=='entry'){
+  a.push(['ページを拾う',{id:'collect'}]);
+  if(s.scene==='pond')a.push(['カエルにもう一度たずねる',{id:'go',place:'pond'}]);
+  if(s.scene==='table')a.push(['湯気のことをもう一度聞く',{id:'go',place:'table'}]);
+  if(s.scene==='tower'){
+   if(s.keys.length<3)for(const [label,symbol] of [['時計の鐘','watch'],['カップの鐘','tea'],['靴の鐘','shoe']])a.push([label,{id:'ring',symbol}]);
+   a.push(['扉を開ける',{id:'door'}]);
+  }
+ }
+ for(const place of Object.keys(directions))if(place!==s.scene)a.push([directions[place],{id:'go',place}]);
+ return a;
+}
+if(typeof document!=='undefined'){
+ let state=start();const $=id=>document.getElementById(id);
+ function render(focus){
+  $('heading').textContent=places[state.scene][0];$('story').textContent=places[state.scene][1];
+  $('pages').textContent='ページ '+state.pages.length+' / 3';$('feedback').textContent=state.message;
+  const list=$('choices');const previous=document.activeElement?.textContent;list.replaceChildren();
+  for(const [label,a] of options(state)){const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=()=>{const old=state.scene;state=visit(state,a);render(old!==state.scene?'heading':'choice');};list.append(b);}
+  if(focus==='heading')$('heading').focus();
+  if(focus==='choice')([...list.children].find(b=>b.textContent===previous)??list.querySelector('button'))?.focus();
+ }
+ $('restart').onclick=()=>{state=start();render('heading');};render();
+}
+</script></body></html>

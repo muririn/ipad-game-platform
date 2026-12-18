@@ -46,12 +46,18 @@ export function App({auth}: {auth?: BrowserAuth}) {
     </> : <>
       <p role="status">{state === 'unavailable' ? 'ログインはまだ利用できません。' :
         state === 'pending' ? 'ログインを確認しています…' :
+        state === 'loginExpired' ? 'ログイン操作の期限が切れました。もう一度ログインしてください。' :
+        state === 'loginCancelled' ? 'ログインを取り消しました。' :
+        state === 'loginTimedOut' ? 'ログインの確認に時間がかかっています。もう一度お試しください。' :
         state === 'loginFailed' ? 'ログインを確認できませんでした。もう一度お試しください。' :
         state === 'sessionEnded' ? 'ログインし直して「保存を復元」を押してください。保存結果を確認できなかった進行は、復元できない場合があります。' : '招待されたアカウントでログインしてください。'}</p>
       {auth && <button type="button" disabled={starting || state === 'pending'} onClick={()=>{
         setStarting(true);
         void auth.signIn().then(()=>{setStarting(false);setState(auth.state());});
       }}>ログイン</button>}
+      {auth && ['pending','loginFailed','loginExpired','loginCancelled','loginTimedOut'].includes(state) &&
+        <button type="button" onClick={()=>{auth.returnToShelf();setState(auth.state());}}>カセット棚へ戻る</button>}
+
     </>}
     <div ref={shelf} hidden={playing}>
       <CartridgeShelf playable={Boolean(api)} onLaunch={()=>{restoreFocus.current=true;setOpened(true);setGame('breakout');}}/>

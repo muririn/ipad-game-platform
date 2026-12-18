@@ -47,3 +47,73 @@ it('times out at the API boundary even if transport does not abort',async()=>{
   await result;
   expect(send.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
 });
+
+it('preserves an accepted finish receipt when ranking fails and retries only the ranking read',async()=>{
+  const {api,send}=fixture();
+  send.mockResolvedValueOnce(Response.json({score:300}));
+  send.mockResolvedValueOnce(Response.json({code:'RANKING_UNAVAILABLE'},{status:503}));
+  const board=[{rank:1,displayName:'試験プレイヤー',score:300}];
+  send.mockResolvedValueOnce(Response.json(board));
+  const receipt=await api.finishRun('rank-run',{frames:240,inputs:[]});
+  await expect(api.getRanking()).rejects.toThrow(/^RANKING_UNAVAILABLE$/);
+  expect(receipt).toEqual({score:300});
+  await expect(api.getRanking()).resolves.toEqual(board);
+  expect(send.mock.calls.map(([path,init])=>[path,init?.method])).toEqual([
+    ['/api/runs/rank-run/finish','POST'],
+    ['/api/games/breakout/ranking','GET'],
+    ['/api/games/breakout/ranking','GET'],
+  ]);
+});
+
+it('does not acknowledge a stale revision or other payload on the authenticated endpoint', async () => {
+  const {api,send,invalidate}=fixture();
+  const attempt={serialized:'{"expectedRevision":5,"requestId":"fixture-0001","payload":{"frames":42,"inputs":[1,2]}}'};
+  send.mockResolvedValueOnce(Response.json({revision:5,payload:{frames:42,inputs:[1,2]}}));
+  send.mockResolvedValueOnce(Response.json({revision:6,payload:{frames:42,inputs:[2,1]}}));
+  send.mockResolvedValueOnce(Response.json({revision:6,payload:{inputs:[1,2],frames:42}}));
+  await expect(api.putSave(attempt)).rejects.toThrow(/^INVALID_SAVE_RECEIPT$/);
+  await expect(api.putSave(attempt)).rejects.toThrow(/^INVALID_SAVE_RECEIPT$/);
+  await expect(api.putSave(attempt)).resolves.toMatchObject({revision:6});
+  expect(send.mock.calls.map(([,request])=>request?.body)).toEqual(Array(3).fill(attempt.serialized));
+  expect(invalidate).not.toHaveBeenCalled();
+});
+
+it('keeps the server tie order and does not expose extra identity fields', async () => {
+  const {api,send}=fixture();
+  send.mockResolvedValueOnce(Response.json([
+    {rank:1,displayName:'先に確定',score:800,owner:'private-id-1',savedAt:1},
+    {rank:2,displayName:'後に確定',score:800,owner:'private-id-2',savedAt:2},
+    {rank:3,displayName:'次の記録',score:700},
+  ]));
+  await expect(api.getRanking()).resolves.toEqual([
+    {rank:1,displayName:'先に確定',score:800},
+    {rank:2,displayName:'後に確定',score:800},
+    {rank:3,displayName:'次の記録',score:700},
+  ]);
+});
+
+it('rejects inconsistent rank or score order instead of silently reordering', async () => {
+  const {api,send}=fixture();
+  send.mockResolvedValueOnce(Response.json([{rank:1,displayName:'A',score:200},{rank:2,displayName:'B',score:300}]));
+  await expect(api.getRanking()).rejects.toThrow(/^API_UNAVAILABLE$/);
+  send.mockResolvedValueOnce(Response.json([{rank:1,displayName:'A',score:300},{rank:1,displayName:'B',score:300}]));
+  await expect(api.getRanking()).rejects.toThrow(/^API_UNAVAILABLE$/);
+});
+
+it('keeps timeout retries on the same finish run and relays expiry without a ranking mutation', async () => {
+  const {api,send}=fixture();
+  const play={frames:240,inputs:[]};
+  send.mockRejectedValueOnce(new Error('unknown transport response'));
+  await expect(api.finishRun('same-run',play)).rejects.toThrow(/^API_UNAVAILABLE$/);
+  send.mockResolvedValueOnce(Response.json({score:800}));
+  await expect(api.finishRun('same-run',play)).resolves.toEqual({score:800});
+  expect(send.mock.calls[1]?.[0]).toBe(send.mock.calls[0]?.[0]);
+  expect(send.mock.calls[1]?.[1]?.body).toBe(send.mock.calls[0]?.[1]?.body);
+  send.mockResolvedValueOnce(Response.json({code:'RUN_EXPIRED'},{status:410}));
+  await expect(api.finishRun('expired-run',play)).rejects.toThrow(/^RUN_EXPIRED$/);
+  expect(send.mock.calls.map(([path,init])=>[path,init?.method])).toEqual([
+    ['/api/runs/same-run/finish','POST'],
+    ['/api/runs/same-run/finish','POST'],
+    ['/api/runs/expired-run/finish','POST'],
+  ]);
+});

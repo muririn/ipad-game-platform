@@ -6,7 +6,7 @@
 *{box-sizing:border-box}body{margin:0}main{width:min(100%,54rem);margin:auto;padding:clamp(.9rem,3vw,2rem)}
 h1{font-size:clamp(1.5rem,5vw,2.8rem);margin:.15rem 0}p{line-height:1.55}.kicker{color:#ffc479;font-size:.85rem;letter-spacing:.14em}
 .room{background:radial-gradient(ellipse at 50% 0,#494667,#23263e 66%);border:2px solid #81759b;border-radius:1.1rem;padding:1rem}
-.map{display:block;width:100%;max-height:13rem;margin:0 0 .75rem}.glow{filter:drop-shadow(0 0 4px currentColor)}.map text{fill:#fae7c9;font-size:11px}
+.map{display:block;width:100%;max-height:13rem;margin:0 0 .75rem}.map [data-action]{cursor:pointer;touch-action:manipulation}.map .glow,.map text{pointer-events:none}.glow{filter:drop-shadow(0 0 4px currentColor)}.map text{fill:#fae7c9;font-size:11px}
 .room h2,.controls h2{font-size:1.05rem;margin:.2rem 0 .6rem}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));gap:.6rem}
 button{min-height:48px;padding:.6rem .85rem;border:2px solid #a797bd;border-radius:.7rem;color:inherit;background:#27253b;font:inherit;font-weight:650;text-align:left;touch-action:manipulation}
 button:focus-visible{outline:3px solid #ffdc7d;outline-offset:2px}button:active{background:#4b4461}button:disabled{opacity:.55}
@@ -21,16 +21,16 @@ body.cleared .room{border-color:#96e3a1}small{color:#dfd0ea}
 <svg class="map" viewBox="0 0 380 160" role="img" aria-label="カセット棚と二枚の鏡がある薄暗い店内。奥に北の出口。">
 <rect x="2" y="2" width="376" height="156" rx="12" fill="#191c32" stroke="#887fa1"/>
 <path d="M3 126h374m-328 31 64-30m218 30-64-30" fill="none" stroke="#5a5277" stroke-width="2"/>
-<rect x="162" y="20" width="56" height="106" rx="2" fill="#3b3655" stroke="#d8a580" stroke-width="3"/>
+<rect data-action="exit" x="162" y="20" width="56" height="106" rx="2" fill="#3b3655" stroke="#d8a580" stroke-width="3"/>
 <text x="190" y="15" text-anchor="middle">北の出口</text><circle cx="205" cy="80" r="4" fill="#eab57a"/>
 <path d="M31 103V44h100v59M31 72h100m-100 31h100" fill="none" stroke="#9f7b9f" stroke-width="4"/>
-<path d="M40 66V51h23v15m10 0V51h23v15m10 0V51h16v15" fill="#dd8c82" stroke="#fac892"/>
-<rect x="267" y="86" width="77" height="25" rx="4" fill="#574767" stroke="#e6b592"/>
-<circle cx="305" cy="87" r="8" fill="#26203b" stroke="#dbc8ff" stroke-width="3"/>
+<rect x="103" y="47" width="20" height="23" fill="transparent" data-action="star"/><path pointer-events="none" d="M40 66V51h23v15m10 0V51h23v15m10 0V51h16v15" fill="#dd8c82" stroke="#fac892"/>
+<rect data-action="lamp" x="267" y="86" width="77" height="25" rx="4" fill="#574767" stroke="#e6b592"/>
+<circle data-action="lamp" cx="305" cy="87" r="8" fill="#26203b" stroke="#dbc8ff" stroke-width="3"/>
 <path id="red-beam" class="glow" stroke="#ff9f9d" color="#ff9f9d" stroke-width="3" fill="none"/>
 <path id="blue-beam" class="glow" stroke="#91defc" color="#91defc" stroke-width="3" fill="none"/>
 <path id="projection" class="glow" stroke="#ffe4a0" color="#ffe4a0" stroke-width="5" fill="none" opacity="0" d="M305 87 209 105"/>
-<circle cx="100" cy="126" r="8" fill="#a94062" stroke="#ffc2a4"/><circle cx="220" cy="126" r="8" fill="#48719a" stroke="#aee2ff"/>
+<circle data-action="red" cx="100" cy="126" r="15" fill="#a94062" stroke="#ffc2a4"/><circle data-action="blue" cx="220" cy="126" r="15" fill="#48719a" stroke="#aee2ff"/>
 <text id="star-mark" x="115" y="64" fill="#ffed8a" opacity="0">★</text>
 <text id="exit-mark" x="205" y="109" fill="#ffed8a" opacity="0">★</text>
 </svg><h2>北の壁</h2><button id="exit" data-action="exit">🚪 北の出口</button>

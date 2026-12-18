@@ -20,7 +20,7 @@ type Dependencies = {
   send: typeof fetch;
   now?: () => number;
 };
-type Problem = 'CONFIG' | 'FLOW' | 'CANCELLED' | 'TIMEOUT' | 'REJECTED' | 'UNAVAILABLE';
+type Problem = 'CONFIG' | 'FLOW' | 'EXPIRED' | 'CANCELLED' | 'TIMEOUT' | 'REJECTED' | 'UNAVAILABLE';
 export class SignInError extends Error {
   constructor(readonly code: Problem) { super(code); }
 }
@@ -104,13 +104,18 @@ export function createPkceClient(config: Options, deps: Dependencies) {
       const value = q.get('code');
       const age = clock() - flow.started;
       if (!validSecret(flow.state) || !validSecret(flow.verifier) || !validSecret(flow.nonce) ||
-          !Number.isSafeInteger(flow.started) || age < 0 || age >= 300_000 ||
+          !Number.isSafeInteger(flow.started) || age < 0 ||
           url.origin !== callback.origin || url.pathname !== callback.pathname ||
-          url.username || url.password || url.hash || q.has('error') ||
-          q.getAll('state').length !== 1 || q.get('state') !== flow.state ||
-          q.getAll('code').length !== 1 || !value || value.length > 2048 || /\s/.test(value)) return fail('FLOW');
+          url.username || url.password || url.hash ||
+          q.getAll('state').length !== 1 || q.get('state') !== flow.state) return fail('FLOW');
+      if (age >= 300_000) return fail('EXPIRED');
+      if (q.getAll('error').length === 1 && q.get('error') === 'access_denied' && !q.has('code')) return fail('CANCELLED');
+      if (q.has('error') || q.getAll('code').length !== 1 || !value || value.length > 2048 || /\s/.test(value)) return fail('FLOW');
       code = value;
-    } catch { return fail('FLOW'); }
+    } catch (error) {
+      if (error instanceof SignInError) throw error;
+      return fail('FLOW');
+    }
 
     const op = new AbortController();
     pending = op;

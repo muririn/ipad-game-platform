@@ -107,6 +107,7 @@ export async function synchronize({n, read, graphql, dryRun}) {
     if (matches.length !== 1) throw new Error('Missing or ambiguous Status option');
     return [name, matches[0].id];
   }));
+  if (new Set(Object.values(options)).size !== statuses.length) throw new Error('Ambiguous Status option IDs');
   if (dryRun) return {desired, changed: false};
 
   // GitHub returns the existing item when its content is already in this project.
@@ -161,7 +162,9 @@ async function main() {
   }
   if (!n || String(n) !== env.BOARD_ISSUE) throw new Error('Validated issue not confirmed');
   if (!env.PROJECT_BOARD_TOKEN) {
-    process.stdout.write('::notice::Project automation inactive: PROJECT_BOARD_TOKEN is not configured.\n');
+    const summary = 'Project board: not applied (PROJECT_BOARD_TOKEN is not configured).';
+    process.stdout.write(`::notice::${summary}\n`);
+    if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `${summary}\n`);
     return;
   }
   const graphql = async (query, variables) => {
