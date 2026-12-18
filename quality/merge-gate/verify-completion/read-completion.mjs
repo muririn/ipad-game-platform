@@ -189,10 +189,10 @@ async function evaluateImpl(trigger, runnerCommit, client, receiptVerified) {
   requireFact(raw?.encoding==='base64' && typeof raw.content==='string' && raw.sha===workflowBlob && raw.size<=logLimit);
   const digest=await globalThis.crypto.subtle.digest('SHA-256',Buffer.from(raw.content,'base64'));
   const fingerprint=Buffer.from(digest).toString('hex');
+  const latest=latestExactVerify(await json(repo+'/actions/workflows/456588732/runs?event=pull_request&head_sha='+run.head_sha+'&per_page=100'),run);
   const reread=await json(repo+'/git/ref/heads/main'), prNow=await json(repo+'/pulls/'+receipt.pr);
   requireFact(reread?.ref==='refs/heads/main' && reread.object?.sha===runnerCommit &&
     prNow.head?.sha===pr.head?.sha && prNow.base?.sha===pr.base?.sha && prNow.merge_commit_sha===pr.merge_commit_sha);
-  const latest=latestExactVerify(await json(repo+'/actions/workflows/456588732/runs?event=pull_request&head_sha='+run.head_sha+'&per_page=100'),run);
   return decideVerifyCompletion({trigger,run,pr:prNow,main:runnerCommit,testedCommit,jobs,receipt,
     latest:{complete:true,id:latest.id,attempt:latest.run_attempt},
     changeSet:{complete:true,base:runnerCommit,head:run.head_sha,files},
