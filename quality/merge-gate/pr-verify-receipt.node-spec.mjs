@@ -81,6 +81,7 @@ test('a main advance does not replace the actual tested base',()=>{
 });
 
 test('Verify runs on readiness while draft and unrelated events cannot issue a binding',()=>{
+ assert.match(yaml, /run: node --test quality\/merge-gate\/pr-verify-receipt\.node-spec\.mjs/);
  const trigger=yaml.split('\n  pull_request:\n')[1]?.split('\n  push:\n')[0];
  assert.match(trigger,/branches: \[main\]/);
  const events=trigger.match(/types: \[([^\]]+)\]/)?.[1].split(', ');

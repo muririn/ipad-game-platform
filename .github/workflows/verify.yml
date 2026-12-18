@@ -27,6 +27,8 @@ jobs:
         run: npm run typecheck
       - name: Unit tests
         run: npm test
+      - name: Verify merge receipt contract offline
+        run: node --test quality/merge-gate/pr-verify-receipt.node-spec.mjs
       - name: Build
         run: npm run build
       - name: Verify developer bootstrap template
