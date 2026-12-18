@@ -31,6 +31,7 @@ case "$1 $2" in
     case "$4" in
       ap-northeast-1) echo '{"EventDataStores":[{}]}';;
       ap-southeast-2)
+        if [[ "$FAIL_SECOND" = 2 ]]; then echo '{"EventDataStores":[],"NextToken":"PRIVATE_CURSOR"}'; exit 0; fi
         if [[ "$FAIL_SECOND" = 1 ]]; then echo 'private fixture provider error' >&2; exit 33; fi
         echo '{"EventDataStores":[{},{}]}';;
       *) exit 62;;
@@ -55,7 +56,7 @@ function execute(failSecond, seed = 'absent') {
       timeout: 5000,
       env: {
         PATH: dir + ':/usr/bin:/bin', HOME: dir, TMPDIR: dir, LC_ALL: 'C',
-        SEED_OFFLINE_FIXTURE: 'synthetic-seed-test-v1', EXPECTED_ACCOUNT: '111111111111', CALLS: calls, OPERATIONS: operations, SEED: seed, FAIL_SECOND: failSecond ? '1' : '0',
+        SEED_OFFLINE_FIXTURE: 'synthetic-seed-test-v1', EXPECTED_ACCOUNT: '111111111111', CALLS: calls, OPERATIONS: operations, SEED: seed, FAIL_SECOND: failSecond === 'incomplete' ? '2' : failSecond ? '1' : '0',
       },
     });
     if (result.error) throw result.error;
@@ -114,4 +115,13 @@ it.skipIf(process.platform !== 'linux')('cannot run the shell fixture outside it
   expect(result.status).toBe(64);
   expect(result.stdout).toBe('');
   expect(result.stderr).toBe('');
+});
+
+it.skipIf(process.platform !== 'linux')('holds on an exit-zero Lake response with an unresolved page cursor', () => {
+  const result = execute('incomplete');
+  expect(result.status).toBe(1);
+  expect(result.regions).toEqual(['ap-northeast-1', 'ap-southeast-2']);
+  expect(result.stderr).toContain('CloudTrail Lake inventory inconclusive (HOLD)');
+  expect(result.stderr).not.toContain('PRIVATE_CURSOR');
+  expect(result.stdout).not.toContain('enabled-region event data stores:');
 });
