@@ -8,8 +8,8 @@ import base64,json,re
 d=Path(__file__).resolve().parent
 V46='6c3bcd5d39a0e23e0a710d2f58e7ae8cf0d2f43a398dc6606861ecb06d85edfa'
 STATION = '8a65d419dc5e28788bafbf0dc75012caa7b7bf1b8aeccd57d5c306b64f113c23'
-RECOVERY = '30d818a792eea842b6bee94e10dd905b330c030840cd5622a7d249380415e570'
-OVERLAY = '882da824e0424a57a88241b999378b406226a4dc967115a708079d044d3603c0'
+RECOVERY = '57b2ad24011328bc16516a40da0349e22119c2d37c7299d211c85830ec146239'
+OVERLAY = '23539439677d9057a89a1bc01b2e53222b9a113d954414f55d1ddc51384abec3'
 
 def pin(actual,expected,description):
     if sha256(actual).hexdigest()!=expected:
@@ -53,11 +53,11 @@ def recover(s,g):
     js=swap(js,"\naddEventListener('resize',resize);resize();","listen(window,'resize',resize);const watcher=new ResizeObserver(resize);watcher.observe(host);resize();")
     js=swap(js,"\naddEventListener('keydown',","listen(window,'keydown',")
     js=swap(js,"\naddEventListener('keyup',e=>pressed.delete(e.key));addEventListener('blur',clear);document.addEventListener('visibilitychange',clear);","listen(window,'keyup',e=>pressed.delete(e.key));listen(window,'blur',clear);listen(document,'visibilitychange',clear);")
-    js=swap(js," render(now);requestAnimationFrame(tick);"," render(now);if(ctx&&W>0&&H>0&&++draws===2)ready();if(!life.signal.aborted)frameId=requestAnimationFrame(tick);")
+    js=swap(js," render(now);requestAnimationFrame(tick);"," try{render(now);}catch(error){if(draws<2)throw error;failed();return;}if(ctx&&W>0&&H>0&&++draws===2)ready();if(!life.signal.aborted)frameId=requestAnimationFrame(tick);")
     js=swap(js,"if(ctx)requestAnimationFrame(tick);","if(ctx)frameId=requestAnimationFrame(tick);")
     newjs="""(function(){
 'use strict';
-window.mountStation192=(host,ready)=>{
+window.mountStation192=(host,ready,failed)=>{
  const shadow=host.attachShadow({mode:'open'}), child=document.getElementById('station-shadow-asset');
  shadow.append(child.content.cloneNode(true));
  const yuiAssets="""+json.dumps(portraits(),separators=(",",":"))+""";
