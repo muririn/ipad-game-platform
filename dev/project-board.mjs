@@ -107,6 +107,7 @@ export async function synchronize({n, read, graphql, dryRun}) {
     if (matches.length !== 1) throw new Error('Missing or ambiguous Status option');
     return [name, matches[0].id];
   }));
+  if (new Set(Object.values(options)).size !== statuses.length) throw new Error('Ambiguous Status option IDs');
   if (dryRun) return {desired, changed: false};
 
   // GitHub returns the existing item when its content is already in this project.

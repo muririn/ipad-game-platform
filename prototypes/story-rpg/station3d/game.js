@@ -1,0 +1,175 @@
+'use strict';
+const el=id=>document.getElementById(id);
+const canvas=el('world'), ctx=canvas.getContext('2d',{alpha:false}), pad=el('pad'), nub=el('nub');
+const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
+if(!ctx){el('begin').disabled=true;el('quest').hidden=false;el('quest').textContent='この端末では3D試遊を描画できません。';}
+const P={x:0,z:5,face:0}, Y={x:0,z:.5}, S={x:3,z:-1.55};let state='title',step=0,moving=0,last=0,block=0;
+const v=(x,y,z)=>[x,y,z],add=(a,b)=>a.map((n,i)=>n+b[i]),sub=(a,b)=>a.map((n,i)=>n-b[i]),mul=(a,s)=>a.map(n=>n*s),dot=(a,b)=>a.reduce((n,x,i)=>n+x*b[i],0),unit=a=>mul(a,1/(Math.hypot(...a)||1)),cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+const fixed=[];let mesh=fixed;
+const light=unit(v(-2,5,3));
+const shades=new Map();
+function shaded(color,vertices){
+ const n=cross(sub(vertices[1],vertices[0]),sub(vertices[2],vertices[0]));
+ const h=Math.round(15*(.72+.28*Math.abs(dot(unit(n),light))))/15,key=color+h;
+ if(!shades.has(key)){const k=parseInt(color.slice(1),16);shades.set(key,'rgb('+[(k>>16)&255,(k>>8)&255,k&255].map(v=>Math.round(v*h)).join(',')+')');}
+ return shades.get(key);
+}
+function poly(points,c,bias=0){mesh.push({points,c:shaded(c,points),bias});}
+function box(x,y,z,w,h,d,c){
+ const a=x-w/2,b=x+w/2,f=z-d/2,g=z+d/2,t=y+h;
+ const q=[[a,y,f],[b,y,f],[b,t,f],[a,t,f],[a,y,g],[b,y,g],[b,t,g],[a,t,g]];
+ for(const i of [[0,1,2,3],[4,7,6,5],[0,3,7,4],[1,5,6,2],[3,2,6,7]]) poly(i.map(k=>q[k]),c);
+}
+function roof(x,y,z,w,d,h,color){
+ const a=x-w/2,b=x+w/2,f=z-d/2,g=z+d/2;
+ poly([[a,y,f],[x,y+h,f],[x,y+h,g],[a,y,g]],color);
+ poly([[b,y,f],[b,y,g],[x,y+h,g],[x,y+h,f]],color);
+ poly([[a,y,g],[x,y+h,g],[b,y,g]],'#9b6471');
+ poly([[a,y,f],[b,y,f],[x,y+h,f]],'#8f6778');
+}
+function slab(x,z,w,d,y,c){poly([[x-w/2,y,z-d/2],[x+w/2,y,z-d/2],[x+w/2,y,z+d/2],[x-w/2,y,z+d/2]],c, .005);}
+const obstacles=[[-2.8,-2.65,3.4,2.5],[3,-2.05,2.45,.52],[4.95,-4.8,2.9,1.7]];
+for(let x=-10;x<=10;x++)for(let z=-12;z<=9;z++){
+ const station=z>=-5&&z<=7&&Math.abs(x)<=6;
+ const colors=station?['#b6b2a7','#a3a9aa']:z<-6?['#6c8d76','#64836f']:['#5b847d','#567c75'];
+ slab(x,z,1.008,1.008,-.03,colors[(x+z)&1]);
+ if(station&&((x+z)&1)&&Math.abs(x)%2===0)slab(x,z,1.005,.029,.001,'#899b9a');
+}
+for(let z=-10;z<9;z++){
+ slab(0,z,.72,1.008,.005,'#d8bb92');
+ slab(5.82,z,.74,1.01,.008,'#344757');
+ slab(5.82,z,.40,1.008,.011,'#f8d172');
+ slab(5.82,z,.22,.076,.015,'#87602d');
+ for(const x of [7.15,8.05])slab(x,z,.11,1.02,.015,'#d3b2a9');
+ slab(7.6,z,1.50,.22,.005,'#655568');
+}
+for(const [x,z] of [[0,4.1],[0,2.7],[0,1.3]]){
+ poly([[x-.20,.02,z+.12],[x,.02,z-.18],[x+.20,.02,z+.12]],'#724e48',.026);
+}
+// Far landmarks stay within the backdrop; collision and walk bounds do not change.
+for(const [x,z,scale] of [[-4.5,-10,1],[.9,-11,.85],[4.3,-10,.72],[8.5,-9,.82]]){
+ box(x,0,z,1.8*scale,1.25*scale,1.50*scale,'#72939b');
+ roof(x,1.25*scale,z,2.2*scale,1.70*scale,.75*scale,'#587b87');
+}
+box(-2.8,0,-2.65,3.4,2.5,2.5,'#e8c79c');roof(-2.8,2.5,-2.65,3.8,2.95,.86,'#80516f');
+box(-2.8,.04,-1.39,.8,1.76,.055,'#716075');
+for(const x of [-3.8,-1.8]){box(x,1.08,-1.37,.68,.67,.06,'#78596d');box(x,1.16,-1.32,.54,.51,.035,'#f4c17c');}
+for(const x of [-4.1,-1.55])box(x,0,-.55,.12,2.15,.13,'#725b71');
+box(-2.8,2.13,-.73,3.43,.13,1.1,'#997084');
+box(3,.51,-2.06,2.34,.15,.52,'#b58068');box(3,.69,-2.30,2.34,.34,.12,'#9c6e65');
+for(const x of [2.05,3.95])box(x,0,-2.06,.14,.54,.2,'#54475f');
+box(3,.67,-2.02,.65,.05,.4,'#82a59b');
+box(4.95,0,-4.8,2.9,1.57,1.7,'#97aba0');roof(4.95,1.57,-4.8,3.1,1.9,.55,'#625c78');box(4.95,.21,-3.93,1.12,1.03,.05,'#745b70');
+for(const [x,z] of [[-5.2,3.7],[4.7,2.5],[-5.25,-3.3],[4.6,-.3]]){
+ box(x,0,z,.1,1.85,.11,'#65576c');box(x,1.76,z,.29,.34,.29,'#f9c97d');roof(x,2.10,z,.35,.35,.13,'#72586c');
+}
+for(const [x,z] of [[-7,-4],[-8,4],[-6,-8],[2,-8],[6,-8],[-7,-1]]){box(x,0,z,.23,1.4,.25,'#715866');box(x,1.14,z,1.04,1.25,1.14,'#688f86');box(x,1.85,z,.68,1.02,.7,'#78a095');}
+function person(x,z,kind,face,walk){
+ const y=walk&&!reduced?.035*Math.sin(walk):0;
+ const hero=kind==='hero',hair=hero?'#4d435b':'#536d99',cloth=hero?'#7195a7':'#e7aa70';
+ box(x-.14,y,z,.2,.38,.2,'#35475d');box(x+.14,y,z,.2,.38,.2,'#35475d');
+ box(x,y+.31,z,.54,.58,.37,cloth);box(x-.32,y+.44,z,.18,.35,.25,cloth);box(x+.32,y+.44,z,.18,.35,.25,cloth);
+ box(x,y+.84,z,.52,.48,.49,'#efbd92');box(x,y+1.22,z,.58,.22,.54,hair);
+ box(x-.243,y+1.01,z,.085,.22,.50,hair);box(x+.243,y+1.01,z,.085,.22,.50,hair);
+ const front=Math.sign(face)||1;
+ for(const i of [-1,1])box(x+i*.12,y+1.06,z+front*.247,.055,.05,.037,'#4c425a');
+ if(!hero){box(x+.198,y+1.19,z+.254,.106,.085,.055,'#ffd774');box(x,y+.80,z+.19,.48,.095,.07,'#fff0c7');}
+ else {box(x,y+.63,z+front*.20,.28,.084,.045,'#bcb285');}
+}
+let W=0,H=0,ratio=1;
+function resize(){
+ ratio=Math.min(devicePixelRatio||1,1.65);W=canvas.clientWidth;H=canvas.clientHeight;
+ canvas.width=Math.round(W*ratio);canvas.height=Math.round(H*ratio);
+ if(ctx)ctx.setTransform(ratio,0,0,ratio,0,0);
+}
+addEventListener('resize',resize);resize();
+function render(now){
+ if(!ctx||!W||!H)return;
+ const sky=ctx.createLinearGradient(0,0,0,H);sky.addColorStop(0,'#446f91');sky.addColorStop(.68,'#e6bbb1');sky.addColorStop(1,'#9aadc0');ctx.fillStyle=sky;ctx.fillRect(0,0,W,H);
+ const target=v(P.x,.25,P.z-.78),cam=add(target,v(3.15,4.45,7.45)),f=unit(sub(target,cam)),r=unit(cross(f,v(0,1,0))),u=cross(r,f),lens=Math.min(W*.96,H*.83);
+ const tr=a=>{const p=sub(a,cam);return [dot(p,r),dot(p,u),dot(p,f)]};
+ const project=a=>[W*.5+lens*a[0]/a[2],H*.46-lens*a[1]/a[2]];
+ const nearClip=(source)=>{const dst=[];for(let i=0;i<source.length;i++){const a=source[i],b=source[(i+1)%source.length];if(a[2]>.20)dst.push(a);if((a[2]>.20)!==(b[2]>.20)){const s=(.20-a[2])/(b[2]-a[2]);dst.push(add(a,mul(sub(b,a),s)));}}return dst;};
+ const all=fixed.slice();mesh=all;person(Y.x,Y.z,'yui',1,0);person(P.x,P.z,'hero',P.face,moving);mesh=fixed;
+ const polygons=[];
+ for(const a of all){const q=nearClip(a.points.map(tr));if(q.length<3)continue;const xy=q.map(project);
+  if(xy.every(p=>p[0]<0)||xy.every(p=>p[0]>W)||xy.every(p=>p[1]<0)||xy.every(p=>p[1]>H))continue;
+  polygons.push([q.reduce((sum,n)=>sum+n[2],0)/q.length-a.bias,xy,a.c]);}
+ polygons.sort((a,b)=>b[0]-a[0]);
+ for(const [,q,color] of polygons){ctx.beginPath();ctx.moveTo(...q[0]);for(const v of q.slice(1))ctx.lineTo(...v);ctx.closePath();ctx.fillStyle=color;ctx.fill();}
+ if(state==='play'){
+  for(const [name,x,y,z,color] of [['灯りの駅',-2.8,2.40,-.10,'#3c2946'],['1番のりば',5.4,1.16,-1.35,'#263f59']]){
+   const anchor=tr([x,y,z]);if(anchor[2]<.2)continue;
+   const [sx,sy]=project(anchor);
+   if(sx<35||sx>W-35||sy<35||sy>H-100)continue;
+   const px=Math.max(12,Math.min(16,18-anchor[2]*.52));
+   ctx.font='bold '+px+'px system-ui';ctx.textAlign='center';
+   const width=Math.ceil(ctx.measureText(name).width)+10;
+   ctx.fillStyle=color;ctx.fillRect(sx-width/2,sy-px-2,width,px+7);
+   ctx.fillStyle='#fff3da';ctx.fillText(name,sx,sy);
+  }
+ }
+ const label=tr([Y.x,1.85,Y.z]);if(label[2]>.2&&state==='play'){
+ const [x,y]=project(label);ctx.font='bold 13px system-ui';ctx.textAlign='center';ctx.fillStyle='#283449';ctx.fillRect(x-20,y-15,40,19);ctx.fillStyle='#fff0cc';ctx.fillText('ユイ',x,y);}
+}
+const clamp=(x,a,b)=>Math.max(a,Math.min(b,x)),dist=q=>Math.hypot(P.x-q.x,P.z-q.z);
+const pressed=new Set();let drag=null,axis=[0,0];
+function setAxis(e){const b=pad.getBoundingClientRect(),dx=e.clientX-b.left-b.width/2,dy=e.clientY-b.top-b.height/2,n=Math.max(Math.hypot(dx,dy),b.width*.29);axis=[dx/n,dy/n];nub.style.setProperty('--jx',axis[0]*b.width*.24+'px');nub.style.setProperty('--jy',axis[1]*b.height*.24+'px');}
+function clear(){drag=null;axis=[0,0];pressed.clear();nub.style.setProperty('--jx','0px');nub.style.setProperty('--jy','0px');}
+pad.onpointerdown=e=>{if(state!=='play'||drag!==null)return;drag=e.pointerId;pad.setPointerCapture?.(drag);setAxis(e);};
+pad.onpointermove=e=>{if(e.pointerId===drag)setAxis(e);};
+pad.onpointerup=pad.onpointercancel=pad.onlostpointercapture=e=>{if(e.pointerId===drag)clear();};
+const navKeys=new Set(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','w','a','s','d']);
+addEventListener('keydown',e=>{if(state==='play'&&navKeys.has(e.key)){pressed.add(e.key);e.preventDefault();}if(state==='play'&&!e.repeat&&e.key==='e')interact();if(e.key==='Escape'&&state==='modal')close();});
+addEventListener('keyup',e=>pressed.delete(e.key));addEventListener('blur',clear);document.addEventListener('visibilitychange',clear);
+function free(x,z){return x>=-6.1&&x<=6.1&&z>=-6.7&&z<=7.15&&Math.hypot(x-Y.x,z-Y.z)>=.62&&!obstacles.some(([a,b,w,d])=>Math.abs(x-a)<w/2+.23&&Math.abs(z-b)<d/2+.23);}
+function near(){if(step===1&&dist(S)<1.53)return 'bench';if(dist(Y)<1.52)return 'yui';return '';}
+function goal(){return ['駅舎の前にいるユイに近づく','空席のベンチを調べる','ユイに空席のことを話す','試遊クリア。駅を自由に歩けます。'][step];}
+function hud(){
+ const playing=state==='play', n=near(),who=n==='bench'?'空席のベンチ':n==='yui'?'ユイ':'';
+ for(const k of ['menu','act','pad','quest','near'])el(k).hidden=!playing;
+ if(el('quest').textContent!==goal())el('quest').textContent=goal();
+ const hint=who?'近く：'+who:'目的の近くで操作できます';
+ if(el('near').textContent!==hint)el('near').textContent=hint;
+ el('act').disabled=!n;
+ el('act').textContent=n==='bench'?'しらべる':'はなす';
+}
+function tick(now){
+ const dt=Math.min(.037,(now-last)/1000||0);last=now;
+ if(state==='play'){
+ const x=axis[0]+Number(pressed.has('ArrowRight')||pressed.has('d'))-Number(pressed.has('ArrowLeft')||pressed.has('a'));
+ const z=axis[1]+Number(pressed.has('ArrowDown')||pressed.has('s'))-Number(pressed.has('ArrowUp')||pressed.has('w'));
+ if(Math.hypot(x,z)>.11){const speed=2.85*dt/Math.max(1,Math.hypot(x,z)),nx=P.x+x*speed,nz=P.z+z*speed;
+ if(free(nx,P.z))P.x=nx;else block++;if(free(P.x,nz))P.z=nz;else block++;
+ if(Math.abs(z)>.2)P.face=Math.sign(z);moving=(moving||1)+dt*13;}else moving=0;
+ hud();
+ }
+ render(now);requestAnimationFrame(tick);
+}
+let primaryAction=null,secondaryAction=null,returnFocus=null;
+function panel({label,title,copy,portrait=false,primary='閉じる',secondary='',confirm=close,back=close}){
+ returnFocus=state==='play'?document.activeElement:returnFocus;state='modal';clear();hud();el('modal').hidden=false;
+ el('modal-label').textContent=label;el('modal-title').textContent=title;el('modal-copy').textContent=copy;
+ el('portrait').hidden=!portrait;el('modal-primary').textContent=primary;el('modal-secondary').textContent=secondary;el('modal-secondary').hidden=!secondary;
+ primaryAction=confirm;secondaryAction=back;el('modal-primary').focus();
+}
+function close(){el('modal').hidden=true;state='play';clear();hud();const target=returnFocus&&document.contains(returnFocus)&&!returnFocus.hidden&&!returnFocus.disabled?returnFocus:el('pad');target.focus({preventScroll:true});}
+function talk(copy){panel({label:'駅舎の前',title:'ユイ',copy,portrait:true});}
+function interact(){
+ if(state!=='play')return;
+ const at=near();
+ if(at==='yui'){
+ if(step===0){step=1;talk('来てくれたんだ。ねえ、窓の向こうにひとつだけ乾いた席がある。あれ、誰の席だと思う？');}
+ else if(step===2){step=3;talk('誰の名前も書いてないね。じゃあ、次にここへ来た人のために、空けておこう。');}
+ else talk('黄色い窓のそばで待ってるね。空いたベンチは、あっち。');
+ }else if(at==='bench'&&step===1){
+ step=2;panel({label:'旧ホームのベンチ',title:'濡れていない席',copy:'座布団の下の券は、まだ誰の名前も書かれていない。ユイに話してみよう。'});
+ }
+}
+function menu(){panel({label:'試遊メニュー',title:'持ちもの・装備',copy:(step>=2?'持ちもの：名前のない切符。':'持ちもの：なし。')+' 装備：旅のコート。 本編のセーブとは別です。',primary:'駅へ戻る',secondary:'試遊を終了',back:()=>panel({label:'確認',title:'タイトルへ戻りますか？',copy:'この試遊の進行だけリセットします。本編のセーブには触れません。',primary:'タイトルへ戻る',secondary:'続ける',confirm:title,back:close})});}
+function title(){state='title';clear();step=0;P.x=0;P.z=5;P.face=0;el('modal').hidden=true;el('start').hidden=false;hud();el('begin').focus();}
+el('begin').onclick=()=>{state='play';el('start').hidden=true;hud();el('pad').focus({preventScroll:true});};
+el('act').onclick=interact;el('menu').onclick=menu;
+el('modal-primary').onclick=()=>primaryAction?.();el('modal-secondary').onclick=()=>secondaryAction?.();
+el('modal').addEventListener('keydown',e=>{if(e.key==='Tab'){e.preventDefault();const a=el('modal-primary'),b=el('modal-secondary');(!b.hidden&&document.activeElement===a?b:a).focus();}});
+if(ctx)requestAnimationFrame(tick);
