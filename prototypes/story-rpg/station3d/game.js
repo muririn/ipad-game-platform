@@ -30,7 +30,7 @@ function roof(x,y,z,w,d,h,color){
  poly([[a,y,f],[b,y,f],[x,y+h,f]],'#8f6778');
 }
 function slab(x,z,w,d,y,c){poly([[x-w/2,y,z-d/2],[x+w/2,y,z-d/2],[x+w/2,y,z+d/2],[x-w/2,y,z+d/2]],c, .005);}
-const obstacles=[[-2.8,-2.65,3.4,2.5],[3,-2.05,2.45,.52],[4.95,-4.8,2.9,1.7]];
+const obstacles=[[-2.8,-2.65,3.4,2.5],[3,-2.05,2.45,.52],[3.55,-4.8,.10,1.7],[6.35,-4.8,.10,1.7],[4.95,-5.6,2.9,.10],[3.85,-3.98,.7,.10],[6.05,-3.98,.7,.10]];
 for(let x=-10;x<=10;x++)for(let z=-12;z<=9;z++){
  const station=z>=-5&&z<=7&&Math.abs(x)<=6;
  const colors=station?['#b6b2a7','#a3a9aa']:z<-6?['#6c8d76','#64836f']:['#5b847d','#567c75'];
@@ -61,7 +61,18 @@ box(-2.8,2.13,-.73,3.43,.13,1.1,'#997084');
 box(3,.51,-2.06,2.34,.15,.52,'#b58068');box(3,.69,-2.30,2.34,.34,.12,'#9c6e65');
 for(const x of [2.05,3.95])box(x,0,-2.06,.14,.54,.2,'#54475f');
 box(3,.67,-2.02,.65,.05,.4,'#82a59b');
-box(4.95,0,-4.8,2.9,1.57,1.7,'#97aba0');roof(4.95,1.57,-4.8,3.1,1.9,.55,'#625c78');box(4.95,.21,-3.93,1.12,1.03,.05,'#745b70');
+// An actual opening paired with the wall collision bounds above.
+const stationForegroundStart=fixed.length;
+for(const x of [3.85,6.05])box(x,0,-3.98,.7,1.57,.1,'#97aba0');
+box(4.95,1.38,-3.98,1.5,.19,.1,'#97aba0');
+box(4.95,1.48,-3.78,2.6,.09,.55,'#47769f');
+roof(4.95,1.57,-4.8,3.1,1.9,.55,'#625c78');
+const stationForeground=new Set(fixed.slice(stationForegroundStart));
+box(3.55,0,-4.8,.1,1.57,1.7,'#97aba0');
+box(6.35,0,-4.8,.1,1.57,1.7,'#97aba0');
+box(4.95,0,-5.6,2.9,1.57,.1,'#97aba0');
+box(4.95,.85,-5.51,.33,.36,.14,'#e4a052');
+let stationInside=false,stationBlend=0;
 for(const [x,z] of [[-5.2,3.7],[4.7,2.5],[-5.25,-3.3],[4.6,-.3]]){
  box(x,0,z,.1,1.85,.11,'#65576c');box(x,1.76,z,.29,.34,.29,'#f9c97d');roof(x,2.10,z,.35,.35,.13,'#72586c');
 }
@@ -143,7 +154,8 @@ function render(now){
  const withinBraidView=side[0]<0?mul(side,-1):side;
  const focus=showSide?v((P.x+Y.x)*.5,.63,(P.z+Y.z)*.5):wideTarget;
  const offset=showSide?add(mul(withinBraidView,6.15),v(0,3.25,.92)):wideOffset;
- const cam=add(focus,offset),f=unit(sub(focus,cam)),r=unit(cross(f,v(0,1,0))),u=cross(r,f),lens=Math.min(W*.96,H*.83);
+ const blend=showSide||reduced?0:stationBlend;
+ const cam=add(focus,add(mul(offset,1-blend),mul(v(.6,2.9,4.7),blend))),f=unit(sub(focus,cam)),r=unit(cross(f,v(0,1,0))),u=cross(r,f),lens=Math.min(W*.96,H*.83);
  const tr=a=>{const p=sub(a,cam);return [dot(p,r),dot(p,u),dot(p,f)]};
  const project=a=>[W*.5+lens*a[0]/a[2],H*.46-lens*a[1]/a[2]];
  const nearClip=(source)=>{const dst=[];for(let i=0;i<source.length;i++){const a=source[i],b=source[(i+1)%source.length];if(a[2]>.20)dst.push(a);if((a[2]>.20)!==(b[2]>.20)){const s=(.20-a[2])/(b[2]-a[2]);dst.push(add(a,mul(sub(b,a),s)));}}return dst;};
@@ -151,9 +163,10 @@ function render(now){
  const polygons=[];
  for(const a of all){const q=nearClip(a.points.map(tr));if(q.length<3)continue;const xy=q.map(project);
   if(xy.every(p=>p[0]<0)||xy.every(p=>p[0]>W)||xy.every(p=>p[1]<0)||xy.every(p=>p[1]>H))continue;
-  polygons.push([q.reduce((sum,n)=>sum+n[2],0)/q.length-a.bias,xy,a.c]);}
+  polygons.push([q.reduce((sum,n)=>sum+n[2],0)/q.length-a.bias,xy,a.c,stationForeground.has(a)?1-.60*stationBlend:1]);}
  polygons.sort((a,b)=>b[0]-a[0]);
- for(const [,q,color] of polygons){ctx.beginPath();ctx.moveTo(...q[0]);for(const v of q.slice(1))ctx.lineTo(...v);ctx.closePath();ctx.fillStyle=color;ctx.fill();}
+ for(const [,q,color,alpha] of polygons){ctx.beginPath();ctx.moveTo(...q[0]);for(const v of q.slice(1))ctx.lineTo(...v);ctx.closePath();ctx.fillStyle=color;ctx.globalAlpha=alpha;ctx.fill();}
+ ctx.globalAlpha=1;
  if(state==='play'){
   for(const [name,x,y,z,color] of [['灯りの駅',-2.8,2.40,-.10,'#3c2946'],['1番のりば',5.4,1.16,-1.35,'#263f59']]){
    const anchor=tr([x,y,z]);if(anchor[2]<.2)continue;
@@ -201,6 +214,12 @@ function tick(now){
  if(Math.abs(z)>.2)P.face=Math.sign(z);moving=(moving||1)+dt*13;}else moving=0;
  hud();
  }
+ // Keep the previous state in the doorway band instead of oscillating there.
+ const aisle=Math.abs(P.x-4.95)<1.4&&P.z>-5.55;
+ if(!aisle||P.z>-3.75)stationInside=false;
+ else if(P.z<-4.13)stationInside=true;
+ const target=Number(stationInside);
+ stationBlend=reduced?target:stationBlend+(target-stationBlend)*Math.min(1,dt*7);
  render(now);requestAnimationFrame(tick);
 }
 let primaryAction=null,secondaryAction=null,returnFocus=null;
@@ -234,7 +253,7 @@ function interact(){
  }
 }
 function menu(){panel({label:'試遊メニュー',title:'持ちもの・装備',copy:(step>=2?'持ちもの：名前のない切符。':'持ちもの：なし。')+' 装備：旅のコート。 本編のセーブとは別です。',primary:'駅へ戻る',secondary:'試遊を終了',back:()=>panel({label:'確認',title:'タイトルへ戻りますか？',copy:'この試遊の進行だけリセットします。本編のセーブには触れません。',primary:'タイトルへ戻る',secondary:'続ける',confirm:title,back:close})});}
-function title(){state='title';clear();step=0;P.x=0;P.z=5;P.face=0;el('modal').hidden=true;el('start').hidden=false;hud();el('begin').focus();}
+function title(){state='title';stationInside=false;stationBlend=0;clear();step=0;P.x=0;P.z=5;P.face=0;el('modal').hidden=true;el('start').hidden=false;hud();el('begin').focus();}
 el('begin').onclick=()=>{state='play';el('start').hidden=true;hud();el('pad').focus({preventScroll:true});};
 el('act').onclick=interact;el('menu').onclick=menu;
 el('modal-primary').onclick=()=>primaryAction?.();el('modal-secondary').onclick=()=>secondaryAction?.();
