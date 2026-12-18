@@ -4,7 +4,7 @@ const utc = s => {
   return Number.isFinite(t) && new Date(t).toISOString().replace('.000Z','Z')===s ? t/1000 : NaN;
 };
 const ref = n => Number.isSafeInteger(n) && n>0;
-const wait = new Set(['ci','approval','dependency','blocked']);
+const wait = new Set(['ci','approval','dependency','blocked','handoff','launch']);
 function classify(row) {
   if (!ref(row.issue)) return 'unknown';
   if (row.state==='active') return 'active';
@@ -19,7 +19,7 @@ export function occupancy(rows,start,end) {
     to-from<1 || to-from>86400) throw new TypeError('Invalid observation window');
   const slots=Array.from({length:6},()=>[]);
   const evidence=new Set();
-  const total={active:0,missed:0,idle:0,unknown:0,'wait:ci':0,'wait:approval':0,'wait:dependency':0,'wait:blocked':0};
+  const total={active:0,missed:0,idle:0,unknown:0,'wait:ci':0,'wait:approval':0,'wait:dependency':0,'wait:blocked':0,'wait:handoff':0,'wait:launch':0};
   for (const row of rows) {
     if (!row || !Number.isInteger(row.slot) || !slots[row.slot]) continue;
     const open=utc(row.start),close=utc(row.end);
