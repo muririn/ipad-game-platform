@@ -133,12 +133,28 @@ export async function evaluate(trigger, runnerCommit, client) {
   const run=await json(repo+'/actions/runs/'+runId);
   requireFact(run.id===runId && run.workflow_id===456588732 && run.event==='pull_request' &&
     run.run_attempt===trigger.workflow_run.run_attempt && integer(run.run_attempt) && oid(run.head_sha));
-  const jobs=numbered(await json(repo+'/actions/runs/'+runId+'/attempts/'+run.run_attempt+'/jobs?per_page=100'),'jobs');
-  const bindings=jobs.filter(j=>j.name==='Record tested PR merge binding');
-  requireFact(bindings.length===1 && bindings[0].run_id===run.id && bindings[0].run_attempt===run.run_attempt &&
-    bindings[0].status==='completed' && bindings[0].conclusion==='success');
-  const receipt=parseReceipt(await log(bindings[0].id));
-  requireFact(receipt.run===runId && receipt.attempt===run.run_attempt && receipt.base===runnerCommit && receipt.head===run.head_sha);
+  let jobs, binding, contents, receipt;
+  try {
+    jobs=numbered(await json(repo+'/actions/runs/'+runId+'/attempts/'+run.run_attempt+'/jobs?per_page=100'),'jobs');
+    const bindings=jobs.filter(j=>j.name==='Record tested PR merge binding');
+    requireFact(bindings.length===1 && bindings[0].run_id===run.id && bindings[0].run_attempt===run.run_attempt &&
+      bindings[0].status==='completed' && bindings[0].conclusion==='success');
+    binding=bindings[0];
+  } catch {
+    return {state:'hold',reason:'EVIDENCE_UNAVAILABLE',stage:'VERIFY_RECEIPT_JOB'};
+  }
+  try {
+    contents=await log(binding.id);
+  } catch {
+    return {state:'hold',reason:'EVIDENCE_UNAVAILABLE',stage:'VERIFY_RECEIPT_READ'};
+  }
+  try {
+    receipt=parseReceipt(contents);
+  } catch {
+    return {state:'hold',reason:'EVIDENCE_UNAVAILABLE',stage:'VERIFY_RECEIPT_PARSE'};
+  }
+  if(!(receipt.run===runId && receipt.attempt===run.run_attempt && receipt.base===runnerCommit && receipt.head===run.head_sha))
+    return {state:'hold',reason:'EVIDENCE_UNAVAILABLE',stage:'VERIFY_RECEIPT_IDENTITY'};
   const pr=await json(repo+'/pulls/'+receipt.pr);
   const testedCommit=await json(repo+'/git/commits/'+receipt.testedMerge);
   requireFact(testedCommit.sha===receipt.testedMerge && testedCommit.parents?.length===2 &&
