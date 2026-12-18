@@ -1,6 +1,6 @@
 import {test} from 'vitest';
 import assert from 'node:assert/strict';
-import {evaluate,latestExactVerify,makeReader,mergeChanges,parseReceipt,upstreamBinding} from './read-completion.mjs';
+import {evaluate,evaluateObserved,latestExactVerify,makeReader,mergeChanges,parseReceipt,upstreamBinding} from './read-completion.mjs';
 const a='a'.repeat(40),b='b'.repeat(40),c='c'.repeat(40),d='d'.repeat(40);
 const receipt={schema:'ipad-game.verify-pr-checkout.v1',repoId:1499292716,pr:223,run:12,attempt:3,base:a,head:b,testedMerge:c};
 const record='2026-12-18T16:00:00.00000Z VERIFY_PR_CHECKOUT_V1 '+JSON.stringify(receipt);
@@ -69,6 +69,16 @@ test('a complete immutable snapshot is dry-run only; stale main and incomplete l
  await assertStage('VERIFY_RECEIPT_READ',{log:()=>{throw new Error('private redirect URL');}});
  await assertStage('VERIFY_RECEIPT_PARSE',{log:()=>record+' private payload'});
  await assertStage('VERIFY_RECEIPT_IDENTITY',{log:()=>record.replace('"attempt":3','"attempt":2')});
+ const fixedStage=async(stage,path)=>assert.deepEqual(
+   await evaluateObserved(trigger,a,{...client,json:p=>{
+    if(p.endsWith(path))throw new Error('private body URL token');
+    return client.json(p);
+   }}),{state:'hold',reason:'EVIDENCE_UNAVAILABLE',stage});
+ await fixedStage('PRE_RECEIPT','/git/ref/heads/main');
+ await fixedStage('POST_RECEIPT','/pulls/223');
+ assert.deepEqual(await evaluateObserved(trigger,a,{...client,log:()=>{throw new Error('private log URL');}}),
+   {state:'hold',reason:'EVIDENCE_UNAVAILABLE',stage:'VERIFY_RECEIPT_READ'});
+ assert.deepEqual(await evaluateObserved(trigger,a,client),await evaluate(trigger,a,client));
  const result=await evaluate(trigger,a,client);
  assert.equal(result.state,'dry-run-eligible');
  await assert.rejects(evaluate(trigger,d,client));
