@@ -63,7 +63,7 @@ describe('One-time authorization callback', () => {
     const wrong=await begin();
     await expect(client.complete(wrong.callback.replace('game.', 'other.'))).rejects.toMatchObject({code:'FLOW'});
     const aged=await begin(); advance(300000);
-    await expect(client.complete(aged.callback)).rejects.toMatchObject({code:'FLOW'});
+    await expect(client.complete(aged.callback)).rejects.toMatchObject({code:'EXPIRED'});
     expect(deps.send).not.toHaveBeenCalled();
   });
   it.each([{}, {...token,token_type:'Basic'}, {...token,access_token:'bad token'}, {...token,expires_in:0}, {...token,id_token:null}])('requires a valid token response',async body=>{
