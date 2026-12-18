@@ -104,6 +104,13 @@ test('a complete immutable snapshot is dry-run only; stale main and incomplete l
    {state:'hold',reason:'CHANGE_SCOPE'});
  const canonicalTree={...file('canonical-directory',b,'040000'),type:'tree'};
  assert.equal(await evaluateObserved(trigger,a,withTree(addEntry(canonicalTree))).then(x=>x.state),'dry-run-eligible');
+ let madeDraft=false;
+ const changedDuringLatest={...client,json:path=>{
+   const value=client.json(path);
+   if(path.includes('/actions/workflows/'))madeDraft=true;
+   return path.endsWith('/pulls/223')&&madeDraft?{...value,draft:true}:value;
+ }};
+ assert.deepEqual(await evaluateObserved(trigger,a,changedDuringLatest),{state:'hold',reason:'PR_NOT_ELIGIBLE'});
  const result=await evaluate(trigger,a,client);
  assert.equal(result.state,'dry-run-eligible');
  await assert.rejects(evaluate(trigger,d,client));
