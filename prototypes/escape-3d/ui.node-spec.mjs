@@ -9,6 +9,7 @@ test('standalone canvas renders and click controls can solve',()=>{
  runInNewContext(script,{document:{querySelector:query},addEventListener:()=>{}});
  assert.ok(rendered>=40);
  query('#lamp').click();
+ query('#handle').click();query('#handle').click();
  for(let i=0;i<3;i++)query('#cw').click();
  query('#select').click();query('#ccw').click();query('#ccw').click();query('#door').click();
  assert.match(query('#note').textContent,/脱出成功/);
