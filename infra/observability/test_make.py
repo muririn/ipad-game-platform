@@ -15,10 +15,13 @@ class Test(unittest.TestCase):
                 self.assertIn('"'+c+'"',metric["FilterPattern"])
                 self.assertEqual(metric["MetricTransformations"][0]["MetricValue"],"1")
                 self.assertNotIn("Dimensions",metric["MetricTransformations"][0])
+                self.assertNotIn("DefaultValue",metric["MetricTransformations"][0])
                 alarm=res["Alarm"+n]["Properties"]
                 self.assertEqual((alarm["Period"],alarm["Statistic"]),(300,"Sum"))
+                self.assertEqual(alarm["TreatMissingData"],"notBreaching")
                 p=res["Rule"+n]["Properties"]
                 self.assertEqual(p["EventPattern"]["detail"]["alarmName"],[alarm["AlarmName"]])
+                self.assertEqual(p["EventPattern"]["detail"]["state"],{"value":["ALARM"]})
                 target=p["Targets"][0]
                 self.assertTrue(target["Arn"]["Fn::Sub"].endswith(":live"))
                 t=target["InputTransformer"]
