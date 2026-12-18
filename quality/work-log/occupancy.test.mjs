@@ -40,3 +40,16 @@ test('24h empty snapshot is no observed time, not downtime',()=>{
   assert.equal(result.total.unknown,result.capacity);
   assert.equal(result.coverage,0);
 });
+
+test('observed handoff and launch are distinct wait reasons, not allocation gaps',()=>{
+  const beforeAssignment=span(0,'waiting',0,7,{reason:'handoff'});
+  const beforeLaunch=span(0,'waiting',7,10,{reason:'launch'});
+  const noStart=span(0,'waiting',10,15,{reason:'launch',start:null});
+  const result=occupancy([beforeLaunch,beforeAssignment,noStart,beforeAssignment],t(0),t(20));
+  assert.equal(result.measured,10);
+  assert.equal(result.total['wait:handoff'],7);
+  assert.equal(result.total['wait:launch'],3);
+  assert.equal(result.total.unknown,110);
+  assert.equal(result.total.missed,0);
+  assert.deepEqual(result.longest,{reason:'wait:handoff',seconds:7});
+});
