@@ -67,6 +67,31 @@ const numbered=(data,key)=> {
     data.total_count===data[key].length && data.total_count<100);
   return data[key];
 };
+export function latestExactVerify(page, expected) {
+  const candidates=numbered(page,'workflow_runs');
+  requireFact(candidates.length>0 && integer(expected?.id) && integer(expected.run_number) &&
+    integer(expected.run_attempt) && oid(expected.head_sha));
+  const ids=new Set(), ordinal=new Set();
+  let latest;
+  for (const r of candidates) {
+    requireFact(integer(r?.id) && integer(r.run_number) && integer(r.run_attempt) &&
+      !ids.has(r.id) && !ordinal.has(r.run_number) && r.workflow_id===456588732 &&
+      r.repository?.id===1499292716 && r.head_repository?.id===1499292716 &&
+      r.event==='pull_request' && r.head_sha===expected.head_sha);
+    ids.add(r.id); ordinal.add(r.run_number);
+    if (!latest || r.run_number>latest.run_number) latest=r;
+  }
+  requireFact(latest.id===expected.id && latest.run_number===expected.run_number &&
+    latest.run_attempt===expected.run_attempt && latest.status==='completed' && latest.conclusion==='success');
+  return latest;
+}
+export function upstreamBinding(trigger) {
+  const r=trigger?.workflow_run;
+  if(trigger?.action!=='completed' || trigger?.repository?.id!==1499292716 ||
+    r?.workflow_id!==456588732 || r.event!=='pull_request' ||
+    !integer(r.id) || !integer(r.run_attempt))return {};
+  return {upstreamRun:r.id,upstreamAttempt:r.run_attempt};
+}
 export function makeReader(token, request=globalThis.fetch) {
   requireFact(typeof token==='string' && token.length>=20);
   const get=(url,authenticated) => request(url,{
@@ -129,25 +154,25 @@ export async function evaluate(trigger, runnerCommit, client) {
   requireFact(raw?.encoding==='base64' && typeof raw.content==='string' && raw.sha===workflowBlob && raw.size<=logLimit);
   const digest=await globalThis.crypto.subtle.digest('SHA-256',Buffer.from(raw.content,'base64'));
   const fingerprint=Buffer.from(digest).toString('hex');
-  const runs=numbered(await json(repo+'/actions/workflows/456588732/runs?event=pull_request&head_sha='+run.head_sha+'&per_page=100'),'workflow_runs');
-  requireFact(runs.length===1 && runs[0].id===run.id && runs[0].run_attempt===run.run_attempt);
   const reread=await json(repo+'/git/ref/heads/main'), prNow=await json(repo+'/pulls/'+receipt.pr);
   requireFact(reread?.ref==='refs/heads/main' && reread.object?.sha===runnerCommit &&
     prNow.head?.sha===pr.head?.sha && prNow.base?.sha===pr.base?.sha && prNow.merge_commit_sha===pr.merge_commit_sha);
+  const latest=latestExactVerify(await json(repo+'/actions/workflows/456588732/runs?event=pull_request&head_sha='+run.head_sha+'&per_page=100'),run);
   return decideVerifyCompletion({trigger,run,pr:prNow,main:runnerCommit,testedCommit,jobs,receipt,
-    latest:{complete:true,id:run.id,attempt:run.run_attempt},
+    latest:{complete:true,id:latest.id,attempt:latest.run_attempt},
     changeSet:{complete:true,base:runnerCommit,head:run.head_sha,files},
     policy:{runnerCommit,protectedInputsUnchanged:true,trustedWorkflowDigest:fingerprint,testedWorkflowDigest:fingerprint}});
 }
 async function main() {
-  let result={state:'hold',reason:'EVIDENCE_UNAVAILABLE'};
+  let result={state:'hold',reason:'EVIDENCE_UNAVAILABLE'}, observed={};
   try {
     const trigger=JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH,'utf8'));
+    observed=upstreamBinding(trigger);
     result=await evaluate(trigger,process.env.GITHUB_SHA,makeReader(process.env.READ_TOKEN));
   } catch {
     // Never emit downloaded log contents, presigned URLs, errors or secrets.
   }
-  const report='Verify completion (read-only): '+JSON.stringify(result)+'\n';
+  const report='Verify completion (read-only): '+JSON.stringify({...result,...observed})+'\n';
   if(process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY,report);
   process.stdout.write(report);
 }
