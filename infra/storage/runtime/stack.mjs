@@ -73,11 +73,6 @@ export function makeRuntimeCandidate(app, options) {
     throw new Error('Only the unconnected synth-only initial fixture can model a nominal capacity');
   }
   const {account,appOrigin,domainPrefix,ownerMode,secretArn,artifact,plan,runtimeBoundaryArn,ingress} = validate(options);
-  const omitCapacity = options.protectedFirstCreateWithoutCapacity === true;
-  if (Object.hasOwn(options, 'protectedFirstCreateWithoutCapacity') &&
-      (!omitCapacity || !plan || ingress !== 'held')) {
-    throw new Error('Unreserved runtime may only be synthesized for an isolated protected first create');
-  }
   const stack = new Stack(app,'IpadGameRuntimeCandidate',{
     env:{account,region}, synthesizer:new BootstraplessSynthesizer(),
     ...(plan ? {stackName:'ipad-game-app-runtime'} : {}),
@@ -127,8 +122,7 @@ export function makeRuntimeCandidate(app, options) {
     functionName,
     code:{s3Bucket:artifact.bucket,s3Key:assetKeyBase + artifact.sha256 + '/lambda.zip',s3ObjectVersion:artifact.objectVersion},
     runtime:'nodejs24.x', handler:'index.handler', architectures:['arm64'],
-    memorySize:256, timeout:7,
-    ...(omitCapacity ? {} : {reservedConcurrentExecutions:ingress === 'held' ? (options.fixtureNominalCapacity ?? 0) : 4}),
+    memorySize:256, timeout:7, reservedConcurrentExecutions:ingress === 'held' ? (options.fixtureNominalCapacity ?? 0) : 4,
     role:role.attrArn,
     loggingConfig:{logFormat:'JSON',applicationLogLevel:'WARN',systemLogLevel:'WARN',logGroup:logGroupName},
     environment:{variables:{
