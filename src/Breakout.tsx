@@ -65,7 +65,7 @@ export function Breakout({api, onPracticeFrame, suspended = false}: {api?: GameA
       const code = error instanceof Error ? error.message : '';
       setNetwork(code === 'CONFLICT' ? '別画面で保存が更新されました。保存を復元してからやり直してください。' :
         code === 'API_TIMEOUT' ? '通信の応答がありません。もう一度お試しください。' :
-        code === 'SAVE_UNCONFIRMED' ? '保存結果を確認できません。前回と同じ内容で再試行できます。' :
+        code === 'SAVE_UNCONFIRMED' ? '保存結果を確認できません。「前回の保存を再試行」で確認するまで、最初からの開始と復元は停止します。' :
         code === 'RUN_EXPIRED' ? 'スコア受付期限を過ぎました。' :
         code === 'AUTH_REQUIRED' ? 'ログインし直してください。' : 'サーバーで操作を完了できませんでした。');
     } finally { pending.current = false; setBusy(false); }
@@ -90,7 +90,7 @@ export function Breakout({api, onPracticeFrame, suspended = false}: {api?: GameA
   }
 
   function newGame() {
-    if (document.hidden) return;
+    if (document.hidden || unacknowledged.current) return;
     if (!api) {
       begin(crypto.getRandomValues(new Uint32Array(1))[0] ?? 0, null);
       return;
@@ -156,7 +156,7 @@ export function Breakout({api, onPracticeFrame, suspended = false}: {api?: GameA
   }, [usesServer]);
 
   function resumeSave() {
-    if (!api) return;
+    if (!api || unacknowledged.current) return;
     void withApi(async () => {
       const record = await api.getSave();
       if (!record) { setNetwork('保存データがありません。'); return; }
@@ -258,7 +258,7 @@ export function Breakout({api, onPracticeFrame, suspended = false}: {api?: GameA
   }
 
   return <section aria-label="ブロック崩し">
-    <button type="button" onClick={newGame} disabled={busy}>{hasStarted ? '最初から' : 'プレイ開始'}</button>{' '}
+    <button type="button" onClick={newGame} disabled={busy || saveRetry}>{hasStarted ? '最初から' : 'プレイ開始'}</button>{' '}
     <button type="button" onClick={togglePause} disabled={busy || saveRetry || !hasStarted || view.status !== 'playing'}>{view.paused ? '再開' : '一時停止'}</button>
     <p>スコア {view.score} / 残機 {view.lives}</p>
     <p role="status">{view.status === 'won' ? 'クリア' : view.status === 'lost' ? 'ゲーム終了' : view.paused ? '一時停止中' : 'プレイ中'}</p>
@@ -276,7 +276,7 @@ export function Breakout({api, onPracticeFrame, suspended = false}: {api?: GameA
     {receipt !== null && <p>{usesServer ? 'サーバー再計算スコア' : 'ローカル再計算スコア'}: {receipt}</p>}
     {usesServer && <section aria-label="保存と順位表">
       <button type="button" onClick={() => saveGame(true)} disabled={busy || saveBlocked || !hasStarted || view.status !== 'playing'}>{saveRetry ? '前回の保存を再試行' : '保存する'}</button>{' '}
-      <button type="button" onClick={resumeSave} disabled={busy}>保存を復元</button>{' '}
+      <button type="button" onClick={resumeSave} disabled={busy || saveRetry}>保存を復元</button>{' '}
       <button type="button" onClick={submitResult} disabled={busy || view.status === 'playing' || submitted || restoredUnranked}>スコア登録</button>{' '}
       <button type="button" onClick={refreshRanking} disabled={busy}>順位表を取得</button>
       {restoredUnranked && <p role="status">{view.status === 'playing' ? 'ランキング対象外です。プレイと保存は続けられます。' : 'ランキング対象外のプレイです。スコアは登録されません。'}</p>}
