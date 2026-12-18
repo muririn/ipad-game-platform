@@ -79,3 +79,31 @@ test('a main advance does not replace the actual tested base',()=>{
  assert.equal(canUseForCurrentMain(x.event.pull_request.base.sha),false,'consumer must HOLD on new main');
  assert.equal(canUseForCurrentMain(x.commit.parents[0].sha),true);
 });
+
+test('Verify runs on readiness while draft and unrelated events cannot issue a binding',()=>{
+ assert.match(yaml, /run: node --test quality\/merge-gate\/pr-verify-receipt\.node-spec\.mjs/);
+ const trigger=yaml.split('\n  pull_request:\n')[1]?.split('\n  push:\n')[0];
+ assert.match(trigger,/branches: \[main\]/);
+ const events=trigger.match(/types: \[([^\]]+)\]/)?.[1].split(', ');
+ assert.deepEqual(events,['opened','synchronize','reopened','ready_for_review']);
+ const gate=job.match(/\n {4}if: >-\n([\s\S]*?)\n {4}runs-on:/)?.[1]
+  .split('&&').map(t=>t.trim());
+ assert.deepEqual(gate,[
+  "github.event_name == 'pull_request'",
+  "needs.verify.result == 'success'",
+  "github.repository == 'muririn/ipad-game-platform'",
+  "github.event.repository.private",
+  "github.event.pull_request.draft == false",
+  "github.event.pull_request.head.repo.id == github.event.repository.id",
+  "github.event.pull_request.user.id == 51231871",
+ ]);
+ const ready=fixture();
+ ready.event.action='ready_for_review';
+ assert.equal(result(ready).status,0);
+ const draft=fixture();draft.event.action='opened';draft.event.pull_request.draft=true;
+ assert.match(result(draft).stderr,/HOLD: PULL_REQUEST/);
+ const wrongRepo=fixture();wrongRepo.event.pull_request.head.repo.id=1;
+ assert.match(result(wrongRepo).stderr,/HOLD: REPOSITORY/);
+ const push=fixture();push.environment.GITHUB_EVENT_NAME='push';
+ assert.match(result(push).stderr,/HOLD: REPOSITORY/);
+});

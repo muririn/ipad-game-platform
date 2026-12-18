@@ -1,0 +1,62 @@
+import {test} from 'vitest';
+import assert from 'node:assert/strict';
+import {evaluate,makeReader,mergeChanges,parseReceipt} from './read-completion.mjs';
+const a='a'.repeat(40),b='b'.repeat(40),c='c'.repeat(40),d='d'.repeat(40);
+const receipt={schema:'ipad-game.verify-pr-checkout.v1',repoId:1499292716,pr:223,run:12,attempt:3,base:a,head:b,testedMerge:c};
+const record='2026-12-18T16:00:00.00000Z VERIFY_PR_CHECKOUT_V1 '+JSON.stringify(receipt);
+const file=(path,sha,mode='100644')=>({path,sha,mode,type:'blob'});
+const meta={id:1499292716,full_name:'muririn/ipad-game-platform',private:true,owner:{id:51231871}};
+const path='.github/workflows/verify.yml',doc='docs/PROJECT_BOARD.md';
+const tree=(changed,other=[])=>({sha:changed,truncated:false,tree:[file(path,d),file(doc,changed),...other]});
+const base='/repos/muririn/ipad-game-platform';
+test('receipt accepts exact source format only',()=>{
+ assert.deepEqual(parseReceipt(record),receipt);
+ for(const bad of ['not a log',record+'\n'+record,record.replace('"run":12','"run":10,"run":12'),record+' suffix','x'.repeat(1048577)])
+  assert.throws(()=>parseReceipt(bad));
+});
+test('tested tree refuses executable mode, new workflow, truncated or duplicate path',()=>{
+ const old=tree(a);
+ assert.equal(mergeChanges(old,tree(b)).files[0].path,doc);
+ assert.throws(()=>mergeChanges(old,{truncated:true,tree:[]}));
+ assert.throws(()=>mergeChanges(old,{sha:b,truncated:false,tree:[file(path,b),file(doc,a)]}));
+ assert.throws(()=>mergeChanges(old,tree(b,[file('package-lock.json',a)])));
+ assert.throws(()=>mergeChanges(old,tree(b,[file(doc,b)])));
+ assert.throws(()=>mergeChanges(old,{sha:b,truncated:false,tree:[file(path,d),file(doc,b,'100755')]}));
+});
+test('log download follows one presigned host with no forwarded credential and rejects others',async()=>{
+ const tokens=[];
+ const read=makeReader('dummy-abcdefghijklmnopqrstuvwxyz',async (url,r)=>{
+  tokens.push(r.headers.authorization);
+  return url.startsWith('https://api.github.com/')?
+   new globalThis.Response(null,{status:302,headers:{location:'https://actions123.blob.core.windows.net/log?signature=opaque'}}):
+   new globalThis.Response(record);
+ });
+ assert.equal(await read.log(77),record);
+ assert.deepEqual(tokens,['Bearer dummy-abcdefghijklmnopqrstuvwxyz',undefined]);
+ const refuse=makeReader('dummy-abcdefghijklmnopqrstuvwxyz',async()=>new globalThis.Response(null,{status:302,headers:{location:'https://wrong.invalid/log'}}));
+ await assert.rejects(refuse.log(77));
+});
+test('a complete immutable snapshot is dry-run only; stale main and incomplete latest runs stop',async()=>{
+ const trigger={action:'completed',repository:meta,workflow_run:{id:12,workflow_id:456588732,run_attempt:3}};
+ const main={ref:'refs/heads/main',object:{sha:a}};
+ const run={id:12,run_attempt:3,head_sha:b,repository:meta,head_repository:meta,
+   workflow_id:456588732,event:'pull_request',path,status:'completed',conclusion:'success'};
+ const pr={number:223,changed_files:1,user:{id:51231871},state:'open',draft:false,merged:false,mergeable:true,
+   mergeable_state:'clean',head:{repo:meta,sha:b,ref:'issue-220'},base:{repo:meta,sha:a,ref:'main'},merge_commit_sha:c};
+ const jobs=['Local checks','Record tested PR merge binding'].map((name,i)=>({id:70+i,name,run_id:12,run_attempt:3,head_sha:b,status:'completed',conclusion:'success'}));
+ const data=new Map([
+  ['/git/ref/heads/main',main], ['/actions/runs/12',run],
+  ['/actions/runs/12/attempts/3/jobs?per_page=100',{jobs,total_count:2}],
+  ['/pulls/223',pr], ['/git/commits/'+c,{sha:c,parents:[{sha:a},{sha:b}]}],
+  ['/git/trees/'+a+'?recursive=1',tree(a)], ['/git/trees/'+b+'?recursive=1',tree(b)], ['/git/trees/'+c+'?recursive=1',tree(b)],
+  ['/git/blobs/'+d,{sha:d,encoding:'base64',size:1,content:'Cg=='}],
+  ['/actions/workflows/456588732/runs?event=pull_request&head_sha='+b+'&per_page=100',{total_count:1,workflow_runs:[run]}],
+ ]);
+ const client={json:p=>{assert.ok(data.has(p.slice(base.length)),p);return data.get(p.slice(base.length));},
+   log:id=>{assert.equal(id,71);return record;}};
+ const result=await evaluate(trigger,a,client);
+ assert.equal(result.state,'dry-run-eligible');
+ await assert.rejects(evaluate(trigger,d,client));
+ data.get('/actions/workflows/456588732/runs?event=pull_request&head_sha='+b+'&per_page=100').total_count=2;
+ await assert.rejects(evaluate(trigger,a,client));
+});

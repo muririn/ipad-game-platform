@@ -2,6 +2,7 @@ name: Verify
 on:
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
 permissions:
@@ -26,6 +27,8 @@ jobs:
         run: npm run typecheck
       - name: Unit tests
         run: npm test
+      - name: Verify merge receipt contract offline
+        run: node --test quality/merge-gate/pr-verify-receipt.node-spec.mjs
       - name: Build
         run: npm run build
       - name: Verify developer bootstrap template
@@ -107,6 +110,7 @@ jobs:
       needs.verify.result == 'success' &&
       github.repository == 'muririn/ipad-game-platform' &&
       github.event.repository.private &&
+      github.event.pull_request.draft == false &&
       github.event.pull_request.head.repo.id == github.event.repository.id &&
       github.event.pull_request.user.id == 51231871
     runs-on: ubuntu-latest

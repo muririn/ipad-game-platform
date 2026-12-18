@@ -1,0 +1,154 @@
+import { appendFileSync, readFileSync } from 'node:fs';
+import { Buffer } from 'node:buffer';
+import { TextDecoder } from "node:util";
+import { pathToFileURL,URL } from 'node:url';
+import process from 'node:process';
+import { decideVerifyCompletion } from './dry-run.mjs';
+const repo = '/repos/muririn/ipad-game-platform';
+const policyWorkflow = '.github/workflows/verify.yml';
+const safe = new Set(['docs/PROJECT_BOARD.md','docs/game-design-playtest-guide.md']);
+const oid = x => typeof x==='string' && /^[a-f0-9]{40}$/.test(x);
+const integer = x => Number.isSafeInteger(x) && x>0;
+const requireFact = x => { if (!x) throw new Error('incomplete evidence'); };
+const logLimit = 1024*1024;
+const receiptSchema = 'ipad-game.verify-pr-checkout.v1';
+export function parseReceipt(log) {
+  requireFact(typeof log==='string' && log.length<=logLimit);
+  const candidates=log.split(/\r?\n/).filter(line=>/^(?:\d{4}-\d{2}-\d{2}T[0-9:.]+Z )?VERIFY_PR_CHECKOUT_V1 /.test(line));
+  requireFact(candidates.length===1);
+  const data=candidates[0].split('VERIFY_PR_CHECKOUT_V1 ')[1];
+  // Exactly the compact JSON emitted by the trusted Verify job, ordered fields
+  // and strict syntax; duplicate keys, escaped names and free text are rejected.
+  requireFact(typeof data==='string' && /^\{"schema":"ipad-game\.verify-pr-checkout\.v1","repoId":[1-9][0-9]{0,14},"pr":[1-9][0-9]{0,11},"run":[1-9][0-9]{0,14},"attempt":[1-9][0-9]{0,8},"base":"[a-f0-9]{40}","head":"[a-f0-9]{40}","testedMerge":"[a-f0-9]{40}"\}$/.test(data));
+  const r=JSON.parse(data);
+  requireFact(r.schema===receiptSchema && [r.repoId,r.pr,r.run,r.attempt].every(integer));
+  return r;
+}
+function treeMap(tree) {
+  requireFact(tree?.truncated===false && Array.isArray(tree.tree));
+  const m=new Map();
+  const seen=new Set();
+  for (const f of tree.tree) {
+    requireFact(typeof f?.path==='string' && !seen.has(f.path) && oid(f.sha) && typeof f.mode==='string');
+    seen.add(f.path);
+    if(f.type==='tree') continue;
+    m.set(f.path,{sha:f.sha,mode:f.mode});
+  }
+  return m;
+}
+export function mergeChanges(base, tested) {
+  requireFact(oid(base?.sha) && oid(tested?.sha));
+  const old=treeMap(base),fresh=treeMap(tested),files=[];
+  for(const path of new Set([...old.keys(),...fresh.keys()])){
+    const a=old.get(path),b=fresh.get(path);
+    if(a?.sha===b?.sha && a?.mode===b?.mode) continue;
+    requireFact(safe.has(path) && a?.mode==='100644' && b?.mode==='100644');
+    files.push({path,status:'modified',baseMode:a.mode,headMode:b.mode});
+  }
+  const workflow=old.get(policyWorkflow);
+  requireFact(workflow?.mode==='100644' && fresh.get(policyWorkflow)?.sha===workflow.sha);
+  return {files,workflowBlob:workflow.sha};
+}
+async function bounded(response,limit) {
+  requireFact(response.ok && response.body);
+  const reader=response.body.getReader(), decoder=new TextDecoder('utf-8',{fatal:true});
+  let bytes=0,text='';
+  try {
+    for(;;) {
+      const {done,value}=await reader.read();
+      if(done) return text+decoder.decode();
+      bytes+=value.length;requireFact(bytes<=limit);
+      text+=decoder.decode(value,{stream:true});
+    }
+  } finally { await reader.cancel().catch(()=>{}); }
+}
+const numbered=(data,key)=> {
+  requireFact(Array.isArray(data?.[key]) && Number.isInteger(data.total_count) &&
+    data.total_count===data[key].length && data.total_count<100);
+  return data[key];
+};
+export function makeReader(token, request=globalThis.fetch) {
+  requireFact(typeof token==='string' && token.length>=20);
+  const get=(url,authenticated) => request(url,{
+    redirect:'manual', signal:globalThis.AbortSignal.timeout(10_000),
+    headers:authenticated?{authorization:'Bearer '+token, accept:'application/vnd.github+json'}:{},
+  });
+  function api(path) {
+    requireFact(path.startsWith(repo+'/') && !path.includes('..') && !path.includes('#'));
+    return get('https://api.github.com'+path,true);
+  }
+  async function json(path) {
+    const response=await api(path);
+    requireFact(!/rel="next"/.test(response.headers.get('link')??''));
+    return JSON.parse(await bounded(response,8*logLimit));
+  }
+  async function log(id) {
+    requireFact(integer(id));
+    let response=await api(repo+'/actions/jobs/'+id+'/logs');
+    if(response.status===302 || response.status===307){
+      const url=new URL(response.headers.get('location'));
+      // Do not send authorization to the presigned redirect, log the URL,
+      // or follow another hop. Unexpected provider host remains HOLD.
+      requireFact(url.protocol==='https:' && !url.port && !url.username && !url.password &&
+        (url.hostname.endsWith('.blob.core.windows.net') || url.hostname==='results-receiver.actions.githubusercontent.com'));
+      response=await get(url.href,false);
+    }
+    return bounded(response,logLimit);
+  }
+  return {json,log};
+}
+export async function evaluate(trigger, runnerCommit, client) {
+  const {json,log}=client;
+  const runId=trigger?.workflow_run?.id;
+  requireFact(trigger?.action==='completed' && trigger.repository?.id===1499292716 &&
+    trigger.workflow_run.workflow_id===456588732 && integer(runId) && oid(runnerCommit));
+  const mainRef=await json(repo+'/git/ref/heads/main');
+  requireFact(mainRef?.ref==='refs/heads/main' && mainRef.object.sha===runnerCommit);
+  const run=await json(repo+'/actions/runs/'+runId);
+  requireFact(run.id===runId && run.workflow_id===456588732 && run.event==='pull_request' &&
+    run.run_attempt===trigger.workflow_run.run_attempt && integer(run.run_attempt) && oid(run.head_sha));
+  const jobs=numbered(await json(repo+'/actions/runs/'+runId+'/attempts/'+run.run_attempt+'/jobs?per_page=100'),'jobs');
+  const bindings=jobs.filter(j=>j.name==='Record tested PR merge binding');
+  requireFact(bindings.length===1 && bindings[0].run_id===run.id && bindings[0].run_attempt===run.run_attempt &&
+    bindings[0].status==='completed' && bindings[0].conclusion==='success');
+  const receipt=parseReceipt(await log(bindings[0].id));
+  requireFact(receipt.run===runId && receipt.attempt===run.run_attempt && receipt.base===runnerCommit && receipt.head===run.head_sha);
+  const pr=await json(repo+'/pulls/'+receipt.pr);
+  const testedCommit=await json(repo+'/git/commits/'+receipt.testedMerge);
+  requireFact(testedCommit.sha===receipt.testedMerge && testedCommit.parents?.length===2 &&
+    testedCommit.parents[0].sha===runnerCommit && testedCommit.parents[1].sha===run.head_sha);
+  const a=await json(repo+'/git/trees/'+runnerCommit+'?recursive=1');
+  const headTree=await json(repo+'/git/trees/'+run.head_sha+'?recursive=1');
+  const b=await json(repo+'/git/trees/'+receipt.testedMerge+'?recursive=1');
+  const {files,workflowBlob}=mergeChanges(a,b);
+  const headChanges=mergeChanges(a,headTree);
+  requireFact(Number.isInteger(pr.changed_files) && files.length===pr.changed_files &&
+    files.length===headChanges.files.length && files.every(f=>headChanges.files.some(h=>h.path===f.path)) &&
+    headChanges.workflowBlob===workflowBlob && headTree.sha===b.sha);
+  const raw=await json(repo+'/git/blobs/'+workflowBlob);
+  requireFact(raw?.encoding==='base64' && typeof raw.content==='string' && raw.sha===workflowBlob && raw.size<=logLimit);
+  const digest=await globalThis.crypto.subtle.digest('SHA-256',Buffer.from(raw.content,'base64'));
+  const fingerprint=Buffer.from(digest).toString('hex');
+  const runs=numbered(await json(repo+'/actions/workflows/456588732/runs?event=pull_request&head_sha='+run.head_sha+'&per_page=100'),'workflow_runs');
+  requireFact(runs.length===1 && runs[0].id===run.id && runs[0].run_attempt===run.run_attempt);
+  const reread=await json(repo+'/git/ref/heads/main'), prNow=await json(repo+'/pulls/'+receipt.pr);
+  requireFact(reread?.ref==='refs/heads/main' && reread.object?.sha===runnerCommit &&
+    prNow.head?.sha===pr.head?.sha && prNow.base?.sha===pr.base?.sha && prNow.merge_commit_sha===pr.merge_commit_sha);
+  return decideVerifyCompletion({trigger,run,pr:prNow,main:runnerCommit,testedCommit,jobs,receipt,
+    latest:{complete:true,id:run.id,attempt:run.run_attempt},
+    changeSet:{complete:true,base:runnerCommit,head:run.head_sha,files},
+    policy:{runnerCommit,protectedInputsUnchanged:true,trustedWorkflowDigest:fingerprint,testedWorkflowDigest:fingerprint}});
+}
+async function main() {
+  let result={state:'hold',reason:'EVIDENCE_UNAVAILABLE'};
+  try {
+    const trigger=JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH,'utf8'));
+    result=await evaluate(trigger,process.env.GITHUB_SHA,makeReader(process.env.READ_TOKEN));
+  } catch {
+    // Never emit downloaded log contents, presigned URLs, errors or secrets.
+  }
+  const report='Verify completion (read-only): '+JSON.stringify(result)+'\n';
+  if(process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY,report);
+  process.stdout.write(report);
+}
+if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) await main();
