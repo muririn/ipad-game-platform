@@ -30,13 +30,13 @@ function normalize(e,slot){
 }
 // A malformed row cannot silently bridge real work across a corrupt lifecycle
 // delimiter. Only quarantine the row's own independently recognizable stream.
-function recognizableInWindow(e,slot,from,to){
+function recognizableWorkRow(e,slot){
  if(!e||e.source!=='issue_work_log'||e.repository!==repo||e.slot!==slot||
    !pos(e.issue)||!token(e.stream)||!token(e.id)||
    (!workKinds.has(e.kind)&&!rangeKinds.has(e.kind)))return;
  const at=utc(e.at);
- if(!Number.isFinite(at)||at<from||at>=to)return;
- return {key:e.source+':'+e.id,stream:e.issue+':'+e.stream};
+ if(!Number.isFinite(at))return;
+ return {key:e.source+':'+e.id,stream:e.issue+':'+e.stream,at};
 }
 function intervals(stream){
  const kinds=new Set(stream.map(e=>e.kind));
@@ -67,16 +67,21 @@ export function normalizeLaneLedger(events,{slot,start,end}={}){
  const from=utc(start),to=utc(end);
  if(!Array.isArray(events)||events.length>4000||!lane(slot)||!Number.isFinite(from)||
     !Number.isFinite(to)||to-from<1||to-from>86400)throw new TypeError('Invalid ledger window');
- const records=new Map(),conflicts=new Set(),malformed=new Map(),unsafe=new Set();let rejected=0;
+ const records=new Map(),conflicts=new Set(),malformed=new Map(),unsafe=new Set(),outsideMarkers=new Map();let rejected=0;
  for(const x of events){
   const e=normalize(x,slot);
   if(!e){
    rejected++;
-   const partial=recognizableInWindow(x,slot,from,to);
+   const partial=recognizableWorkRow(x,slot);
    if(partial){
-    unsafe.add(partial.stream);
-    if(!malformed.has(partial.key))malformed.set(partial.key,new Set());
-    malformed.get(partial.key).add(partial.stream);
+    if(partial.at>=from&&partial.at<to){
+     unsafe.add(partial.stream);
+     if(!malformed.has(partial.key))malformed.set(partial.key,new Set());
+     malformed.get(partial.key).add(partial.stream);
+    }else{
+     if(!outsideMarkers.has(partial.stream))outsideMarkers.set(partial.stream,new Set());
+     outsideMarkers.get(partial.stream).add(partial.at);
+    }
    }
    continue;
   }
@@ -103,8 +108,13 @@ export function normalizeLaneLedger(events,{slot,start,end}={}){
   if(!streams.has(key))streams.set(key,[]);
   streams.get(key).push(e);
  }
- const spans=[...streams.values()].flatMap(s=>intervals(s.sort((a,b)=>a.at-b.at)))
-   .filter(x=>x.a<to&&from<x.b).map(x=>({...x,a:Math.max(from,x.a),b:Math.min(to,x.b)}));
+ // Check historical delimiters against the original span before clipping.
+ // Ignore history beyond that same stream's endpoints; preserve other spans.
+ const spans=[...streams].flatMap(([key,s])=>{
+  const markers=outsideMarkers.get(key);
+  return intervals(s.sort((a,b)=>a.at-b.at))
+   .filter(x=>x.a<to&&from<x.b&&(!markers||![...markers].some(t=>x.a<=t&&t<=x.b)));
+ }).map(x=>({...x,a:Math.max(from,x.a),b:Math.min(to,x.b)}));
  const breaks=[...new Set([from,to,...spans.flatMap(s=>[s.a,s.b])])].sort((a,b)=>a-b);
  const rows=[];let unmeasuredSeconds=0;
  for(let i=1;i<breaks.length;i++){

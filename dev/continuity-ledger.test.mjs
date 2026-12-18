@@ -99,3 +99,23 @@ test('a malformed event cannot retire another stream solely by borrowing its rec
  assert.equal(result.unmeasuredSeconds,0);
  assert.deepEqual(result.rows.map(row=>[row.issue,row.state]),[[220,'active'],[220,'waiting']]);
 });
+test('recognizable pre-window malformed stop inside a clipped work span must not manufacture activity',()=>{
+ const result=calc([e('start',-30,'early'),e('stop',-5,'bad',{reason:null}),e('handoff',20,'finish')]);
+ assert.equal(result.unmeasuredSeconds,40);
+ assert.deepEqual(result.rows,[]);
+});
+test('irrelevant external or other-stream malformed events do not poison clipped safe observations',()=>{
+ const good=[e('start',-30,'early'),e('handoff',20,'finish')];
+ const others=[e('stop',-31,'n1',{reason:null}),e('stop',41,'n2',{reason:null}),
+   e('stop',-5,'n3',{issue:245,stream:'other',reason:null})];
+ const result=calc([...good,...others]);
+ assert.equal(result.unmeasuredSeconds,20);
+ assert.deepEqual(result.rows,[{slot:2,state:'active',issue:220,start:t(0),end:t(20)}]);
+});
+test('pre-window malformed delimiter does not erase a later independently closed span on same stream',()=>{
+ const result=calc([e('start',-30,'early'),e('stop',-5,'bad',{reason:null}),
+   e('stop',12,'real-stop',{reason:'approval'}),e('resume',16,'real-resume'),e('handoff',30,'finish')]);
+ assert.deepEqual(result.rows,[{slot:2,state:'waiting',issue:220,reason:'approval',start:t(12),end:t(16)},
+   {slot:2,state:'active',issue:220,start:t(16),end:t(30)}]);
+ assert.equal(result.unmeasuredSeconds,22);
+});
