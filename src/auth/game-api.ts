@@ -35,10 +35,13 @@ function score(value: unknown): {score:number} {
 }
 function ranking(value: unknown): RankEntry[] {
   if (!Array.isArray(value) || value.length > 20) throw unavailable();
+  let previousScore = Number.POSITIVE_INFINITY;
   return value.map((row,index) => {
     const {rank,displayName,score} = fields(row);
     if (rank !== index+1 || typeof displayName !== 'string' || displayName.length > 100 ||
-        !integer(score,0)) throw unavailable();
+        !integer(score,0) || score > previousScore) throw unavailable();
+    // The API owns tie-breaks; do not sort or display private metadata here.
+    previousScore = score;
     return {rank,displayName,score};
   });
 }
