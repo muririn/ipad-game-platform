@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 from account_preflight import PROBES, STACKS, REGION, Hold, check, digest, run
 
 A = '012345678901'
@@ -48,6 +49,23 @@ class PreflightTests(unittest.TestCase):
             self.assertEqual(out.getvalue(),'HOLD OFFLINE_MATCH_ONLY\n')
             for secret in (A, ROLE, SID, CID, NAME, str(p)):
                 self.assertNotIn(secret,out.getvalue())
+
+    def test_size_limit_precedes_decode_and_does_not_grant_authority(self):
+        data = json.dumps(example()).encode('utf-8')
+        limit = len(data) + 1
+        with tempfile.TemporaryDirectory() as d, patch('account_preflight.MAX_REVIEW_BUNDLE_BYTES', limit):
+            p = Path(d) / 'synthetic.json'
+            for raw in (data, data + b' '):
+                p.write_bytes(raw)
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    self.assertEqual(run([str(p)]), 2)
+                self.assertEqual(out.getvalue(), 'HOLD OFFLINE_MATCH_ONLY\n')
+            p.write_bytes(b'\xff' * (limit + 1))
+            out = io.StringIO()
+            with patch('account_preflight.json.loads', side_effect=AssertionError('should not parse')), contextlib.redirect_stdout(out):
+                self.assertEqual(run([str(p)]), 3)
+            self.assertEqual(out.getvalue(), 'HOLD EVIDENCE_TOO_LARGE\n')
 
     def test_fail_closed(self):
         def evidence(v): return v['private_evidence']['stacks'][NAME]
@@ -153,4 +171,3 @@ class PreflightTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
-
