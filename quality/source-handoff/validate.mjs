@@ -76,7 +76,7 @@ export function validate({worktree,policy,manifest,patch}){
  need(policy.paths.length>0&&policy.paths.length<=12&&policy.paths.every(pathOK)&&new Set(policy.paths.map(p=>p.toLowerCase())).size===policy.paths.length,'invalid trusted path set');
  need(manifest?.v===1&&manifest.issue===policy.issue&&manifest.baseCommit===policy.baseCommit,'issue or trusted base mismatch');
  need(HEX64.test(manifest.diffSha256)&&Buffer.isBuffer(patch)&&patch.length<=MAX&&sha256(patch)===manifest.diffSha256,'diff digest mismatch');
- need(Array.isArray(manifest.verify)&&manifest.verify.length>=1&&manifest.verify.length<=12&&manifest.verify.every(s=>typeof s==='string'&&s.length<=180&&!/[\u0000-\u001f]/.test(s)),'verification instructions missing');
+ need(Array.isArray(manifest.verify)&&manifest.verify.length>=1&&manifest.verify.length<=12&&manifest.verify.every(s=>typeof s==='string'&&s.length<=180&&Array.from(s).every(ch=>ch.charCodeAt(0)>=32)),'verification instructions missing');
  need(['source','unit','browser-local','hardware'].includes(manifest.evidence),'evidence label missing');
  need(policy.diffSha256===manifest.diffSha256,'not the independently pinned diff');
  need(Array.isArray(manifest.files)&&manifest.files.length===policy.paths.length,'file count mismatch');
