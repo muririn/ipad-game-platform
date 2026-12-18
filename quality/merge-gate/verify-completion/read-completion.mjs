@@ -14,9 +14,10 @@ const logLimit = 1024*1024;
 const receiptSchema = 'ipad-game.verify-pr-checkout.v1';
 export function parseReceipt(log) {
   requireFact(typeof log==='string' && log.length<=logLimit);
-  const candidates=log.split(/\r?\n/).filter(line=>/^(?:\d{4}-\d{2}-\d{2}T[0-9:.]+Z )?VERIFY_PR_CHECKOUT_V1 /.test(line));
+  const marker=/^(?:\d{4}-\d{2}-\d{2}T[0-9:.]+Z )?VERIFY_PR_CHECKOUT_V1 /;
+  const candidates=log.split(/\r?\n/).filter(line=>marker.test(line));
   requireFact(candidates.length===1);
-  const data=candidates[0].split('VERIFY_PR_CHECKOUT_V1 ')[1];
+  const data=candidates[0].replace(marker,'');
   // Exactly the compact JSON emitted by the trusted Verify job, ordered fields
   // and strict syntax; duplicate keys, escaped names and free text are rejected.
   requireFact(typeof data==='string' && /^\{"schema":"ipad-game\.verify-pr-checkout\.v1","repoId":[1-9][0-9]{0,14},"pr":[1-9][0-9]{0,11},"run":[1-9][0-9]{0,14},"attempt":[1-9][0-9]{0,8},"base":"[a-f0-9]{40}","head":"[a-f0-9]{40}","testedMerge":"[a-f0-9]{40}"\}$/.test(data));
