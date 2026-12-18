@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useEffectEvent, useRef, useState, type PointerEvent, type KeyboardEvent } from 'react';
 import { BOARD, MAX_INPUTS, encodeTarget, initialState, step, verifyReplay, type BreakoutReplay, type BreakoutState } from './breakout-rules';
+import { createBreakoutSound } from './breakout-sound';
 import { AUTOSAVE_INTERVAL_MS, shouldAutosave } from './autosave';
 import { attachBreakoutSuspension, boardTarget, createStartFence, emptyClock, frameBudget } from './breakout-clock';
 import { createSaveAttempt, decodeCheckpoint, encodeCheckpoint, type GameApi, type LocalRun, type RankEntry, type SaveAttempt } from './local-client';
@@ -23,6 +24,11 @@ function draw(canvas: HTMLCanvasElement | null, game: BreakoutState) {
 
 export function Breakout({api, onPracticeFrame, suspended = false}: {api?: GameApi; suspended?: boolean; onPracticeFrame?: (result: Pick<BreakoutState, 'score' | 'lives' | 'status'>) => void}) {
   const usesServer = Boolean(api);
+  const [sound] = useState(() => createBreakoutSound(() => new AudioContext(), () => !document.hidden));
+  const [soundOn, setSoundOn] = useState(false);
+  function toggleSound() {
+    if (!suspended) void sound.toggle().then(enabled => { if (enabled) sound.pulse('brick'); setSoundOn(sound.isOn()); });
+  }
   const canvas = useRef<HTMLCanvasElement>(null);
   const sim = useRef({ state: initialState(0), seed: 0, clock: emptyClock(), target: 0, used: 0, replay: [] as ReplayInput[], paused: true });
   const [view, setView] = useState<View>({score: 0, lives: 3, status: 'playing', paused: true});
@@ -205,14 +211,16 @@ export function Breakout({api, onPracticeFrame, suspended = false}: {api?: GameA
 
   useLayoutEffect(() => {
     if (!suspended) return;
+    sound.silence(); setSoundOn(false);
     startFence.current.suspend();
     sim.current.paused = true;
     sim.current.clock = emptyClock();
     sync();
-  },[suspended]);
+  },[suspended,sound]);
 
   useEffect(() => {
     const pause = () => {
+      sound.silence(); setSoundOn(false);
       startFence.current.suspend();
       sim.current.paused = true;
       sim.current.clock = emptyClock();
@@ -238,6 +246,9 @@ export function Breakout({api, onPracticeFrame, suspended = false}: {api?: GameA
           if (!usesServer) setReceipt(verifyReplay(current.seed, {frames: current.state.frame, inputs: current.replay}));
         }
         if (frames > 0) draw(canvas.current, current.state);
+        if (sim.current.state.status === 'won') sound.pulse('win');
+        else if (lives > current.state.lives) sound.pulse('miss');
+        else if (score < current.state.score) sound.pulse('brick');
         if (score !== current.state.score || lives !== current.state.lives || current.paused) sync();
       }
       request = requestAnimationFrame(tick);
@@ -246,8 +257,9 @@ export function Breakout({api, onPracticeFrame, suspended = false}: {api?: GameA
     return () => {
       cancelAnimationFrame(request);
       detachSuspension();
+      sound.silence();
     };
-  }, [usesServer]);
+  }, [usesServer,sound]);
 
   function pointer(event: PointerEvent<HTMLCanvasElement>) {
     if (sim.current.paused || !event.isPrimary) return;
@@ -266,6 +278,7 @@ export function Breakout({api, onPracticeFrame, suspended = false}: {api?: GameA
   return <section aria-label="ブロック崩し">
     <button type="button" onClick={newGame} disabled={busy || saveRetry}>{hasStarted ? '最初から' : 'プレイ開始'}</button>{' '}
     <button type="button" onClick={togglePause} disabled={busy || saveRetry || !hasStarted || view.status !== 'playing'}>{view.paused ? '再開' : '一時停止'}</button>
+    <button type="button" onClick={toggleSound} aria-pressed={soundOn} disabled={suspended}>{soundOn ? '効果音をオフ' : '効果音をオン'}</button>
     <p>スコア {view.score} / 残機 {view.lives}</p>
     <p role="status">{view.status === 'won' ? 'クリア' : view.status === 'lost' ? 'ゲーム終了' : view.paused ? '一時停止中' : 'プレイ中'}</p>
     <canvas ref={canvas} className="game-board" width={BOARD.width} height={BOARD.height} tabIndex={0}
