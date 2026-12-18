@@ -9,13 +9,23 @@ const outcomeKinds = new Set(['failed','passed','not-tested']);
 const revision = /^[0-9a-f]{40}$/;
 const shape = (v, keys) => v !== null && typeof v === 'object' && !Array.isArray(v)
   && Object.keys(v).length === keys.length && keys.every(k => Object.hasOwn(v,k));
-export function collectPlaytestCandidates(observations, openIssues = []) {
-  if (!Array.isArray(observations) || observations.length > 100 || !Array.isArray(openIssues) || openIssues.length > 100) throw new TypeError('invalid input');
+export function collectPlaytestCandidates(observations, openIssues = [], dispositions = []) {
+  if (!Array.isArray(observations) || observations.length > 100 || !Array.isArray(openIssues) || openIssues.length > 100
+    || !Array.isArray(dispositions) || dispositions.length > 100) throw new TypeError('invalid input');
   const existing = new Map();
   for (const row of openIssues) {
     if (!shape(row,['symptom','issueNumber']) || !Object.hasOwn(cases,row.symptom)
       || !Number.isSafeInteger(row.issueNumber) || row.issueNumber < 1 || existing.has(row.symptom)) throw new TypeError('invalid input');
     existing.set(row.symptom,row.issueNumber);
+  }
+  const cancelled = new Set();
+  for (const row of dispositions) {
+    if (!shape(row,['symptom','device','revision','disposition']) || typeof row.symptom !== 'string' || !Object.hasOwn(cases,row.symptom)
+      || !deviceKinds.has(row.device) || typeof row.revision !== 'string' || !revision.test(row.revision)
+      || !['cancelled','obsolete'].includes(row.disposition)) throw new TypeError('invalid input');
+    const key = row.symptom+':'+row.device+':'+row.revision;
+    if (cancelled.has(key)) throw new TypeError('invalid input');
+    cancelled.add(key);
   }
   const groups = new Map();
   for (const row of observations) {
@@ -23,6 +33,10 @@ export function collectPlaytestCandidates(observations, openIssues = []) {
       || !deviceKinds.has(row.device) || typeof row.revision !== 'string' || !revision.test(row.revision)
       || !Object.hasOwn(cases,row.symptom) || !outcomeKinds.has(row.outcome)) throw new TypeError('invalid input');
     if (row.outcome === 'not-tested') continue;
+    // An explicit prior disposition applies only to that exact observation.
+    // An open issue takes precedence: the failed evidence is linked, not dropped.
+    if (row.outcome === 'failed' && !existing.has(row.symptom)
+      && cancelled.has(row.symptom+':'+row.device+':'+row.revision)) continue;
     const g = groups.get(row.symptom) ?? new Map();
     const stamp = row.device+':'+row.revision;
     const entry = g.get(stamp) ?? {device:row.device,revision:row.revision,outcomes:[]};
