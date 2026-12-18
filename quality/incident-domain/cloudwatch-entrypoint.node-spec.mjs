@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
+import {readFileSync} from 'node:fs';
+import {gzipSync} from 'node:zlib';
 import {makeCloudWatchHandler,makeCloudWatchMetrics,makeTokyoCloudWatchHandler} from './cloudwatch-entrypoint.mjs';
 import {DurableIncidentQueue} from './durable.ts';
 
@@ -89,4 +91,44 @@ test('deployment composition pins Tokyo and one SDK attempt', async()=>{
    queue:{lambda:()=>assert.fail('closed gate')},clock:()=>base+2*P,isOperational:async()=>false});
  assert.deepEqual(config,{region:'ap-northeast-1',maxAttempts:1});
  assert.equal((await run(sweep(base+2*P),deadline)).state,'held');
+});
+
+const resources=JSON.parse(readFileSync(new URL('../../infra/observability/template.json',import.meta.url))).Resources;
+const mockEvent={id:'00000000-0000-4000-8000-000000000000',time:'2026-12-17T12:05:00Z'};
+const make=(send,queue,gate=()=>true)=>makeCloudWatchHandler({client:{send},GetMetricDataCommand:class{constructor(input){this.input=input}},queue:{lambda:queue},isOperational:gate,clock:()=>Date.parse('2026-12-17T12:10:00Z')});
+const context={getRemainingTimeInMillis:()=>3000};
+test('exact IaC takes metric filters, not a raw Logs subscription; encoded raw data never reaches scope gate or SDK',async()=>{
+ assert.equal(Object.values(resources).some(r=>r.Type==='AWS::Logs::SubscriptionFilter'),false);
+ const data=gzipSync(JSON.stringify({messageType:'DATA_MESSAGE',logEvents:[{id:'fixture',message:'SYNTHETIC_PRIVATE_CANARY'}]})).toString('base64');
+ const never=()=>assert.fail('unauthorized boundary call');
+ const f=make(never,never,never);
+ for(const event of [{awslogs:{data}},{awslogs:{data:'malformed'}},{...mockEvent,source:'aws.cloudwatch',detail:{}}]) assert.deepEqual(await f(event,context),{state:'ignored',recorded:0});
+});
+test('each exact EventBridge transformer reaches its matching closed metric and sanitized deduplicated records',async()=>{
+ const filters=Object.values(resources).filter(r=>r.Type==='AWS::Logs::MetricFilter');
+ const rules=Object.values(resources).filter(r=>r.Type==='AWS::Events::Rule');
+ assert.ok(rules.length>0); assert.equal(filters.length,rules.length);
+ for(const rule of rules){
+  const tr=rule.Properties.Targets[0].InputTransformer;
+  const input=JSON.parse(tr.InputTemplate.replace(/<(id|at)>/g,(_,k)=>JSON.stringify(mockEvent[tr.InputPathsMap[k].slice(2)])));
+  const signal={code:input.code,severity:input.severity};
+  const [filter]=filters.filter(x=>x.Properties.MetricTransformations[0].MetricName===signal.code+'-'+signal.severity);
+  assert.ok(filter);
+  const expected=filter.Properties.MetricTransformations[0];
+  const receipts=new Map();
+  const f=make(async({input})=>{
+   const q=input.MetricDataQueries[0];
+   assert.deepEqual(q.MetricStat.Metric,{Namespace:expected.MetricNamespace,MetricName:expected.MetricName});
+   assert.equal(q.MetricStat.Stat,'Sum');
+   assert.equal(input.StartTime.toISOString(),'2026-12-17T12:00:00.000Z');
+   return {MetricDataResults:[{Id:'closedbucket',StatusCode:'Complete',Values:[2],Timestamps:[input.StartTime]}]};
+  },(key,body)=>{
+   assert.deepEqual(JSON.parse(body),signal);assert.notEqual(key,mockEvent.id);
+   if(receipts.has(key)) return 'duplicate';
+   receipts.set(key,body);return 'recorded';
+  });
+  assert.deepEqual(await f(input,context),{state:'complete',recorded:2});
+  assert.deepEqual(await f({...input,alarmEventId:'00000000-0000-4000-8000-000000000001'},context),{state:'complete',recorded:0});
+  assert.equal(receipts.size,2);
+ }
 });
