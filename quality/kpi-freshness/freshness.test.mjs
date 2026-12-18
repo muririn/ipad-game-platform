@@ -1,0 +1,78 @@
+import {test} from 'vitest';
+import assert from 'node:assert/strict';
+import {dailyCoverage,freshnessLimitMs,initialFreshness,reduceFreshness} from './freshness.mjs';
+const idle=Array(6).fill('idle');
+const tick=(s,at)=>reduceFreshness(s,{type:'tick',at}).state;
+const success=(s,at,observed,slots=idle)=>reduceFreshness(s,{type:'fetched',at,observation:{at:observed,slots}}).state;
+test('six measured idle slots are zero; exactly 40min stays known, +1ms is unknown',()=>{
+ const s=success(initialFreshness(),1000,1000);
+ assert.deepEqual(s.display,{state:'observed',active:0});
+ assert.deepEqual(tick(s,1000+freshnessLimitMs).display,{state:'observed',active:0});
+ const x=tick(s,1001+freshnessLimitMs);
+ assert.deepEqual(x.display,{state:'unknown',reason:'update_delayed'});
+ assert.equal(x.outageSince,1001+freshnessLimitMs);
+});
+test('successful re-fetch of old observation does not revive freshness',()=>{
+ const s=success(initialFreshness(),1000,900);
+ const x=success(s,10000+freshnessLimitMs,900);
+ assert.equal(x.lastSuccessfulFetchAt,10000+freshnessLimitMs);
+ assert.equal(x.lastObservation.at,900);
+ assert.equal(x.display.reason,'update_delayed');
+ assert.equal(x.notice.since,901+freshnessLimitMs);
+});
+test('failed or incomplete collection has no active number; retry does not double-notify; recovery visible',()=>{
+ let s=success(initialFreshness(),100,99);
+ s=reduceFreshness(s,{type:'fetch_failed',at:101}).state;
+ assert.deepEqual(s.display,{state:'unknown',reason:'collection_failed'});
+ assert.equal(s.lastSuccessfulFetchAt,100);
+ assert.equal(s.notice.kind,'outage');
+ s=success(s,102,101,['busy']);
+ assert.equal(s.display.reason,'missing_or_invalid_observation');
+ assert.equal(s.notice,null);
+ assert.equal(s.lastSuccessfulFetchAt,102);
+ assert.equal(s.lastObservation.at,99);
+ s=success(s,120,110,['busy',...idle.slice(0,5)]);
+ assert.deepEqual(s.display,{state:'observed',active:1});
+ assert.deepEqual(s.notice,{kind:'recovered',at:120,durationMs:19});
+ assert.equal(tick(s,121).notice,null);
+ assert.equal(reduceFreshness(s,{type:'fetch_failed',at:122}).state.notice.kind,'outage');
+});
+test('malformed, out-of-order, future or conflicting samples cannot produce zero',()=>{
+ const s=success(initialFreshness(),100,99);
+ assert.equal(reduceFreshness(s,{type:'fetch_failed',at:99}).accepted,false);
+ for(const [at,slots] of [[101,idle],[98,idle],[99,['busy',...idle.slice(0,5)]],[99,[null,...idle.slice(0,5)]],[99,Array(6)]]){
+  assert.equal(success(s,100,at,slots).display.state,'unknown');
+ }
+});
+test('daily measurement uses all six slots over whole UTC day; missing is not zero',()=>{
+ const expected=6*86400;
+ assert.deepEqual(dailyCoverage(undefined),{expectedSlotSeconds:expected,measuredSlotSeconds:null,
+  unmeasuredSlotSeconds:null,coverage:null});
+ assert.equal(dailyCoverage(0).unmeasuredSlotSeconds,expected);
+ assert.equal(dailyCoverage(expected/4).coverage,.25);
+ assert.equal(dailyCoverage(expected+1).coverage,null);
+});
+
+test('first healthy wake after an unobserved timed gap preserves recovery duration',()=>{
+ const s=success(initialFreshness(),100,99);
+ const t=99+freshnessLimitMs+2000;
+ const recovered=success(s,t,t-1);
+ assert.deepEqual(recovered.notice,{kind:'recovered',at:t,durationMs:1999});
+ assert.equal(recovered.display.state,'observed');
+});
+test('successful transport carrying a pre-outage sample is not source recovery',()=>{
+ const start=Date.parse('2026-12-18T17:00:00Z'),m=60000;
+ let s=success(initialFreshness(),start,start);
+ s=reduceFreshness(s,{type:'fetch_failed',at:start+30*m}).state;
+ s=success(s,start+31*m,start);
+ assert.deepEqual(s.display,{state:'unknown',reason:'awaiting_new_observation'});
+ assert.equal(s.lastSuccessfulFetchAt,start+31*m);
+ assert.equal(s.lastObservation.at,start);
+ assert.equal(s.notice,null);
+ s=success(s,start+32*m,start+29*m);
+ assert.deepEqual(s.display,{state:'unknown',reason:'awaiting_new_observation'});
+ assert.equal(s.notice,null);
+ s=success(s,start+33*m,start+30*m);
+ assert.deepEqual(s.display,{state:'observed',active:0});
+ assert.deepEqual(s.notice,{kind:'recovered',at:start+33*m,durationMs:3*m});
+});
