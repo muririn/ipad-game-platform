@@ -7,14 +7,14 @@ import re
 parser=ArgumentParser()
 parser.add_argument('--v46',required=True,type=Path)
 parser.add_argument('--chromium',type=Path)
-parser.add_argument('--variant',choices=('all','normal','no-renderer','missing','throw','partial'),default='all')
+parser.add_argument('--variant',choices=('all','normal','no-renderer','first-draw-throws','missing','throw','partial'),default='all')
 args=parser.parse_args()
 orig=args.v46.read_bytes()
 candidate=compose(orig)
 blocked=re.sub(rb'<script id="station-mount">.*?</script>',b'',candidate,flags=re.S)
 assert blocked!=candidate and b'id="station-watchdog"' in blocked
 assert re.findall(rb'<script id="game">(.*?)</script>',orig,re.S)==re.findall(rb'<script id="game">(.*?)</script>',candidate,re.S)
-modes=['normal','no-renderer','missing','throw','partial'] if args.variant=='all' else [args.variant]
+modes=['normal','no-renderer','first-draw-throws','missing','throw','partial'] if args.variant=='all' else [args.variant]
 launch_args={'args':['--no-sandbox']}
 if args.chromium:launch_args['executable_path']=str(args.chromium.resolve())
 with sync_playwright() as p:
@@ -27,6 +27,16 @@ with sync_playwright() as p:
    g=c.new_page();g.on('pageerror',lambda e:errors.append(str(e)));g.on('console',lambda m:errors.append(m.text) if m.type=='error' else None)
    L=lambda n:g.locator('#'+n)
    c.add_init_script("""(()=>{window.audit={gets:0,sets:0};let g=Storage.prototype.getItem,s=Storage.prototype.setItem;Storage.prototype.getItem=function(...a){window.audit.gets++;return g.apply(this,a)};Storage.prototype.setItem=function(...a){window.audit.sets++;return s.apply(this,a)};window.fixture=()=>g.call(localStorage,'paper-traveler-checkpoint-v1');})();""")
+   if failure=='first-draw-throws':
+    g.clock.install()
+    c.add_init_script("""(()=>{
+     window.firstDrawCalls=0;
+     const real=CanvasRenderingContext2D.prototype.fillRect;
+     CanvasRenderingContext2D.prototype.fillRect=function(...args){
+      if(this.canvas.id==='world'){window.firstDrawCalls++;throw new Error('synthetic station first draw failure');}
+      return real.apply(this,args);
+     };
+    })();""")
    def tap(id):L(id).tap(timeout=5500)
    g.goto('http://entry192.local/')
    tap('new-game');tap('station-ticket')
@@ -63,6 +73,15 @@ with sync_playwright() as p:
      assert '表示できません' in L('boot-192-status-copy').inner_text()
      tap('station-retry')
      L('station-retry').wait_for(state='visible',timeout=5800)
+    elif failure=='first-draw-throws':
+     g.clock.run_for(125)
+     assert g.evaluate('window.firstDrawCalls')==1
+     assert L('boot-192-status').is_visible() and not L('station-retry').is_visible()
+     g.clock.run_for(4100)
+     assert L('station-retry').is_visible() and '本編の記録は変更していません' in L('boot-192-status-copy').inner_text()
+     assert not L('station-stage').locator('canvas').count()
+     g.clock.run_for(4100)
+     assert g.evaluate('window.firstDrawCalls')==1  # No automatic retry.
     else:
      L('boot-192-status').wait_for(state='hidden',timeout=5800)
      stage=L('station-stage')
@@ -84,7 +103,13 @@ with sync_playwright() as p:
     assert L('station-stage').locator('div').count()==0 and len(requests)==2
    tap('continue-game')
    assert L('story-stage').is_visible() and L('station-doorway').is_visible() and g.evaluate('window.fixture()')==original
+   if failure=='first-draw-throws':
+    # Only this injected exception is expected; delivery can include its stack.
+    expected='synthetic station first draw failure'
+    injected=[e for e in errors if e.splitlines()[0] in (expected,'Error: '+expected)]
+    assert len(injected)<=1,injected
+    errors=[e for e in errors if e not in injected]
    assert not errors and not outside,(errors,outside)
-   evidence={'normal':'real renderer/touch/portrait', 'no-renderer':'initial abort + deadline + explicit retry'}.get(failure,'accessible dialog fallback without boot')
+   evidence={'normal':'real renderer/touch/portrait', 'no-renderer':'initial abort + deadline + explicit retry', 'first-draw-throws':'mounted renderer fails before readiness; watchdog with no auto retry'}.get(failure,'accessible dialog fallback without boot')
    print(w,h,failure,evidence,'unchanged old save restores PASS',flush=True)
    c.close()
