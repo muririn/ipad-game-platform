@@ -71,7 +71,7 @@ function checkExpiry(){
   timer=setTimeout(checkExpiry,Math.min(2147483647,deadline-Date.now()));
  }
 }
-if(Date.now()<deadline)root.render(<TrialShelf />);
+if(Date.now()<deadline)root.render(import.meta.env.VITE_BREAKOUT_EMBEDDED === "1" ? <Practice /> : <TrialShelf />);
 if(Number.isFinite(deadline)){
  window.addEventListener('focus',checkExpiry,true);
  window.addEventListener('pageshow',checkExpiry,true);
