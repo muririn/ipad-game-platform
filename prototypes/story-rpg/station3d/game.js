@@ -1,6 +1,8 @@
 'use strict';
 const el=id=>document.getElementById(id);
-const canvas=el('world'), ctx=canvas.getContext('2d',{alpha:false}), pad=el('pad'), nub=el('nub');
+const canvas=el('world'), pad=el('pad'), nub=el('nub');
+let ctx=null;
+try{ctx=canvas.getContext('2d',{alpha:false});}catch{ctx=null;}
 const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
 if(!ctx){el('begin').disabled=true;el('quest').hidden=false;el('quest').textContent='この端末では3D試遊を描画できません。';}
 const P={x:0,z:5,face:0}, Y={x:0,z:.5}, S={x:3,z:-1.55};let state='title',step=0,moving=0,last=0,block=0;

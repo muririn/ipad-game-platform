@@ -7,9 +7,9 @@ import base64,json,re
 
 d=Path(__file__).resolve().parent
 V46='6c3bcd5d39a0e23e0a710d2f58e7ae8cf0d2f43a398dc6606861ecb06d85edfa'
-STATION = 'e67e0f38fe54dda3c5f21bb0f94d60b8f9c301856c1a29b80dde983454cb868e'
-RECOVERY = 'c6e35566ca1bfb1404f35b4386e3e1e8119c5b89e8fee574a4c587a0c912bb02'
-OVERLAY = '1b5bf76b1d4eda69e7fc2337c9f9817e086e5307090bb9dd29e0e821a330a3f9'
+STATION = '8a65d419dc5e28788bafbf0dc75012caa7b7bf1b8aeccd57d5c306b64f113c23'
+RECOVERY = '30d818a792eea842b6bee94e10dd905b330c030840cd5622a7d249380415e570'
+OVERLAY = '882da824e0424a57a88241b999378b406226a4dc967115a708079d044d3603c0'
 
 def pin(actual,expected,description):
     if sha256(actual).hexdigest()!=expected:
