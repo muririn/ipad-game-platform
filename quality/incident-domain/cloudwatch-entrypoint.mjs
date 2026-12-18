@@ -45,7 +45,7 @@ export function makeCloudWatchMetrics({client,GetMetricDataCommand,abortSignal})
         const stamp=r?.Timestamps?.[0];
         const sum=r?.Values?.[0];
         if (abortSignal.aborted || response?.NextToken !== undefined || response?.Messages?.length ||
-            r?.StatusCode!=='Complete' || r.Messages?.length || r.Timestamps?.length!==1 ||
+            r?.Id!==queryId || r.StatusCode!=='Complete' || r.Messages?.length || r.Timestamps?.length!==1 ||
             r.Values?.length!==1 || !(stamp instanceof Date) || stamp.getTime()!==query.startMs ||
             !Number.isSafeInteger(sum) || sum<0) return undefined;
         return sum;
