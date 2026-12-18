@@ -1,0 +1,20 @@
+<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>空席の券｜夜の終列車</title><style>
+*{box-sizing:border-box}body{margin:0;background:#1a2032;color:#ffebd3;font:16px system-ui}#view{position:fixed;inset:0;width:100%;height:100%;touch-action:none}
+header,#talk,#recover{position:fixed;background:#161c2beb;border:1px solid #bc9b7d;border-radius:14px;padding:12px}
+header{left:12px;top:max(12px,env(safe-area-inset-top));max-width:min(80vw,440px)}h1{margin:0;font-size:20px}p{margin:.35rem 0}
+#pad{position:fixed;bottom:max(13px,env(safe-area-inset-bottom));left:12px;width:104px;height:104px;border:2px solid #bda49a;border-radius:100%;background:#33334ee3;touch-action:none}#nub{position:absolute;left:34px;top:34px;width:32px;height:32px;border-radius:50%;background:#ffe1aa;transform:translate(var(--x,0),var(--y,0));pointer-events:none}
+#controls{position:fixed;right:12px;bottom:max(13px,env(safe-area-inset-bottom))}button{font:inherit;font-weight:700;min-height:46px;color:#221b26;background:#ffe1aa;border:2px solid #ffd17d;border-radius:12px;padding:0 13px}button:disabled{color:#cabec1;background:#414052;border-color:#8a7881}
+#talk{display:grid;grid-template-columns:84px 1fr;gap:12px;left:12px;right:12px;bottom:126px;max-width:525px;margin:auto}#talk[hidden],#recover[hidden]{display:none}#talk svg{width:84px;height:90px}#talk h2{font-size:17px;margin:0}#recover{inset:26% 10% auto;text-align:center}
+</style></head><body><canvas id="view" aria-label="夜の列車。乗り口、座席、窓"></canvas>
+<header><h1>空席の券｜夜の終列車</h1><p id="goal">列車の灯りを目印に近づく</p><p id="notice" aria-live="polite">手紙を持っている。</p></header>
+<div id="pad" aria-label="左下の移動スティック"><span id="nub"></span></div><div id="controls"><button id="act" type="button" disabled>近くで操作</button></div>
+<aside id="talk" hidden><svg viewBox="0 0 84 90" role="img" aria-label="ユイの肩上の試作絵"><rect width="84" height="90" rx="8" fill="#cbabb6"/><path d="M15 57q-11-50 31-50 34 4 26 49l-18 9z" fill="#332831"/><path d="M25 38q9-25 33-17 12 22-1 39-20 14-32-22z" fill="#e0b58f"/><path d="M14 43Q20 6 52 10l17 16-16-5-12 6-16 1z" fill="#332831"/><path d="M61 39q19 24 8 39l-12 2 4-12-9-12z" fill="#493846"/><path d="M8 90q0-22 28-26l20 2q20 1 24 24z" fill="#ead6b9"/><path d="m30 64 14 7 15-7 7 15-20 7-21-8z" fill="#7d485a"/><path d="M31 43q4-6 8 0m12 0q4-6 8 0m-18 10q5 6 11 0" fill="none" stroke="#352737" stroke-width="2" stroke-linecap="round"/></svg><div><h2>ユイ</h2><p>窓に映ってる。ずっと空席だったんじゃない。かせまるが、次の人の場所を残してくれてたんだ。</p><button id="close">閉じる</button></div></aside>
+<section id="recover" role="alert" hidden><p>列車の画面を表示できませんでした。記録はそのままです。</p><button id="retry">再試行</button></section>
+<script type="module">
+import('./game.mjs').catch(()=>{
+ const retry=document.getElementById('recover');
+ retry.querySelector('p').textContent='列車のデータを読み込めませんでした。記録はそのままです。';
+ retry.hidden=false;
+ document.getElementById('retry').onclick=()=>location.reload();
+});
+</script></body></html>
