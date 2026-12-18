@@ -187,8 +187,14 @@ export function Breakout({api, onPracticeFrame, suspended = false}: {api?: GameA
         setNetwork('画面の得点とサーバーの再計算結果が一致しません。記録にはサーバーの得点が使われます。');
         return;
       }
-      setRanking(await api.getRanking());
-      setNetwork('サーバーでスコアを再計算し、順位表を更新しました。');
+      try {
+        setRanking(await api.getRanking());
+        setNetwork('サーバーでスコアを再計算し、順位表を更新しました。');
+      } catch (error) {
+        setNetwork(error instanceof Error && error.message === 'AUTH_REQUIRED'
+          ? 'スコアは記録されました。順位表を見るにはログインし直してください。'
+          : 'スコアは記録されました。順位表だけ取得できませんでした。「順位表を取得」で再試行できます。');
+      }
     });
   }
 
