@@ -68,3 +68,20 @@ it('keeps the timeout active while response JSON is stalled', async () => {
   await vi.advanceTimersByTimeAsync(LOCAL_API_TIMEOUT_MS);
   await expected;
 });
+
+it('does not acknowledge a response carrying other replay bytes and retries the same request', async () => {
+  const attempt = createSaveAttempt(3, 'wrong-ack-0001', {frames: 42, packed: '01502'});
+  const send = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({revision: 4, payload: {frames: 41, packed: '01502'}}))
+    .mockResolvedValueOnce(Response.json({revision: 4, payload: {packed: '01502', frames: 42}}));
+  vi.stubGlobal('fetch', send);
+  try {
+    await expect(putSave(attempt)).rejects.toThrow(/^INVALID_SAVE_RECEIPT$/);
+    await expect(putSave(attempt)).resolves.toMatchObject({revision: 4});
+    expect(send.mock.calls.map(([path, request]) => [path, request?.body])).toEqual([
+      ['/api/games/breakout/save', attempt.serialized], ['/api/games/breakout/save', attempt.serialized],
+    ]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

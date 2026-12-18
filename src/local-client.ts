@@ -35,10 +35,38 @@ export function createSaveAttempt(expectedRevision: number, requestId: string, p
   return Object.freeze({serialized: JSON.stringify({expectedRevision, requestId, payload})});
 }
 
+// A matching revision alone is not proof that this replay reached storage.
+function sameSaveJson(left: unknown, right: unknown, depth = 0): boolean {
+  if (depth > 16) return false;
+  if (left === right) return true;
+  if (!left || !right || typeof left !== 'object' || typeof right !== 'object') return false;
+  if (Array.isArray(left)) {
+    return Array.isArray(right) && left.length === right.length &&
+      left.every((value, index) => sameSaveJson(value, right[index], depth + 1));
+  }
+  if (Array.isArray(right)) return false;
+  const expected = left as Record<string, unknown>;
+  const received = right as Record<string, unknown>;
+  const fields = Object.keys(expected);
+  return fields.length === Object.keys(received).length &&
+    fields.every(key => Object.hasOwn(received, key) && sameSaveJson(expected[key], received[key], depth + 1));
+}
+
+export function verifySaveReceipt(attempt: SaveAttempt, result: LocalSave): LocalSave {
+  const sent = JSON.parse(attempt.serialized) as {expectedRevision?: number; payload?: unknown} | null;
+  if (!sent || !Number.isSafeInteger(sent.expectedRevision) || sent.expectedRevision === undefined ||
+      sent.expectedRevision < 0 || sent.expectedRevision >= Number.MAX_SAFE_INTEGER ||
+      !result || result.revision !== sent.expectedRevision + 1 ||
+      !Object.hasOwn(sent, 'payload') || !sameSaveJson(sent.payload, result.payload)) {
+    throw new Error('INVALID_SAVE_RECEIPT');
+  }
+  return result;
+}
+
 export const startRun = () => send<LocalRun>(base + '/runs', 'POST');
 export const getSave = () => send<LocalSave | null>(base + '/save');
-export const putSave = (attempt: SaveAttempt) =>
-  send<LocalSave>(base + '/save', 'PUT', attempt.serialized);
+export const putSave = async (attempt: SaveAttempt) =>
+  verifySaveReceipt(attempt, await send<LocalSave>(base + '/save', 'PUT', attempt.serialized));
 export const finishRun = (runId: string, replay: BreakoutReplay) =>
   send<{score: number}>('/api/runs/' + encodeURIComponent(runId) + '/finish', 'POST', JSON.stringify({replay, displayName: 'ローカルプレイヤー'}));
 export const getRanking = () => send<RankEntry[]>(base + '/ranking');
