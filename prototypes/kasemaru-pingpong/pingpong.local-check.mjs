@@ -1,3 +1,5 @@
+import process from 'node:process';
+import { Buffer } from 'node:buffer';
 import {URL} from "node:url";
 import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
