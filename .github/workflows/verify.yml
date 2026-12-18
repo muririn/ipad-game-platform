@@ -65,6 +65,39 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 3
+      - name: Verify synthetic frontend package on private main (no upload)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'muririn/ipad-game-platform' && github.event.repository.private == true
+        env:
+          VITE_GAME_APP_ORIGIN: https://fixture.example.com
+          VITE_COGNITO_DOMAIN: https://fixture-auth.auth.ap-northeast-1.amazoncognito.com
+          VITE_COGNITO_ISSUER: https://cognito-idp.ap-northeast-1.amazonaws.com/ap-northeast-1_Synthetic
+          VITE_COGNITO_CLIENT_ID: '12345678901234567890123456'
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$VITE_GAME_APP_ORIGIN" = 'https://fixture.example.com'
+          npm run build:release-like
+          stage="$(python3 quality/release-artifact/stage_frontend.py dist "$RUNNER_TEMP" "$GITHUB_SHA")"
+          trap 'rm -rf -- "$stage"' EXIT
+          manifest="$stage/artifact-manifest.json"
+          node quality/release-artifact/artifact.mjs verify dist . "$GITHUB_SHA" "$manifest"
+          python3 - dist "$stage" <<'PYTHON'
+          import hashlib, json, pathlib, sys
+          source, target = map(pathlib.Path, sys.argv[1:])
+          receipt = json.loads((target / "artifact-manifest.json").read_bytes())
+          entries = {x["path"]: x for x in receipt["files"]}
+          found = {p.relative_to(target).as_posix() for p in target.rglob("*") if p.is_file()}
+          if found != set(entries) | {"artifact-manifest.json"}:
+              raise SystemExit("Staged inventory mismatch")
+          for name, expected in entries.items():
+              a, b = (source / name).read_bytes(), (target / name).read_bytes()
+              if a != b or hashlib.sha256(b).hexdigest() != expected["sha256"]:
+                  raise SystemExit("Staged bytes mismatch")
+          PYTHON
+          digest="$(sha256sum "$manifest" | cut -d ' ' -f 1)"
+          [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+          printf 'Synthetic frontend probe only (not uploaded/deployed). Commit %s, Verify run %s attempt %s, manifest SHA-256 %s.\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$digest" >> "$GITHUB_STEP_SUMMARY"
 
   pr-binding:
     name: Record tested PR merge binding
