@@ -63,6 +63,12 @@ test('a complete immutable snapshot is dry-run only; stale main and incomplete l
  ]);
  const client={json:p=>{assert.ok(data.has(p.slice(base.length)),p);return data.get(p.slice(base.length));},
    log:id=>{assert.equal(id,71);return record;}};
+ const assertStage=async(stage,override)=>assert.deepEqual(
+   await evaluate(trigger,a,{...client,...override}),{state:'hold',reason:'EVIDENCE_UNAVAILABLE',stage});
+ await assertStage('VERIFY_RECEIPT_JOB',{json:p=>{if(p.includes('/jobs?'))throw new Error('private metadata');return client.json(p);}});
+ await assertStage('VERIFY_RECEIPT_READ',{log:()=>{throw new Error('private redirect URL');}});
+ await assertStage('VERIFY_RECEIPT_PARSE',{log:()=>record+' private payload'});
+ await assertStage('VERIFY_RECEIPT_IDENTITY',{log:()=>record.replace('"attempt":3','"attempt":2')});
  const result=await evaluate(trigger,a,client);
  assert.equal(result.state,'dry-run-eligible');
  await assert.rejects(evaluate(trigger,d,client));
