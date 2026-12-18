@@ -37,7 +37,7 @@ const cases=[
  ['live kind cannot obtain attestation',x=>x.data.live.kind='cached_document',['before','version','deploy','live'],'live_version_unverified'],
  ['missing after time blocks QA',x=>delete x.data.after.readAt,all.slice(0,-1),'read_evidence_unavailable'],
  ['QA play cannot be after its evidence read',x=>x.data.qa.at=t+55,all,'read_evidence_unavailable'],
- ['aborted zero calls',x=>{const c=new AbortController();c.abort();x.options.signal=c.signal},[],'read_evidence_unavailable']
+ ['aborted zero calls',x=>{const c=new globalThis.AbortController();c.abort();x.options.signal=c.signal},[],'read_evidence_unavailable']
 ];
 for(const [name,change,order,reason] of cases)test(name,async()=>{
  const x=scenario();change(x);
@@ -58,7 +58,7 @@ test('one total deadline denies a read that ignores cancellation, even with no h
  const y=await read(x.input,x.options);
  assert.deepEqual(y,{allow:false,reason:'read_evidence_unavailable'});
  late();
- await new Promise(resolve=>setTimeout(resolve,0));
+ await new Promise(resolve=>globalThis.setTimeout(resolve,0));
  assert.deepEqual(x.events,['before','version','deploy','live']);
 });
 test('the same total deadline also bounds proof and never reaches after or QA',async()=>{
@@ -69,7 +69,7 @@ test('the same total deadline also bounds proof and never reaches after or QA',a
  };
  assert.deepEqual(await read(x.input,x.options),{allow:false,reason:'read_evidence_unavailable'});
  late();
- await new Promise(resolve=>setTimeout(resolve,0));
+ await new Promise(resolve=>globalThis.setTimeout(resolve,0));
  assert.deepEqual(x.events,all.slice(0,5));
 });
 test('invalid deadline configuration does not start reading',async()=>{

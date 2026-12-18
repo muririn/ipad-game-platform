@@ -26,12 +26,12 @@ export async function readTrialSequence(input,{registry,read,attestLive,clock,si
      !atom(want.version)||!['chromium_fixture','apple_safari_device','ipad_home_screen_device'].includes(want.require)||
      typeof read!=='function'||typeof attestLive!=='function'||typeof clock!=='function')return hold('read_scope_unverified');
   if(!Number.isSafeInteger(timeoutMs)||timeoutMs<1||timeoutMs>5000)return hold('read_evidence_unavailable');
-  const controller=new AbortController();
+  const controller=new globalThis.AbortController();
   const {signal}=controller;
   forwardAbort=()=>controller.abort();
   if(hostSignal?.aborted)forwardAbort();
   else hostSignal?.addEventListener('abort',forwardAbort,{once:true});
-  deadline=setTimeout(forwardAbort,timeoutMs);
+  deadline=globalThis.setTimeout(forwardAbort,timeoutMs);
   const scope=Object.freeze(clean(want,['site','version','catalogKey']));
   let firstReadAt, lastReadAt, lastClock;
   function observeClock(){
@@ -86,7 +86,7 @@ export async function readTrialSequence(input,{registry,read,attestLive,clock,si
   return calc({want,before,version,deploy,live,after,qa,now:observeClock()},proof);
  }catch{return hold('read_evidence_unavailable');}
  finally{
-  if(deadline!==undefined)clearTimeout(deadline);
+  if(deadline!==undefined)globalThis.clearTimeout(deadline);
   if(forwardAbort)hostSignal?.removeEventListener('abort',forwardAbort);
  }
 }
