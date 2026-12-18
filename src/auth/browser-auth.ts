@@ -1,8 +1,8 @@
-import {createPkceClient} from './pkce';
+import {createPkceClient,SignInError} from './pkce';
 import {createCognitoProofVerifier,productionAuthConfig} from './cognito-proof';
 import {createProductionGameApi} from './game-api';
 
-export type BrowserAuthState = 'unavailable'|'pending'|'loggedOut'|'loginFailed'|'sessionEnded'|'authenticated';
+export type BrowserAuthState = 'unavailable'|'pending'|'loggedOut'|'loginFailed'|'loginExpired'|'loginCancelled'|'loginTimedOut'|'sessionEnded'|'authenticated';
 export function startBrowserAuth(browser: Window, env: Record<string, unknown>, send:typeof fetch) {
   const url = new URL(browser.location.href);
   const callback = url.pathname === '/auth/callback';
@@ -35,14 +35,17 @@ export function startBrowserAuth(browser: Window, env: Record<string, unknown>, 
   };
   // Own this lifecycle outside React so StrictMode cannot consume a flow twice.
   browser.addEventListener('pagehide',()=>invalidate('loggedOut'));
+  let returnedToShelf = false;
   const completion = callback && (url.search || url.hash)
     ? client.complete(url.href).then(() => {
-        state = sessionEnd.signal.aborted ? 'loggedOut' : 'authenticated';
+        state = sessionEnd.signal.aborted || returnedToShelf ? 'loggedOut' : 'authenticated';
         if (state === 'authenticated') browser.history.replaceState(null,'','/');
-      }).catch(() => {
-        if (sessionEnd.signal.aborted) return;
+      }).catch((error: unknown) => {
+        if (sessionEnd.signal.aborted || returnedToShelf) return;
         client.forgetSession();
-        state = 'loginFailed';
+        state = error instanceof SignInError && error.code === 'EXPIRED' ? 'loginExpired' :
+          error instanceof SignInError && error.code === 'CANCELLED' ? 'loginCancelled' :
+          error instanceof SignInError && error.code === 'TIMEOUT' ? 'loginTimedOut' : 'loginFailed';
       })
     : undefined;
   if (completion) state = 'pending';
@@ -50,6 +53,14 @@ export function startBrowserAuth(browser: Window, env: Record<string, unknown>, 
   return {
     state:stateNow, completion,
     api:createProductionGameApi({accessToken:client.accessToken,signal:sessionEnd.signal,invalidate:()=>invalidate('sessionEnded')},send),
+    returnToShelf: () => {
+      if (state === 'authenticated') return;
+      returnedToShelf = true;
+      client.forgetSession();
+      state = 'loggedOut';
+      try { browser.history.replaceState(null,'','/'); }
+      catch { browser.location.replace('/'); }
+    },
     signIn:async () => {
       try { browser.location.assign(await client.begin()); }
       catch { state = 'loginFailed'; }
