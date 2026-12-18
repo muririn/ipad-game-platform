@@ -123,7 +123,7 @@ export function makeReader(token, request=globalThis.fetch) {
   }
   return {json,log};
 }
-export async function evaluate(trigger, runnerCommit, client) {
+async function evaluateImpl(trigger, runnerCommit, client, receiptVerified) {
   const {json,log}=client;
   const runId=trigger?.workflow_run?.id;
   requireFact(trigger?.action==='completed' && trigger.repository?.id===1499292716 &&
@@ -155,6 +155,7 @@ export async function evaluate(trigger, runnerCommit, client) {
   }
   if(!(receipt.run===runId && receipt.attempt===run.run_attempt && receipt.base===runnerCommit && receipt.head===run.head_sha))
     return {state:'hold',reason:'EVIDENCE_UNAVAILABLE',stage:'VERIFY_RECEIPT_IDENTITY'};
+  receiptVerified?.();
   const pr=await json(repo+'/pulls/'+receipt.pr);
   const testedCommit=await json(repo+'/git/commits/'+receipt.testedMerge);
   requireFact(testedCommit.sha===receipt.testedMerge && testedCommit.parents?.length===2 &&
@@ -190,12 +191,21 @@ export async function evaluate(trigger, runnerCommit, client) {
     changeSet:{complete:true,base:runnerCommit,head:run.head_sha,files},
     policy:{runnerCommit,protectedInputsUnchanged:true,trustedWorkflowDigest:fingerprint,testedWorkflowDigest:fingerprint}});
 }
+export const evaluate=(trigger,runnerCommit,client)=>evaluateImpl(trigger,runnerCommit,client);
+export async function evaluateObserved(trigger, runnerCommit, client) {
+  let stage='PRE_RECEIPT';
+  try {
+    return await evaluateImpl(trigger,runnerCommit,client,()=>{stage='POST_RECEIPT';});
+  } catch {
+    return {state:'hold',reason:'EVIDENCE_UNAVAILABLE',stage};
+  }
+}
 async function main() {
   let result={state:'hold',reason:'EVIDENCE_UNAVAILABLE'}, observed={};
   try {
     const trigger=JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH,'utf8'));
     observed=upstreamBinding(trigger);
-    result=await evaluate(trigger,process.env.GITHUB_SHA,makeReader(process.env.READ_TOKEN));
+    result=await evaluateObserved(trigger,process.env.GITHUB_SHA,makeReader(process.env.READ_TOKEN));
   } catch {
     // Never emit downloaded log contents, presigned URLs, errors or secrets.
   }
