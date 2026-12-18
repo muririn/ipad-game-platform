@@ -22,7 +22,6 @@ const sourceAllowlist = new Set([
   'ipad-f06/score-input.ts',
   'server/runtime/entrypoint.ts',
   'server/runtime/handler.ts',
-  'server/runtime/incident-signal.ts',
   'server/runtime/production.ts',
   'server/runtime/score-owner-directory.ts',
   'src/breakout-rules.ts',
