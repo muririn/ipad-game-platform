@@ -59,7 +59,7 @@ test('wrong application and exact duplicate records cannot acknowledge a valid l
   assert.equal(await q.acknowledge(a),false);
   row.appId=2;
   await bind(q,a);
-  readback.pages[0].push(structuredClone(row));
+  readback.pages[0].push({...row});
   assert.equal(await q.acknowledge(a),false);
   readback.pages[0].pop();
   await bind(q,a);
