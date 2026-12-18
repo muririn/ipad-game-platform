@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {readFileSync} from 'node:fs';
 import {gzipSync} from 'node:zlib';
+import { URL } from 'node:url';
 import {makeCloudWatchHandler,makeCloudWatchMetrics,makeTokyoCloudWatchHandler} from './cloudwatch-entrypoint.mjs';
 import {DurableIncidentQueue} from './durable.ts';
 
