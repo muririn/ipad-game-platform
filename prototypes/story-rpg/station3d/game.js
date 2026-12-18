@@ -130,7 +130,18 @@ addEventListener('resize',resize);resize();
 function render(now){
  if(!ctx||!W||!H)return;
  const sky=ctx.createLinearGradient(0,0,0,H);sky.addColorStop(0,'#446f91');sky.addColorStop(.68,'#e6bbb1');sky.addColorStop(1,'#9aadc0');ctx.fillStyle=sky;ctx.fillRect(0,0,W,H);
- const target=v(P.x,.25,P.z-.78),cam=add(target,v(3.15,4.45,7.45)),f=unit(sub(target,cam)),r=unit(cross(f,v(0,1,0))),u=cross(r,f),lens=Math.min(W*.96,H*.83);
+ const wideTarget=v(P.x,.25,P.z-.78),wideOffset=v(3.15,4.45,7.45);
+ // At rest only: let the two figures sit side by side, without moving either person.
+ // Walking always uses the unchanged camera and controller directions.
+ const dx=P.x-Y.x,dz=P.z-Y.z,sep=Math.hypot(dx,dz);
+ const rest=state==='play'&&moving===0&&near()==='yui'&&sep>.01;
+ const yuiModal=state==='modal'&&el('modal-title').textContent==='ユイ'&&sep>.01;
+ const showSide=rest||yuiModal;
+ const side=showSide?unit(v(dz,0,-dx)):v(1,0,0);
+ const withinBraidView=side[0]<0?mul(side,-1):side;
+ const focus=showSide?v((P.x+Y.x)*.5,.63,(P.z+Y.z)*.5):wideTarget;
+ const offset=showSide?add(mul(withinBraidView,6.15),v(0,3.25,.92)):wideOffset;
+ const cam=add(focus,offset),f=unit(sub(focus,cam)),r=unit(cross(f,v(0,1,0))),u=cross(r,f),lens=Math.min(W*.96,H*.83);
  const tr=a=>{const p=sub(a,cam);return [dot(p,r),dot(p,u),dot(p,f)]};
  const project=a=>[W*.5+lens*a[0]/a[2],H*.46-lens*a[1]/a[2]];
  const nearClip=(source)=>{const dst=[];for(let i=0;i<source.length;i++){const a=source[i],b=source[(i+1)%source.length];if(a[2]>.20)dst.push(a);if((a[2]>.20)!==(b[2]>.20)){const s=(.20-a[2])/(b[2]-a[2]);dst.push(add(a,mul(sub(b,a),s)));}}return dst;};
