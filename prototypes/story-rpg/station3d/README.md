@@ -24,3 +24,7 @@ The old 2D script and its start/continue/save routes are untouched. The new opti
 The host keeps its own return control, aborts after a four-second missing readiness, and permits only a human-triggered retry. The second nonempty image-frame ack ends loading. Missing, throwing, or partial-opening dialog activation instead returns keyboard focus to a live status in the existing 2D title without initializing 3D. Generation tokens invalidate stale acknowledgements. Existing 2D save bytes remain unchanged while opening/returning. A loaded JavaScript parent is required; the timeout cannot repair a page that never loads or a blocked browser main thread.
 
 No automatic publication. Physical handheld verification and production access are separate from this patch.
+
+### ユイの表情素材
+
+`assets/` に生成済み肩上WebP（通常、喜び、困り）のみを置く。ビルダーが画像ごとのSHA-256を固定し、欠落・差し替えで成果物作成を停止する。素材の埋め込みは組み立て時のみ。現行の組み立て済みHTML、ユーザーのセーブ情報、元の画像シートはコミットしない。表情は台詞に対応し、Playwrightのタッチ試験と物理iPad受入は別として記録する。
