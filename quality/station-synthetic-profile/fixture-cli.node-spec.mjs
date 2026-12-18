@@ -1,3 +1,4 @@
+import { URL } from 'node:url';
 import process from 'node:process';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, readFileSync, readdirSync, rmSync } from 'node:fs';

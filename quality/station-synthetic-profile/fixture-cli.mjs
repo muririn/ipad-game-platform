@@ -1,3 +1,4 @@
+import console from 'node:console';
 import process from 'node:process';
 import { lstatSync, readFileSync, mkdtempSync, writeFileSync, linkSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
