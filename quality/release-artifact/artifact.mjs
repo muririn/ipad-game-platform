@@ -29,6 +29,7 @@ async function safeFile(path) {
   } finally { await handle.close(); }
 }
 
+const bootRoot = '<div id="root"><main aria-labelledby="boot-title"><h1 id="boot-title">ゲームを読み込んでいます</h1><p>画面が切り替わらない場合は、インターネット接続を確認してから、トップを開き直してください。</p><p><a href="/">トップを開き直す</a></p></main></div>';
 const normalize = html => html.trim().replace(/>[\s]+</g, '><');
 function checkEntrypoint(bytes, source, assets) {
   let built = bytes.toString('utf8');
@@ -39,7 +40,7 @@ function checkEntrypoint(bytes, source, assets) {
     built = built.replace(tag, '');
   }
   const scaffold = source.toString('utf8').replace('<script type="module" src="/src/main.tsx"></script>', '');
-  if (normalize(scaffold) !== normalize(built) || !built.includes('<div id="root"></div>') ||
+  if (normalize(scaffold) !== normalize(built) || !['<div id="root"></div>', bootRoot].some(root => normalize(built).includes(root)) ||
       !built.includes('rel="manifest" href="/manifest.webmanifest"') ||
       !built.includes('rel="apple-touch-icon" href="/icon-180.png"')) fail('Unexpected HTML entry shape');
 }
