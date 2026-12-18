@@ -7,14 +7,14 @@ import re
 parser=ArgumentParser()
 parser.add_argument('--v46',required=True,type=Path)
 parser.add_argument('--chromium',type=Path)
-parser.add_argument('--variant',choices=('all','normal','no-renderer','first-draw-throws','missing','throw','partial'),default='all')
+parser.add_argument('--variant',choices=('all','normal','no-renderer','first-draw-throws','nested-escape','missing','throw','partial'),default='all')
 args=parser.parse_args()
 orig=args.v46.read_bytes()
 candidate=compose(orig)
 blocked=re.sub(rb'<script id="station-mount">.*?</script>',b'',candidate,flags=re.S)
 assert blocked!=candidate and b'id="station-watchdog"' in blocked
 assert re.findall(rb'<script id="game">(.*?)</script>',orig,re.S)==re.findall(rb'<script id="game">(.*?)</script>',candidate,re.S)
-modes=['normal','no-renderer','first-draw-throws','missing','throw','partial'] if args.variant=='all' else [args.variant]
+modes=['normal','no-renderer','first-draw-throws','nested-escape','missing','throw','partial'] if args.variant=='all' else [args.variant]
 launch_args={'args':['--no-sandbox']}
 if args.chromium:launch_args['executable_path']=str(args.chromium.resolve())
 with sync_playwright() as p:
@@ -82,6 +82,20 @@ with sync_playwright() as p:
      assert not L('station-stage').locator('canvas').count()
      g.clock.run_for(4100)
      assert g.evaluate('window.firstDrawCalls')==1  # No automatic retry.
+    elif failure=='nested-escape':
+     L('boot-192-status').wait_for(state='hidden',timeout=5800)
+     stage=L('station-stage')
+     inner_focus=lambda:stage.evaluate("(e)=>e.firstElementChild.shadowRoot.activeElement?.id")
+     assert g.evaluate("document.activeElement.id")=='station-return'
+     stage.locator('#begin').tap();stage.locator('#menu').tap()
+     assert inner_focus()=='modal-primary'
+     g.keyboard.press('Tab');assert inner_focus()=='modal-secondary'
+     g.keyboard.press('Shift+Tab');assert inner_focus()=='modal-primary'
+     g.keyboard.press('Escape')
+     stage.locator('#modal').wait_for(state='hidden',timeout=2500)
+     assert L('station-portal').is_visible() and inner_focus()=='menu'
+     g.keyboard.press('Escape')
+     L('station-portal').wait_for(state='hidden',timeout=2500)
     else:
      L('boot-192-status').wait_for(state='hidden',timeout=5800)
      stage=L('station-stage')
@@ -97,7 +111,7 @@ with sync_playwright() as p:
      stage.locator('#act').tap(timeout=3500)
      assert stage.locator('#modal-title').inner_text()=='ユイ'
      assert stage.locator('#yui').evaluate('(im)=>im.complete&&im.naturalWidth>0')
-    tap('station-return')
+    if failure!='nested-escape':tap('station-return')
     assert not L('station-portal').is_visible() and g.evaluate("document.activeElement.id")=='open-station-3d'
     assert original==g.evaluate('window.fixture()') and g.evaluate('window.audit')=={'gets':0,'sets':0}
     assert L('station-stage').locator('div').count()==0 and len(requests)==2
@@ -110,6 +124,6 @@ with sync_playwright() as p:
     assert len(injected)<=1,injected
     errors=[e for e in errors if e not in injected]
    assert not errors and not outside,(errors,outside)
-   evidence={'normal':'real renderer/touch/portrait', 'no-renderer':'initial abort + deadline + explicit retry', 'first-draw-throws':'mounted renderer fails before readiness; watchdog with no auto retry'}.get(failure,'accessible dialog fallback without boot')
+   evidence={'normal':'real renderer/touch/portrait', 'no-renderer':'initial abort + deadline + explicit retry', 'first-draw-throws':'mounted renderer fails before readiness; watchdog with no auto retry', 'nested-escape':'menu Tab loop, first Escape closes only menu, second restores title focus'}.get(failure,'accessible dialog fallback without boot')
    print(w,h,failure,evidence,'unchanged old save restores PASS',flush=True)
    c.close()
