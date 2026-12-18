@@ -53,3 +53,15 @@ test('malformed records do not show secret labels; full storage is non-fatal',()
   assert.equal(book.discover(event(),active),true);
   assert.equal(book.snapshot().count,1);
 });
+
+test('sequential discoveries from two already-open tabs keep both records',()=>{
+  const storage=fake();
+  const first=createCatalog(storage), second=createCatalog(storage);
+  const baker={mode:6,frame:{contentWindow:{}}};
+  const oven={origin:'null',source:baker.frame.contentWindow,data:{type:'pico:collection-discovery',id:'baker-cat'}};
+  assert.equal(first.discover(event(),active),true);
+  assert.equal(second.discover(oven,baker),true);
+  assert.equal(createCatalog(storage).snapshot().count,2);
+  assert.equal(first.snapshot().count,2);
+  assert.equal(first.discover(oven,baker),false);
+});

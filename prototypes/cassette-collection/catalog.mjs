@@ -14,23 +14,31 @@ export { entries, key };
 
 export function createCatalog(storage) {
   const found = new Set();
-  try {
-    for (const id of JSON.parse(storage.getItem(key) || '[]')) {
-      if (typeof id === 'string' && Object.hasOwn(entries, id)) found.add(id);
-    }
-  } catch { /* unreadable/new storage */ }
+  function mergeSaved() {
+    try {
+      const ids = JSON.parse(storage.getItem(key) || '[]');
+      if (!Array.isArray(ids)) return;
+      for (const id of ids) {
+        if (typeof id === 'string' && Object.hasOwn(entries, id)) found.add(id);
+      }
+    } catch { /* unreadable/new storage */ }
+  }
+  mergeSaved();
 
   return {
     discover(event, active) {
       const m = event.data;
       if (!active || event.source !== active.frame.contentWindow || event.origin !== 'null' ||
           !m || m.type !== 'pico:collection-discovery' || typeof m.id !== 'string' ||
-          !origins[active.mode]?.includes(m.id) || found.has(m.id)) return false;
+          !origins[active.mode]?.includes(m.id)) return false;
+      mergeSaved();
+      if (found.has(m.id)) return false;
       found.add(m.id);
       try { storage.setItem(key, JSON.stringify([...found])); } catch { /* still usable this session */ }
       return true;
     },
     snapshot() {
+      mergeSaved();
       return { count: found.size, cards: Object.entries(entries).map(([id, [kind,title,note]]) => ({
         id, kind, discovered: found.has(id), title: found.has(id) ? title : '？？？',
         description: found.has(id) ? note : 'ゲームの中で見つけよう。'
