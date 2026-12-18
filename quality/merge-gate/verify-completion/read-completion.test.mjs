@@ -79,6 +79,31 @@ test('a complete immutable snapshot is dry-run only; stale main and incomplete l
  assert.deepEqual(await evaluateObserved(trigger,a,{...client,log:()=>{throw new Error('private log URL');}}),
    {state:'hold',reason:'EVIDENCE_UNAVAILABLE',stage:'VERIFY_RECEIPT_READ'});
  assert.deepEqual(await evaluateObserved(trigger,a,client),await evaluate(trigger,a,client));
+ const testedPath='/git/trees/'+changeTree+'?recursive=1';
+ const withTree=change=>({...client,json:p=>p.endsWith(testedPath)?change(client.json(p)):client.json(p)});
+ const addUnlisted=t=>({...t,tree:[...t.tree,file('quality/new-module.mjs',b)]});
+ assert.deepEqual(await evaluateObserved(trigger,a,withTree(addUnlisted)),{state:'hold',reason:'CHANGE_SCOPE'});
+ const malformed=t=>({...addUnlisted(t),truncated:true});
+ assert.deepEqual(await evaluateObserved(trigger,a,withTree(malformed)),
+   {state:'hold',reason:'EVIDENCE_UNAVAILABLE',stage:'POST_RECEIPT'});
+ const modifiedWorkflow=t=>({...t,tree:t.tree.map(f=>f.path===path?{...f,mode:'100755'}:f)});
+ assert.deepEqual(await evaluateObserved(trigger,a,withTree(modifiedWorkflow)),
+   {state:'hold',reason:'EVIDENCE_UNAVAILABLE',stage:'POST_RECEIPT'});
+ const addEntry=entry=>t=>({...t,tree:[...t.tree,entry]});
+ for(const malformedEntry of [
+   file('private-unknown-mode',b,'NOT-A-GIT-MODE'),
+   {...file('private-mismatched-type',b),type:'tree'},
+   {...file('private-mismatched-mode',b,'160000'),type:'blob'},
+ ])assert.deepEqual(await evaluateObserved(trigger,a,withTree(addEntry(malformedEntry))),
+   {state:'hold',reason:'EVIDENCE_UNAVAILABLE',stage:'POST_RECEIPT'});
+ for(const unsupportedEntry of [
+   file('private-executable',b,'100755'),
+   file('private-symlink',b,'120000'),
+   {...file('private-submodule',b,'160000'),type:'commit'},
+ ])assert.deepEqual(await evaluateObserved(trigger,a,withTree(addEntry(unsupportedEntry))),
+   {state:'hold',reason:'CHANGE_SCOPE'});
+ const canonicalTree={...file('canonical-directory',b,'040000'),type:'tree'};
+ assert.equal(await evaluateObserved(trigger,a,withTree(addEntry(canonicalTree))).then(x=>x.state),'dry-run-eligible');
  const result=await evaluate(trigger,a,client);
  assert.equal(result.state,'dry-run-eligible');
  await assert.rejects(evaluate(trigger,d,client));

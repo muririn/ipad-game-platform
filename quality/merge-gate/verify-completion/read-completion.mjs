@@ -25,29 +25,36 @@ export function parseReceipt(log) {
   requireFact(r.schema===receiptSchema && [r.repoId,r.pr,r.run,r.attempt].every(integer));
   return r;
 }
+function validTreeEntryType(f) {
+  return f.type==='tree'?f.mode==='040000':
+    f.type==='blob'?['100644','100755','120000'].includes(f.mode):
+      f.type==='commit'&&f.mode==='160000';
+}
 function treeMap(tree) {
   requireFact(tree?.truncated===false && Array.isArray(tree.tree));
   const m=new Map();
   const seen=new Set();
   for (const f of tree.tree) {
-    requireFact(typeof f?.path==='string' && !seen.has(f.path) && oid(f.sha) && typeof f.mode==='string');
+    requireFact(typeof f?.path==='string' && f.path.length>0 && !seen.has(f.path) && oid(f.sha) && validTreeEntryType(f));
     seen.add(f.path);
     if(f.type==='tree') continue;
     m.set(f.path,{sha:f.sha,mode:f.mode});
   }
   return m;
 }
+class ChangeScopeError extends Error {}
 export function mergeChanges(base, tested) {
   requireFact(oid(base?.sha) && oid(tested?.sha));
   const old=treeMap(base),fresh=treeMap(tested),files=[];
+  const workflow=old.get(policyWorkflow), candidateWorkflow=fresh.get(policyWorkflow);
+  requireFact(workflow?.mode==='100644' && candidateWorkflow?.mode===workflow.mode &&
+    candidateWorkflow?.sha===workflow.sha);
   for(const path of new Set([...old.keys(),...fresh.keys()])){
     const a=old.get(path),b=fresh.get(path);
     if(a?.sha===b?.sha && a?.mode===b?.mode) continue;
-    requireFact(safe.has(path) && a?.mode==='100644' && b?.mode==='100644');
+    if(!(safe.has(path) && a?.mode==='100644' && b?.mode==='100644'))throw new ChangeScopeError();
     files.push({path,status:'modified',baseMode:a.mode,headMode:b.mode});
   }
-  const workflow=old.get(policyWorkflow);
-  requireFact(workflow?.mode==='100644' && fresh.get(policyWorkflow)?.sha===workflow.sha);
   return {files,workflowBlob:workflow.sha};
 }
 async function bounded(response,limit) {
@@ -196,7 +203,8 @@ export async function evaluateObserved(trigger, runnerCommit, client) {
   let stage='PRE_RECEIPT';
   try {
     return await evaluateImpl(trigger,runnerCommit,client,()=>{stage='POST_RECEIPT';});
-  } catch {
+  } catch(error) {
+    if(stage==='POST_RECEIPT' && error instanceof ChangeScopeError)return {state:'hold',reason:'CHANGE_SCOPE'};
     return {state:'hold',reason:'EVIDENCE_UNAVAILABLE',stage};
   }
 }
