@@ -37,4 +37,23 @@ export default tseslint.config(
     // A failed overlay disposer must not block the return to the 2D game.
     rules: { 'no-empty': ['error', { allowEmptyCatch: true }] },
   },
+  {
+    files: ['prototypes/story-rpg/finale242/game.mjs'],
+    languageOptions: {
+      globals: {
+        addEventListener: 'readonly',
+        cancelAnimationFrame: 'readonly',
+        devicePixelRatio: 'readonly',
+        document: 'readonly',
+        localStorage: 'readonly',
+        requestAnimationFrame: 'readonly',
+        window: 'readonly',
+      },
+    },
+  },
+  {
+    files: ['prototypes/story-rpg/finale242/finale.mjs'],
+    // The standalone state model stays playable when storage is absent or blocked.
+    rules: { 'no-empty': ['error', { allowEmptyCatch: true }] },
+  },
 );
