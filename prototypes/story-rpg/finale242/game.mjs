@@ -1,6 +1,21 @@
 import {createFinale} from './finale.mjs';
 const el=id=>document.getElementById(id),canvas=el('view'),pad=el('pad'),act=el('act');
 const v=(x,y,z)=>[x,y,z],add=(a,b)=>a.map((s,i)=>s+b[i]),sub=(a,b)=>a.map((s,i)=>s-b[i]),mul=(a,n)=>a.map(s=>s*n),dot=(a,b)=>a.reduce((t,s,i)=>t+s*b[i],0),cross=(a,b)=>v(a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]),unit=a=>mul(a,1/(Math.hypot(...a)||1)),clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+const region=(view,px,geometry,W,H,halfMin=22)=>{
+ const q=geometry.map(view);if(q.some(p=>!p.every(Number.isFinite)||p[2]<.22))return null;
+ const projected=q.map(px);if(projected.some(p=>!p.every(Number.isFinite)))return null;
+ const bounds=i=>{const values=projected.map(p=>p[i]),lo=Math.min(...values),hi=Math.max(...values),mid=(lo+hi)/2,half=Math.max(halfMin,(hi-lo)/2);return [mid-half,mid+half]};
+ const [left,right]=bounds(0),[top,bottom]=bounds(1);
+ if(left<0||top<0||right>W||bottom>H)return null;
+ return{left,top,right,bottom}
+};
+const contains=(a,x,y)=>!!a&&Number.isFinite(x)&&Number.isFinite(y)&&x>=a.left&&x<=a.right&&y>=a.top&&y<=a.bottom;
+const clipCap={x:-1.10,y:1.26,z:7,w:.15,h:.075,d:.13};
+const seatTop={x:-.97,y:.80,z:7.45,w:.66,h:.15,d:.66};
+const boxCorners=({x,y,z,w,h,d})=>
+ [x-w/2,x+w/2].flatMap(a=>[y,y+h].flatMap(b=>[z-d/2,z+d/2].map(c=>[a,b,c])));
+const geometry={clip:boxCorners(clipCap),seat:boxCorners(seatTop)};
+const clipSolid=boxCorners({...clipCap,y:1.17,h:.165});
 const anchor={door:[0,-.18],clip:[-.95,7],seat:[-.95,7.45]};
 let ctx=null,W=0,H=0,current=0,raf=0,pid=null,axis=[0,0],tap=null,hits=[],dirty=true,err=false,talk=false,story;
 try{story=createFinale(localStorage);}catch{story=createFinale(null);}
@@ -11,6 +26,7 @@ let door=restored, x=seated?-.93:restored?-.26:0,z=seated?7.42:restored?7.2:-3.1
 function yAt(z){return z>=0?.48:Math.max(0,Math.floor((z+2.5)/.76)*.16);}
 function resize(){
  if(!ctx)return;
+ tap=null;
  if(press)press.blocked=true; // Layout changed after the user's down event.
  W=canvas.clientWidth;H=canvas.clientHeight;
  const d=Math.min(1.55,devicePixelRatio||1);
@@ -59,14 +75,16 @@ function render(){
  for(const q of [2.18,4.05,5.91,7.45,9.11]){
   for(const c of [-.97,.94]){
    const gold=q===7.45&&c<0;
-   box(c,.50,q,.62,.30,.62,'#604655');box(c,.80,q,.66,.15,.66,gold?'#b48170':'#9d7478');
+   box(c,.50,q,.62,.30,.62,'#604655');
+   if(gold)box(seatTop.x,seatTop.y,seatTop.z,seatTop.w,seatTop.h,seatTop.d,'#b48170');
+   else box(c,.80,q,.66,.15,.66,'#9d7478');
    box(c,.84,q+.29,.66,.62,.15,gold?'#c09179':'#83586c');
    box(c,1.45,q+.29,.66,.045,.15,'#c3978a');
   }
  }
  let placed=state.phase!=='carrying';
  box(-1.10,1.17,7.00,.14,.16,.115,'#4d333f');
- box(-1.10,1.26,7.00,.15,.075,.13,'#f7c98a');
+ box(clipCap.x,clipCap.y,clipCap.z,clipCap.w,clipCap.h,clipCap.d,'#f7c98a');
  if(placed){box(-.89,.965,7.35,.37,.022,.26,'#fff0bf');box(-.89,.987,7.35,.065,.01,.08,'#a44952');}
  box(-1.24,2.20,7.63,.14,.11,.29,placed?'#ffd493':'#8e6973');
  if(state.reflection){
@@ -96,10 +114,17 @@ function render(){
  hits=[];
  const marks=door?(state.phase==='carrying'?[['clip',1.64,'手紙留め']]:state.phase==='placed'?[['seat',.80,'窓際の席']]:[]):[['door',1.61,'車両の扉']];
  for(const [key,y,label] of marks){
-  const [x,z]=anchor[key],p=view(v(x,y,z));if(p[2]<.22)continue;
+  const [ax,az]=anchor[key],p=view(v(ax,y,az));if(p[2]<.22)continue;
   const [a,b]=px(p);if(a<28||a>W-28||b<45||b>H-120)continue;
   ctx.font='bold 13px system-ui';ctx.textAlign='center';const w=ctx.measureText(label).width+12;
-  hits.push([key,a,b,w]);
+  const rect=key==='door'?{left:a-w/2-2,right:a+w/2+2,top:b-13,bottom:b+13}:region(view,px,geometry[key],W,H);
+  if(!rect)continue;
+  // Keep the previous, still visible letter clip from also sitting the player down.
+  const clipExclusion=key==='seat'?region(view,px,clipSolid,W,H,0):null;
+  hits.push([key,rect,clipExclusion]);
+  if(key!=='door'&&Math.hypot(x-anchor[key][0],z-anchor[key][1])<=.85){
+   ctx.strokeStyle='#ffd5a0';ctx.strokeRect(rect.left+.5,rect.top+.5,rect.right-rect.left-1,rect.bottom-rect.top-1);
+  }
   ctx.fillStyle='#2a2335';ctx.fillRect(a-w/2,b-10,w,21);ctx.strokeStyle='#ffd5a0';ctx.strokeRect(a-w/2,b-10,w,21);ctx.fillStyle='#ffe4bf';ctx.fillText(label,a,b+5);
  }
 }
@@ -140,9 +165,20 @@ function steer(e){const b=pad.getBoundingClientRect(),dx=e.clientX-b.left-b.widt
 pad.onpointerdown=e=>{if(err||talk||pid!==null)return;pid=e.pointerId;pad.setPointerCapture(pid);steer(e);};
 pad.onpointermove=e=>{if(e.pointerId===pid)steer(e);};
 pad.onpointerup=pad.onpointercancel=pad.onlostpointercapture=e=>{if(e.pointerId===pid)clear();};
-canvas.onpointerdown=e=>{tap={x:e.clientX,y:e.clientY,id:e.pointerId};};
-canvas.onpointercancel=()=>{tap=null;};
-canvas.onpointerup=e=>{if(!tap||tap.id!==e.pointerId)return;const d=Math.hypot(e.clientX-tap.x,e.clientY-tap.y);tap=null;const h=hits.find(([,x,y,w])=>Math.abs(x-e.clientX)<=w/2+2&&Math.abs(y-e.clientY)<=13);if(h)action(h[0],d);};
+function sceneTarget(e){
+ const rect=canvas.getBoundingClientRect(),px=e.clientX-rect.left,py=e.clientY-rect.top;
+ return hits.find(([,hit,exclude])=>contains(hit,px,py)&&!contains(exclude,px,py))?.[0];
+}
+canvas.onpointerdown=e=>{
+ if(tap||err||talk)return;
+ const target=sceneTarget(e);if(target)tap={target,x:e.clientX,y:e.clientY,id:e.pointerId};
+};
+canvas.onpointercancel=e=>{if(tap?.id===e.pointerId)tap=null;};
+canvas.onpointerup=e=>{
+ if(tap?.id!==e.pointerId)return;
+ const p=tap;tap=null;
+ if(sceneTarget(e)===p.target)action(p.target,Math.hypot(e.clientX-p.x,e.clientY-p.y));
+};
 // Some embedded touch sequences end at the button without a browser click.
  // Capture one real touch gesture and keep keyboard/mouse click semantics.
  let press=null,lastTouch=null;
@@ -190,7 +226,7 @@ canvas.onpointerup=e=>{if(!tap||tap.id!==e.pointerId)return;const d=Math.hypot(e
   if(e.detail===0||!suppressClick(e))action(act.dataset.target);
  };
 el('close').onclick=()=>{talk=false;el('talk').hidden=true;status();};
-function fail(){err=true;clear();cancelAnimationFrame(raf);el('recover').hidden=false;status();}
+function fail(){err=true;tap=null;clear();cancelAnimationFrame(raf);el('recover').hidden=false;status();}
 function tick(t){
  try{
   const dt=Math.min(.045,(t-current)/1000||0);current=t;
@@ -206,6 +242,7 @@ function tick(t){
 }
 function boot(){try{ctx=canvas.getContext('2d',{alpha:false});if(!ctx)throw Error();err=false;el('recover').hidden=true;resize();status();raf=requestAnimationFrame(tick);}catch{fail();}}
 addEventListener('resize',()=>{try{resize();}catch{fail();}});
-addEventListener('blur',clear);
+addEventListener('blur',()=>{tap=null;clear();});
+addEventListener('visibilitychange',()=>{tap=null;if(document.hidden)clear();});
 el('retry').onclick=()=>{if(err)boot();};
 boot();
