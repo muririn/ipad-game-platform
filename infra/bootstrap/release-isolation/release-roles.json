@@ -1,0 +1,308 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Inactive-by-default, stopped-by-default iPad game deployment roles; no runtime or GitHub admin changes.",
+  "Parameters": {
+    "CreateReleaseRoles": {
+      "Type": "String",
+      "AllowedValues": [
+        "false",
+        "true"
+      ],
+      "Default": "false"
+    },
+    "ReleaseLatch": {
+      "Type": "String",
+      "AllowedValues": [
+        "stopped",
+        "enabled"
+      ],
+      "Default": "stopped",
+      "Description": "Owner-only; do not enable until independent budget stop path and trust are proven."
+    }
+  },
+  "Conditions": {
+    "CreateRoles": {
+      "Fn::Equals": [
+        {
+          "Ref": "CreateReleaseRoles"
+        },
+        "true"
+      ]
+    },
+    "StopLatchAttached": {
+      "Fn::Equals": [
+        {
+          "Ref": "ReleaseLatch"
+        },
+        "stopped"
+      ]
+    }
+  },
+  "Resources": {
+    "ReleaseStop": {
+      "Type": "AWS::IAM::ManagedPolicy",
+      "Properties": {
+        "Path": "/ipad-game/budget/",
+        "Description": "Independent fail-closed latch for narrowly scoped GitHub release credentials.",
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Deny",
+              "Action": [
+                "s3:PutObject"
+              ],
+              "Resource": [
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:s3:::ipad-game-web-${AWS::AccountId}-ap-northeast-1/*"
+                },
+                {
+                  "Fn::Sub": "arn:${AWS::Partition}:s3:::ipad-game-lambda-artifacts-${AWS::AccountId}-ap-northeast-1/*"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "StaticPublisher": {
+      "Type": "AWS::IAM::Role",
+      "Condition": "CreateRoles",
+      "Properties": {
+        "RoleName": "ipad-game-static-publisher",
+        "Path": "/ipad-game/release/",
+        "MaxSessionDuration": 3600,
+        "Tags": [
+          {
+            "Key": "Project",
+            "Value": "ipad-game"
+          }
+        ],
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Action": "sts:AssumeRoleWithWebIdentity",
+              "Principal": {
+                "Federated": {
+                  "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com"
+                }
+              },
+              "Condition": {
+                "StringEquals": {
+                  "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+                  "token.actions.githubusercontent.com:sub": "repo:muririn@51231871/ipad-game-platform@1499292716:environment:production-static-release"
+                }
+              }
+            }
+          ]
+        },
+        "ManagedPolicyArns": [
+          {
+            "Fn::If": [
+              "StopLatchAttached",
+              {
+                "Ref": "ReleaseStop"
+              },
+              {
+                "Ref": "AWS::NoValue"
+              }
+            ]
+          }
+        ],
+        "Policies": [
+          {
+            "PolicyName": "OnlyApprovedReleaseObjects",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "s3:PutObject"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:s3:::ipad-game-web-${AWS::AccountId}-ap-northeast-1/assets/*"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:s3:::ipad-game-web-${AWS::AccountId}-ap-northeast-1/index.html"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:s3:::ipad-game-web-${AWS::AccountId}-ap-northeast-1/manifest.webmanifest"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:s3:::ipad-game-web-${AWS::AccountId}-ap-northeast-1/sw.js"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:s3:::ipad-game-web-${AWS::AccountId}-ap-northeast-1/icon-180.png"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:s3:::ipad-game-web-${AWS::AccountId}-ap-northeast-1/icon-192.png"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:s3:::ipad-game-web-${AWS::AccountId}-ap-northeast-1/icon-512.png"
+                    }
+                  ],
+                  "Condition": {
+                    "StringEquals": {
+                      "aws:ResourceAccount": {
+                        "Ref": "AWS::AccountId"
+                      }
+                    },
+                    "Bool": {
+                      "aws:SecureTransport": "true"
+                    }
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "s3:GetObject",
+                    "s3:GetObjectVersion"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:s3:::ipad-game-web-${AWS::AccountId}-ap-northeast-1/assets/*"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:s3:::ipad-game-web-${AWS::AccountId}-ap-northeast-1/index.html"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:s3:::ipad-game-web-${AWS::AccountId}-ap-northeast-1/manifest.webmanifest"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:s3:::ipad-game-web-${AWS::AccountId}-ap-northeast-1/sw.js"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:s3:::ipad-game-web-${AWS::AccountId}-ap-northeast-1/icon-180.png"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:s3:::ipad-game-web-${AWS::AccountId}-ap-northeast-1/icon-192.png"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:s3:::ipad-game-web-${AWS::AccountId}-ap-northeast-1/icon-512.png"
+                    }
+                  ],
+                  "Condition": {
+                    "StringEquals": {
+                      "aws:ResourceAccount": {
+                        "Ref": "AWS::AccountId"
+                      }
+                    },
+                    "Bool": {
+                      "aws:SecureTransport": "true"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "RuntimeIngest": {
+      "Type": "AWS::IAM::Role",
+      "Condition": "CreateRoles",
+      "Properties": {
+        "RoleName": "ipad-game-runtime-ingest",
+        "Path": "/ipad-game/release/",
+        "MaxSessionDuration": 3600,
+        "Tags": [
+          {
+            "Key": "Project",
+            "Value": "ipad-game"
+          }
+        ],
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Action": "sts:AssumeRoleWithWebIdentity",
+              "Principal": {
+                "Federated": {
+                  "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com"
+                }
+              },
+              "Condition": {
+                "StringEquals": {
+                  "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+                  "token.actions.githubusercontent.com:sub": "repo:muririn@51231871/ipad-game-platform@1499292716:environment:production-runtime-ingest"
+                }
+              }
+            }
+          ]
+        },
+        "ManagedPolicyArns": [
+          {
+            "Fn::If": [
+              "StopLatchAttached",
+              {
+                "Ref": "ReleaseStop"
+              },
+              {
+                "Ref": "AWS::NoValue"
+              }
+            ]
+          }
+        ],
+        "Policies": [
+          {
+            "PolicyName": "OnlyApprovedReleaseObjects",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "s3:PutObject"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:s3:::ipad-game-lambda-artifacts-${AWS::AccountId}-ap-northeast-1/releases/runtime/sha256/*/lambda.zip"
+                    }
+                  ],
+                  "Condition": {
+                    "StringEquals": {
+                      "aws:ResourceAccount": {
+                        "Ref": "AWS::AccountId"
+                      },
+                      "s3:if-none-match": "*"
+                    },
+                    "Bool": {
+                      "aws:SecureTransport": "true"
+                    }
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "s3:GetObject",
+                    "s3:GetObjectVersion"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:s3:::ipad-game-lambda-artifacts-${AWS::AccountId}-ap-northeast-1/releases/runtime/sha256/*/lambda.zip"
+                    }
+                  ],
+                  "Condition": {
+                    "StringEquals": {
+                      "aws:ResourceAccount": {
+                        "Ref": "AWS::AccountId"
+                      }
+                    },
+                    "Bool": {
+                      "aws:SecureTransport": "true"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  }
+}
