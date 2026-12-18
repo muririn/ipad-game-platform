@@ -1,8 +1,8 @@
-<!doctype html><html lang="ja"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; script-src 'sha256-f3TU6BZBmC72k/m9Chb9CN4y1UkpJ6welqAwCz8Fr2s='; style-src 'sha256-CW96wnyAze3i8RECVqYRKk44RKAxgr5OUO+pWP5fPZw='; base-uri 'none'; form-action 'none'"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>影の石室</title>
+<!doctype html><html lang="ja"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; script-src 'sha256-dI/4m7fL74w/Xa+Qt11MPqhZ1P5J2236F5fjUic1Ep8='; style-src 'sha256-CW96wnyAze3i8RECVqYRKk44RKAxgr5OUO+pWP5fPZw='; base-uri 'none'; form-action 'none'"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>影の石室</title>
 <style>html{color-scheme:dark;background:#101620;color:#f9efdc;font:16px system-ui}main{max-width:55rem;margin:auto;padding:10px}h1,p{margin:.35em 0}canvas{display:block;width:100%;aspect-ratio:16/10;border-radius:12px;background:#0b101b;touch-action:none}nav{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}button{background:#202c40;color:#fff1d8;font:inherit;border:1px solid #a6b1c9;border-radius:8px;min-height:44px;padding:5px 11px}button:focus-visible{outline:3px solid #ffe289}#note{color:#ffda96}</style>
-<main><h1>影の石室</h1><p>ランプを点け、2体の石像を回して影の先端を壁の金の印に重ねよう。</p><canvas id="room" width="880" height="550" aria-label="石像と影のある3Dの部屋。指で視点移動"></canvas>
+<main><h1>影の石室</h1><p>部屋の物を直接タップ。ランプを点け、台座に取っ手を取り付けて影を壁の印に重ねよう。</p><canvas id="room" width="880" height="550" aria-label="石像と影のある3Dの部屋。指で視点移動"></canvas>
 <nav aria-label="視点"><button id="left" aria-label="左を見る">視点 ←</button><button id="right" aria-label="右を見る">視点 →</button><button id="forward">一歩前</button><button id="back">一歩後</button></nav>
-<nav aria-label="謎解き"><button id="lamp">ランプを点灯</button><button id="select">石像：左を選択中</button><button id="ccw">向き −</button><button id="cw">向き ＋</button><button id="door">扉を調べる</button><button id="emblem" hidden>隠し紋章を調べる</button><button id="again" hidden>もう一度</button></nav><p id="note" role="status">キャンバスを指でドラッグして見回せます。</p></main>
+<nav aria-label="謎解き"><button id="lamp">ランプを点灯</button><button id="select">石像：左を選択中</button><button id="ccw">向き −</button><button id="cw">向き ＋</button><button id="door">扉を調べる</button><button id="handle">取っ手を拾う</button><button id="emblem" hidden>隠し紋章を調べる</button><button id="again" hidden>もう一度</button></nav><p id="note" role="status">キャンバスを指でドラッグして見回せます。</p></main>
 <script type="module">
 const initial=()=>({statues:[0,0],lamp:false,won:false,selected:0,emblem:false});
 const targets=[3,6];
@@ -32,7 +32,12 @@ function collectEmblem(s,angle){if(!emblemVisible(s,angle))return false;s.emblem
 
 const c=document.querySelector('#room'),ctx=c.getContext('2d');
 let s=initial();
-let camera=[0,2.16,6.45],angle=0,drag, message='';
+let camera=[0,2.16,6.45],angle=0,drag, message='', handle='floor', direct=null;
+const doorCorners=[[-.52,0,.014],[.52,0,.014],[.52,1.65,.014],[-.52,1.65,.014]];
+const objects={
+ lamp,handle:[-.78,.64,2.84],left:[-1.45,1.26,2.22],right:[1.45,1.26,2.22],
+ pedestal:[-1.45,.36,2.58],door:[0,.85,.014]
+};
 let faces=[];
 function proj(p){
  const dx=p[0]-camera[0], dz=p[2]-camera[2], dy=p[1]-camera[1], sn=Math.sin(angle), cs=Math.cos(angle);
@@ -70,7 +75,7 @@ function render(){
  for(let z=0;z<5.8;z+=.55)for(let x=-4;x<4;x+=.75)face([[x,0,z],[x+.75,0,z],[x+.75,0,z+.55],[x,0,z+.55]],(Math.round(z/.55)+Math.round(x/.75))%2?'#514b4c':'#615655','#363943');
  face([[-4,0,0],[-4,0,5.42],[-4,3.65,5.42],[-4,3.65,0]],'#3f4753','#1c2938');
  face([[4,0,0],[4,0,5.42],[4,3.65,5.42],[4,3.65,0]],'#494755','#1c2938');
- const door=[[-.52,0,.014],[.52,0,.014],[.52,1.65,.014],[-.52,1.65,.014]].map(proj);
+ const door=doorCorners.map(proj);
  if(door.every(Boolean))polygon(door,s.won?'#efc875':lit(s)?'#6ea088':'#292e35','#162030');
  for(let i=0;i<2;i++){
    const x=i===0?-1.45:1.45, shape=silhouette(i,s.statues[i]);
@@ -83,6 +88,14 @@ function render(){
    face(shape,s.selected===i?'#f4d379':'#b4adb1','#322e3a');
  }
  for(const f of faces.sort((a,b)=>b.depth-a.depth))polygon(f.points,f.fill,f.line);
+ if(handle==='floor'){
+   const grip=proj(objects.handle);
+   if(grip){ctx.strokeStyle='#ffe089';ctx.lineWidth=5;ctx.strokeRect(grip[0]-10,grip[1]-6,20,12);ctx.lineWidth=1;}
+ }
+ if(handle==='installed'){
+   const grip=proj(objects.pedestal);
+   if(grip){ctx.strokeStyle='#ffe089';ctx.lineWidth=4;ctx.strokeRect(grip[0]-7,grip[1]-4,14,8);ctx.lineWidth=1;}
+ }
  const q=proj(lamp);if(q){ctx.fillStyle=s.lamp?'#ffda85':'#687283';ctx.beginPath();ctx.arc(q[0],q[1],12,0,7);ctx.fill();}
  const veiled=emblemVisible(s,angle);
  if(veiled){
@@ -95,6 +108,9 @@ function render(){
  }
  document.querySelector('#emblem').hidden=!veiled;
  document.querySelector('#again').hidden=!s.won;
+ const handleBtn=document.querySelector('#handle');
+ handleBtn.textContent=handle==='floor'?'取っ手を拾う':handle==='held'?'左の台座に取っ手を使う':'取っ手：装着済み';
+ handleBtn.disabled=handle==='installed'||s.won;
  document.querySelector('#select').textContent='石像：'+(s.selected?'右':'左')+'を選択中';
  document.querySelector('#lamp').textContent=s.lamp?'ランプを消灯':'ランプを点灯';
  document.querySelector('#note').textContent=s.won?(s.emblem?'脱出成功 ＋ 隠し紋章を発見！ 完全クリア。':veiled?'脱出成功。左の壁に隠し紋章が浮かんだ！':'脱出成功！ 石室の左側には、まだ秘密があるようです。'):message||(!s.lamp?'まずはランプを点けよう。':'影が合った数：'+s.statues.filter((v,i)=>v===targets[i]).length+' / 2');
@@ -103,12 +119,76 @@ const btn=(id,fn)=>document.querySelector('#'+id).addEventListener('click',()=>{
 function turn(d){angle=Math.max(-.58,Math.min(.58,angle+d));}
 function walk(d){camera[2]=Math.max(4.85,Math.min(7.35,camera[2]+d));}
 btn('left',()=>turn(-.11));btn('right',()=>turn(.11));btn('forward',()=>walk(-.28));btn('back',()=>walk(.28));
-btn('lamp',()=>action(s,'lamp'));btn('select',()=>action(s,'select'));btn('ccw',()=>rotate(s,-1));btn('cw',()=>rotate(s,1));btn('door',()=>{action(s,'door');if(!s.won)message='扉は閉じている。ランプと2つの影を見直そう。';});
-btn('emblem',()=>{collectEmblem(s,angle);});
-btn('again',()=>{s=initial();camera=[0,2.16,6.45];angle=0;drag=undefined;});
-c.addEventListener('pointerdown',e=>{drag=e.clientX;c.setPointerCapture(e.pointerId);});
-c.addEventListener('pointermove',e=>{if(drag===undefined)return;turn((e.clientX-drag)*.006);drag=e.clientX;render();});
-for(const name of ['pointerup','pointercancel','lostpointercapture'])c.addEventListener(name,()=>{drag=undefined;});
+function turnStatue(delta){
+ if(s.selected===0&&handle!=='installed'){message='左の石像は取っ手がないと回らない。';return;}
+ rotate(s,delta);
+}
+function tool(){
+ if(s.won)return;
+ if(handle==='floor'){handle='held';message='取っ手を拾った。左の台座に使おう。';}
+ else if(handle==='held'){handle='installed';s.selected=0;direct=null;message='取っ手を取り付けた。左の石像が回せる。';}
+}
+function tryDoor(){action(s,'door');if(!s.won)message='扉は閉じている。ランプと2つの影を見直そう。';}
+btn('lamp',()=>action(s,'lamp'));btn('select',()=>{action(s,'select');direct=null;});
+btn('ccw',()=>turnStatue(-1));btn('cw',()=>turnStatue(1));btn('door',tryDoor);
+btn('handle',tool);
+btn('emblem',()=>collectEmblem(s,angle));
+btn('again',()=>{s=initial();camera=[0,2.16,6.45];angle=0;drag=undefined;handle='floor';direct=null;});
+function hit(clientX,clientY){
+ const r=c.getBoundingClientRect();
+ if(r.width<=0||r.height<=0)return;
+ // Hit-test the same projected door quadrilateral used by the renderer.
+ // Client coordinates come from CSS pixels, not the backing-store or touch DPR.
+ const vertices=doorCorners.map(proj);
+ const x=(clientX-r.left)*c.width/r.width,y=(clientY-r.top)*c.height/r.height;
+ if(vertices.every(Boolean)){
+   const sides=vertices.map((v,i)=>{
+     const w=vertices[(i+1)%vertices.length];
+     return (w[0]-v[0])*(y-v[1])-(w[1]-v[1])*(x-v[0]);
+   });
+   if(sides.every(n=>n>=-1e-6)||sides.every(n=>n<=1e-6)){
+     message='';tryDoor();render();return;
+   }
+ }
+ const available=['lamp','left','right'];
+ if(handle==='floor')available.push('handle');
+ if(handle==='held')available.push('pedestal');
+ let nearest, distance=Infinity;
+ for(const key of available){
+   const p=proj(objects[key]);if(!p)continue;
+   const x=r.left+p[0]*r.width/c.width,y=r.top+p[1]*r.height/c.height;
+   const d=Math.hypot(clientX-x,clientY-y);
+   if(d<=24&&d<distance){nearest=key;distance=d;}
+ }
+ if(!nearest)return;
+ message='';
+ if(nearest==='lamp')action(s,'lamp');
+ if(nearest==='handle'||nearest==='pedestal')tool();
+ if(nearest==='left'||nearest==='right'){
+   if(s.won)return;
+   s.selected=nearest==='left'?0:1;
+   if(handle==='held'&&nearest==='left')tool();
+   else if(direct===nearest)turnStatue(1);
+   else {direct=nearest;message='石像を選んだ。もう一度タップすると回る。';}
+ }
+ render();
+}
+c.addEventListener('pointerdown',e=>{
+ if(drag||e.button!==0)return;
+ drag={id:e.pointerId,x:e.clientX,y:e.clientY,last:e.clientX,moved:false};
+ c.setPointerCapture(e.pointerId);
+});
+c.addEventListener('pointermove',e=>{
+ if(!drag||drag.id!==e.pointerId)return;
+ if(!drag.moved&&Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<9)return;
+ drag.moved=true;turn((e.clientX-drag.last)*.006);drag.last=e.clientX;render();
+});
+c.addEventListener('pointerup',e=>{
+ if(!drag||drag.id!==e.pointerId)return;
+ const old=drag;drag=undefined;
+ if(!old.moved&&Math.hypot(e.clientX-old.x,e.clientY-old.y)<9)hit(e.clientX,e.clientY);
+});
+for(const name of ['pointercancel','lostpointercapture'])c.addEventListener(name,e=>{if(drag?.id===e.pointerId)drag=undefined;});
 addEventListener('keydown',e=>{const map={ArrowLeft:'left',ArrowRight:'right',ArrowUp:'forward',ArrowDown:'back',q:'ccw',e:'cw'};if(document.activeElement instanceof HTMLButtonElement&&['q','e'].includes(e.key))return;if(map[e.key]){e.preventDefault();document.querySelector('#'+map[e.key]).click();}});
 render();
 </script></html>

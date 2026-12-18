@@ -57,3 +57,11 @@ test('ZIP extracts the exact standalone HTML and nothing else',async()=>{
   assert.deepEqual(execFileSync('unzip',['-p',path,'hoshiku.html']),await readFile(join(output,'hoshiku.html')));
  }finally{await rm(output,{recursive:true,force:true});}
 });
+
+test('five-hit visual is decorative and has a static reduced-motion mode',async()=>{
+ const html=await standalone();
+ assert.match(html, /<span class="combo-star" aria-hidden="true">✧<\/span>/);
+ assert.match(html, /\.mascot\[data-kind="combo"\] \.combo-star\{animation:combo-star-trail/);
+ assert.match(html, /@media\(prefers-reduced-motion:reduce\)\{[^{}]+\{animation:none;opacity:1;transform:none\}/);
+ assert.match(html, /\.combo-star\{[^{}]*pointer-events:none/);
+});

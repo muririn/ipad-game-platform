@@ -1,0 +1,18 @@
+
+const catalog=createCatalog({
+  getItem: key => localStorage.getItem(key),
+  setItem: (key, value) => localStorage.setItem(key, value)
+});
+function drawCollection(){
+  const list=document.querySelector('#book-items');
+  const {count, cards}=catalog.snapshot();
+  list.replaceChildren();
+  for(const {id,kind,discovered,title,description} of cards){
+    const li=document.createElement('li');const label=document.createElement('strong');
+    label.textContent=title;
+    const p=document.createElement('p');p.textContent=kind+'：'+description;
+    if(discovered&&avatars[id]){const image=document.createElement('img');image.src=avatars[id];image.alt='';image.width=64;image.height=64;li.append(image);}li.append(label,p);list.append(li);
+  }
+  document.querySelector('#book-count').textContent=count+' / '+cards.length;
+}
+addEventListener('message',event=>catalog.discover(event,active));
