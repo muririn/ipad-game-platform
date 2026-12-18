@@ -114,3 +114,41 @@ test('claim and lease release failures stay sanitized; expiry recovers without a
    assert.equal(await run(real),'idle');
  } finally {real.close();}
 });
+
+test('stale dispatcher cannot create; a lost response needs unique multi-page readback', {timeout:5000}, async () => {
+ let clock=now,posts=0,body='',pages=[[]],stalePosts=0;
+ const queue=new DurableIncidentQueue(':memory:',()=>clock);
+ const releaseOldRead=Promise.withResolvers(),oldReading=Promise.withResolvers();
+ const newPosting=Promise.withResolvers(),newResponse=Promise.withResolvers();
+ const ok=()=>({status:200,json:async()=>repo});
+ const run=request=>dispatchPrivateIssue({queue,lookup:async()=>({destination:expected,exhausted:true,pages}),expected,request,token,signal});
+ try {
+   await ingestClosedMetric({alarmHint:hint(),windowStart:start,now,metrics:{readClosedSum:async()=>1},queue});
+   const old=run(async(_,{method})=>{
+     if(method==='GET'){oldReading.resolve();await releaseOldRead.promise;return ok();}
+     stalePosts++;throw new Error('unexpected stale post');
+   });
+   await oldReading.promise;
+   clock+=31_000;
+   const current=run(async(_,{method,body:requestBody})=>{
+     if(method==='GET') return ok();
+     posts++;body=JSON.parse(requestBody).body;newPosting.resolve();return newResponse.promise;
+   });
+   await newPosting.promise;
+   releaseOldRead.resolve();
+   assert.equal(await old,'held');
+   assert.equal(stalePosts,0);
+   newResponse.reject(new Error('synthetic lost response'));
+   assert.equal(await current,'pending-readback');
+   clock+=31_000;
+   const row=inRepo(body);
+   const readOnly=async(_,{method})=>{assert.equal(method,'GET');return ok();};
+   pages=[[row],[{...row,issueNumber:9}]];
+   assert.equal(await run(readOnly),'held');
+   clock+=31_000;
+   pages=[[],[row]];
+   assert.equal(await run(readOnly),'linked');
+   assert.equal(await run(readOnly),'idle');
+   assert.equal(posts,1);
+ } finally {queue.close();}
+});
