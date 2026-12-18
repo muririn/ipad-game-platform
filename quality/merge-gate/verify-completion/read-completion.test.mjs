@@ -14,6 +14,10 @@ test('receipt accepts exact source format only',()=>{
  for(const bad of ['not a log',record+'\n'+record,record.replace('"run":12','"run":10,"run":12'),record+' suffix','x'.repeat(1048577)])
   assert.throws(()=>parseReceipt(bad));
 });
+test('receipt rejects a second attempt marker on the same line',()=>{
+ const conflicting='VERIFY_PR_CHECKOUT_V1 '+JSON.stringify({...receipt,attempt:2});
+ assert.throws(()=>parseReceipt(record+conflicting), /incomplete evidence/);
+});
 test('tested tree refuses executable mode, new workflow, truncated or duplicate path',()=>{
  const old=tree(a);
  assert.equal(mergeChanges(old,tree(b)).files[0].path,doc);
