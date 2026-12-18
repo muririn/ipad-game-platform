@@ -30,17 +30,28 @@ function roof(x,y,z,w,d,h,color){
 function slab(x,z,w,d,y,c){poly([[x-w/2,y,z-d/2],[x+w/2,y,z-d/2],[x+w/2,y,z+d/2],[x-w/2,y,z+d/2]],c, .005);}
 const obstacles=[[-2.8,-2.65,3.4,2.5],[3,-2.05,2.45,.52],[4.95,-4.8,2.9,1.7]];
 for(let x=-10;x<=10;x++)for(let z=-12;z<=9;z++){
- const station=z>=-4&&z<=7&&Math.abs(x)<=6,color=station?'#817783':((x+z)&1?'#536d70':'#5b7470');
- slab(x,z,1.008,1.008,-.03,color);
- if(station&&((x+z)&1))slab(x,z,1.005,.026,.001,'#a49389');
+ const station=z>=-5&&z<=7&&Math.abs(x)<=6;
+ const colors=station?['#b6b2a7','#a3a9aa']:z<-6?['#6c8d76','#64836f']:['#5b847d','#567c75'];
+ slab(x,z,1.008,1.008,-.03,colors[(x+z)&1]);
+ if(station&&((x+z)&1)&&Math.abs(x)%2===0)slab(x,z,1.005,.029,.001,'#899b9a');
 }
 for(let z=-10;z<9;z++){
- slab(0,z,.66,1.008,.005,'#ba9b86');
- slab(6.15,z,.14,1.008,.006,'#f3c777');
- for(const x of [7.15,8.05])box(x,.015,z,.085,.07,1.02,'#564758');
- box(7.6,.005,z,1.55,.045,.17,'#635465');
+ slab(0,z,.72,1.008,.005,'#d8bb92');
+ slab(5.82,z,.74,1.01,.008,'#344757');
+ slab(5.82,z,.40,1.008,.011,'#f8d172');
+ slab(5.82,z,.22,.076,.015,'#87602d');
+ for(const x of [7.15,8.05])slab(x,z,.11,1.02,.015,'#d3b2a9');
+ slab(7.6,z,1.50,.22,.005,'#655568');
 }
-box(-2.8,0,-2.65,3.4,2.5,2.5,'#c0a08b');roof(-2.8,2.5,-2.65,3.8,2.95,.86,'#805972');
+for(const [x,z] of [[0,4.1],[0,2.7],[0,1.3]]){
+ poly([[x-.20,.02,z+.12],[x,.02,z-.18],[x+.20,.02,z+.12]],'#724e48',.026);
+}
+// Far landmarks stay within the backdrop; collision and walk bounds do not change.
+for(const [x,z,scale] of [[-4.5,-10,1],[.9,-11,.85],[4.3,-10,.72],[8.5,-9,.82]]){
+ box(x,0,z,1.8*scale,1.25*scale,1.50*scale,'#72939b');
+ roof(x,1.25*scale,z,2.2*scale,1.70*scale,.75*scale,'#587b87');
+}
+box(-2.8,0,-2.65,3.4,2.5,2.5,'#e8c79c');roof(-2.8,2.5,-2.65,3.8,2.95,.86,'#80516f');
 box(-2.8,.04,-1.39,.8,1.76,.055,'#716075');
 for(const x of [-3.8,-1.8]){box(x,1.08,-1.37,.68,.67,.06,'#78596d');box(x,1.16,-1.32,.54,.51,.035,'#f4c17c');}
 for(const x of [-4.1,-1.55])box(x,0,-.55,.12,2.15,.13,'#725b71');
@@ -74,7 +85,7 @@ function resize(){
 addEventListener('resize',resize);resize();
 function render(now){
  if(!ctx||!W||!H)return;
- const sky=ctx.createLinearGradient(0,0,0,H);sky.addColorStop(0,'#3a506c');sky.addColorStop(.68,'#c6a297');sky.addColorStop(1,'#6e7d81');ctx.fillStyle=sky;ctx.fillRect(0,0,W,H);
+ const sky=ctx.createLinearGradient(0,0,0,H);sky.addColorStop(0,'#446f91');sky.addColorStop(.68,'#e6bbb1');sky.addColorStop(1,'#9aadc0');ctx.fillStyle=sky;ctx.fillRect(0,0,W,H);
  const target=v(P.x,.25,P.z-.78),cam=add(target,v(3.15,4.45,7.45)),f=unit(sub(target,cam)),r=unit(cross(f,v(0,1,0))),u=cross(r,f),lens=Math.min(W*.96,H*.83);
  const tr=a=>{const p=sub(a,cam);return [dot(p,r),dot(p,u),dot(p,f)]};
  const project=a=>[W*.5+lens*a[0]/a[2],H*.46-lens*a[1]/a[2]];
@@ -86,6 +97,18 @@ function render(now){
   polygons.push([q.reduce((sum,n)=>sum+n[2],0)/q.length-a.bias,xy,a.c]);}
  polygons.sort((a,b)=>b[0]-a[0]);
  for(const [,q,color] of polygons){ctx.beginPath();ctx.moveTo(...q[0]);for(const v of q.slice(1))ctx.lineTo(...v);ctx.closePath();ctx.fillStyle=color;ctx.fill();}
+ if(state==='play'){
+  for(const [name,x,y,z,color] of [['灯りの駅',-2.8,2.40,-.10,'#3c2946'],['1番のりば',5.4,1.16,-1.35,'#263f59']]){
+   const anchor=tr([x,y,z]);if(anchor[2]<.2)continue;
+   const [sx,sy]=project(anchor);
+   if(sx<35||sx>W-35||sy<35||sy>H-100)continue;
+   const px=Math.max(12,Math.min(16,18-anchor[2]*.52));
+   ctx.font='bold '+px+'px system-ui';ctx.textAlign='center';
+   const width=Math.ceil(ctx.measureText(name).width)+10;
+   ctx.fillStyle=color;ctx.fillRect(sx-width/2,sy-px-2,width,px+7);
+   ctx.fillStyle='#fff3da';ctx.fillText(name,sx,sy);
+  }
+ }
  const label=tr([Y.x,1.85,Y.z]);if(label[2]>.2&&state==='play'){
  const [x,y]=project(label);ctx.font='bold 13px system-ui';ctx.textAlign='center';ctx.fillStyle='#283449';ctx.fillRect(x-20,y-15,40,19);ctx.fillStyle='#fff0cc';ctx.fillText('ユイ',x,y);}
 }
