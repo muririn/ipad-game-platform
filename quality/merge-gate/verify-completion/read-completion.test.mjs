@@ -1,6 +1,6 @@
 import {test} from 'vitest';
 import assert from 'node:assert/strict';
-import {evaluate,makeReader,mergeChanges,parseReceipt} from './read-completion.mjs';
+import {evaluate,latestExactVerify,makeReader,mergeChanges,parseReceipt,upstreamBinding} from './read-completion.mjs';
 const a='a'.repeat(40),b='b'.repeat(40),c='c'.repeat(40),d='d'.repeat(40);
 const receipt={schema:'ipad-game.verify-pr-checkout.v1',repoId:1499292716,pr:223,run:12,attempt:3,base:a,head:b,testedMerge:c};
 const record='2026-12-18T16:00:00.00000Z VERIFY_PR_CHECKOUT_V1 '+JSON.stringify(receipt);
@@ -37,9 +37,9 @@ test('log download follows one presigned host with no forwarded credential and r
  await assert.rejects(refuse.log(77));
 });
 test('a complete immutable snapshot is dry-run only; stale main and incomplete latest runs stop',async()=>{
- const trigger={action:'completed',repository:meta,workflow_run:{id:12,workflow_id:456588732,run_attempt:3}};
+ const trigger={action:'completed',repository:meta,workflow_run:{id:12,workflow_id:456588732,run_attempt:3,event:'pull_request'}};
  const main={ref:'refs/heads/main',object:{sha:a}};
- const run={id:12,run_attempt:3,head_sha:b,repository:meta,head_repository:meta,
+ const run={id:12,run_number:101,run_attempt:3,head_sha:b,repository:meta,head_repository:meta,
    workflow_id:456588732,event:'pull_request',path,status:'completed',conclusion:'success'};
  const pr={number:223,changed_files:1,user:{id:51231871},state:'open',draft:false,merged:false,mergeable:true,
    mergeable_state:'clean',head:{repo:meta,sha:b,ref:'issue-220'},base:{repo:meta,sha:a,ref:'main'},merge_commit_sha:c};
@@ -50,13 +50,38 @@ test('a complete immutable snapshot is dry-run only; stale main and incomplete l
   ['/pulls/223',pr], ['/git/commits/'+c,{sha:c,parents:[{sha:a},{sha:b}]}],
   ['/git/trees/'+a+'?recursive=1',tree(a)], ['/git/trees/'+b+'?recursive=1',tree(b)], ['/git/trees/'+c+'?recursive=1',tree(b)],
   ['/git/blobs/'+d,{sha:d,encoding:'base64',size:1,content:'Cg=='}],
-  ['/actions/workflows/456588732/runs?event=pull_request&head_sha='+b+'&per_page=100',{total_count:1,workflow_runs:[run]}],
+  ['/actions/workflows/456588732/runs?event=pull_request&head_sha='+b+'&per_page=100',{total_count:2,workflow_runs:[{...run,id:11,run_number:100},run]}],
  ]);
  const client={json:p=>{assert.ok(data.has(p.slice(base.length)),p);return data.get(p.slice(base.length));},
    log:id=>{assert.equal(id,71);return record;}};
  const result=await evaluate(trigger,a,client);
  assert.equal(result.state,'dry-run-eligible');
  await assert.rejects(evaluate(trigger,d,client));
- data.get('/actions/workflows/456588732/runs?event=pull_request&head_sha='+b+'&per_page=100').total_count=2;
+ data.get('/actions/workflows/456588732/runs?event=pull_request&head_sha='+b+'&per_page=100').total_count=3;
  await assert.rejects(evaluate(trigger,a,client));
+});
+
+test('latest same-head Verify is determined by trusted workflow run ordinal, not array order',()=>{
+ const green={id:12,run_number:342,run_attempt:1,head_sha:b,repository:meta,head_repository:meta,
+  workflow_id:456588732,event:'pull_request',status:'completed',conclusion:'success'};
+ const old={...green,id:11,run_number:341};
+ const p=workflow_runs=>({total_count:workflow_runs.length,workflow_runs});
+ assert.equal(latestExactVerify(p([old,green]),green).id,12);
+ assert.equal(latestExactVerify(p([green,old]),green).id,12);
+ assert.throws(()=>latestExactVerify(p([green,old]),old));
+ assert.throws(()=>latestExactVerify(p([old,{...green,conclusion:'failure'}]),green));
+ assert.throws(()=>latestExactVerify(p([old,{...green,status:'queued',conclusion:null}]),green));
+ assert.throws(()=>latestExactVerify(p([old,{...green,run_attempt:2}]),green));
+ assert.throws(()=>latestExactVerify(p([old,{...green,run_number:341}]),green));
+ assert.throws(()=>latestExactVerify(p([old,{...green,id:11}]),green));
+ assert.throws(()=>latestExactVerify(p([{...old,run_number:null},green]),green));
+ assert.throws(()=>latestExactVerify(p([{...old,head_repository:{id:3}},green]),green));
+ assert.throws(()=>latestExactVerify({total_count:3,workflow_runs:[old,green]},green));
+});
+test('only numeric upstream run identity enters the log binding',()=>{
+ const r={workflow_id:456588732,event:'pull_request',id:42,run_attempt:2,untrusted:'do not copy'};
+ const trigger={action:'completed',workflow_run:r,repository:meta};
+ assert.deepEqual(upstreamBinding(trigger),{upstreamRun:42,upstreamAttempt:2});
+ assert.deepEqual(upstreamBinding({...trigger,workflow_run:{...r,id:'42'}}),{});
+ assert.deepEqual(upstreamBinding({...trigger,workflow_run:{...r,event:'push'}}),{});
 });
