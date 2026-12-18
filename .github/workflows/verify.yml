@@ -37,6 +37,8 @@ jobs:
           git diff --exit-code -- infra/bootstrap/developer/ipad-game-developer-bootstrap.json
       - name: Verify budget guard template and handler offline
         run: python3 infra/budget/test_baseline.py
+      - name: Verify observability missing-data guardrails offline
+        run: python3 -m unittest discover -s infra/observability -p test_make.py
       - name: Package and verify Lambda release candidate
         run: |
           set -euo pipefail
