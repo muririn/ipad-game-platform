@@ -64,3 +64,16 @@ it('preserves an accepted finish receipt when ranking fails and retries only the
     ['/api/games/breakout/ranking','GET'],
   ]);
 });
+
+it('does not acknowledge a stale revision or other payload on the authenticated endpoint', async () => {
+  const {api,send,invalidate}=fixture();
+  const attempt={serialized:'{"expectedRevision":5,"requestId":"fixture-0001","payload":{"frames":42,"inputs":[1,2]}}'};
+  send.mockResolvedValueOnce(Response.json({revision:5,payload:{frames:42,inputs:[1,2]}}));
+  send.mockResolvedValueOnce(Response.json({revision:6,payload:{frames:42,inputs:[2,1]}}));
+  send.mockResolvedValueOnce(Response.json({revision:6,payload:{inputs:[1,2],frames:42}}));
+  await expect(api.putSave(attempt)).rejects.toThrow(/^INVALID_SAVE_RECEIPT$/);
+  await expect(api.putSave(attempt)).rejects.toThrow(/^INVALID_SAVE_RECEIPT$/);
+  await expect(api.putSave(attempt)).resolves.toMatchObject({revision:6});
+  expect(send.mock.calls.map(([,request])=>request?.body)).toEqual(Array(3).fill(attempt.serialized));
+  expect(invalidate).not.toHaveBeenCalled();
+});
