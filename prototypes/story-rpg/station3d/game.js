@@ -175,7 +175,7 @@ pad.onpointerdown=e=>{if(state!=='play'||drag!==null)return;drag=e.pointerId;pad
 pad.onpointermove=e=>{if(e.pointerId===drag)setAxis(e);};
 pad.onpointerup=pad.onpointercancel=pad.onlostpointercapture=e=>{if(e.pointerId===drag)clear();};
 const navKeys=new Set(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','w','a','s','d']);
-addEventListener('keydown',e=>{if(state==='play'&&navKeys.has(e.key)){pressed.add(e.key);e.preventDefault();}if(state==='play'&&!e.repeat&&e.key==='e')interact();if(e.key==='Escape'&&state==='modal')close();});
+addEventListener('keydown',e=>{if(state==='play'&&navKeys.has(e.key)){pressed.add(e.key);e.preventDefault();}if(state==='play'&&!e.repeat&&e.key==='e')interact();if(e.key==='Escape'&&state==='modal'){e.preventDefault();close();}});
 addEventListener('keyup',e=>pressed.delete(e.key));addEventListener('blur',clear);document.addEventListener('visibilitychange',clear);
 function free(x,z){return x>=-6.1&&x<=6.1&&z>=-6.7&&z<=7.15&&Math.hypot(x-Y.x,z-Y.z)>=.62&&!obstacles.some(([a,b,w,d])=>Math.abs(x-a)<w/2+.23&&Math.abs(z-b)<d/2+.23);}
 function near(){if(step===1&&dist(S)<1.53)return 'bench';if(dist(Y)<1.52)return 'yui';return '';}

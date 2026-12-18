@@ -26,3 +26,25 @@ test('prose, lack of consent, unsupported case, and excessive payload fail close
   assert.throws(()=>collectPlaytestCandidates(Array(101).fill(fail)),TypeError);
   assert.throws(()=>collectPlaytestCandidates([fail],[{symptom:fail.symptom,issueNumber:1},{symptom:fail.symptom,issueNumber:2}]),TypeError);
 });
+test('explicit cancelled and obsolete dispositions suppress only exact closed failures',()=>{
+  const scope={symptom:fail.symptom,device:fail.device,revision:fail.revision};
+  for (const disposition of ['cancelled','obsolete']) {
+    const closed={...scope,disposition};
+    assert.deepEqual(collectPlaytestCandidates([fail,fail],[],[closed]),[]);
+    for (const next of [
+      {...fail,device:'physical-ipad-safari'}, {...fail,revision:'2'.repeat(40)}, {...fail,symptom:'launch-freezes'},
+    ]) {
+      const [draft]=collectPlaytestCandidates([fail,next],[],[closed]);
+      assert.equal(draft.action,'draft-only');
+      assert.equal(draft.symptom,next.symptom);
+      assert.deepEqual(draft.evidence,[{device:next.device,revision:next.revision,outcomes:['failed']}]);
+    }
+    const [linked]=collectPlaytestCandidates([fail,{...fail,outcome:'passed'}],[{symptom:scope.symptom,issueNumber:123}],[closed]);
+    assert.equal(linked.action,'link-existing');
+    assert.deepEqual(linked.evidence[0].outcomes,['failed','passed']);
+  }
+  const row={...scope,disposition:'cancelled'};
+  for (const invalid of [[{...row,device:undefined}],[{...row,disposition:'fixed'}],[row,{...row,disposition:'obsolete'}],Array(101).fill(row)]) {
+    assert.throws(()=>collectPlaytestCandidates([fail],[],invalid),TypeError);
+  }
+});
