@@ -1,0 +1,28 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { collectPlaytestCandidates } from './intake.mjs';
+const fail={consent:'approved-summary',device:'local-chromium-touch',revision:'1'.repeat(40),symptom:'touch-no-response',outcome:'failed'};
+test('duplicate observations coalesce into one product draft',()=>{
+  const [one]=collectPlaytestCandidates([fail,fail]);
+  assert.equal(one.action,'draft-only');
+  assert.equal(one.evidence.length,1);
+  assert.equal(one.category,'product-feedback');
+  assert.deepEqual(one.evidence[0].outcomes,['failed']);
+});
+test('existing symptom links, and before/after device and revision evidence remain distinct',()=>{
+  const [one]=collectPlaytestCandidates([fail,{...fail,device:'physical-ipad-safari',revision:'2'.repeat(40),outcome:'passed'}],[{symptom:fail.symptom,issueNumber:123}]);
+  assert.equal(one.action,'link-existing');
+  assert.equal(one.issueNumber,123);
+  assert.deepEqual(one.evidence.map(r=>r.outcomes[0]),['failed','passed']);
+});
+test('contradictory same-version outcomes remain visible and do not assert a fix',()=>{
+  const [one]=collectPlaytestCandidates([fail,{...fail,outcome:'passed'}]);
+  assert.deepEqual(one.evidence[0].outcomes,['failed','passed']);
+  assert.deepEqual(collectPlaytestCandidates([{...fail,outcome:'passed'}]),[]);
+});
+test('prose, lack of consent, unsupported case, and excessive payload fail closed',()=>{
+  for (const bad of [{...fail,notes:'private example'}, {...fail,consent:'no'}, {...fail,symptom:'other'}, {...fail,revision:'LATEST'}])
+    assert.throws(()=>collectPlaytestCandidates([fail,bad]),TypeError);
+  assert.throws(()=>collectPlaytestCandidates(Array(101).fill(fail)),TypeError);
+  assert.throws(()=>collectPlaytestCandidates([fail],[{symptom:fail.symptom,issueNumber:1},{symptom:fail.symptom,issueNumber:2}]),TypeError);
+});
