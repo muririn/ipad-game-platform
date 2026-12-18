@@ -86,7 +86,7 @@ test('Verify runs on readiness while draft and unrelated events cannot issue a b
  assert.match(trigger,/branches: \[main\]/);
  const events=trigger.match(/types: \[([^\]]+)\]/)?.[1].split(', ');
  assert.deepEqual(events,['opened','synchronize','reopened','ready_for_review']);
- const gate=job.match(/\n    if: >-\n([\s\S]*?)\n    runs-on:/)?.[1]
+ const gate=job.match(/\n {4}if: >-\n([\s\S]*?)\n {4}runs-on:/)?.[1]
   .split('&&').map(t=>t.trim());
  assert.deepEqual(gate,[
   "github.event_name == 'pull_request'",
