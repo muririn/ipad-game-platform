@@ -107,3 +107,35 @@ export function planRollback({previous,next,beforePublish,current,receipts,evide
     return put(old.get(key),{version:record.version,sha256:record.sha256},fence,'restore',previous.revision);
   })};
 }
+
+// Verify the result of a rollback using an independent scoped read-back.
+// This is not a write adapter or an HTTPS/budget attestation.
+export function verifyRollbackReadback({postRestore, restoreReceipts, ...input}) {
+  const plan = planRollback(input);
+  const {previous,next,beforePublish,current,fence} = input;
+  const old = manifestMap(previous), after = manifestMap(next);
+  const initial = snapshot(beforePublish,old,after), partial = snapshot(current,old,after);
+  const readback = snapshot(postRestore,old,after);
+  must(Array.isArray(restoreReceipts) && restoreReceipts.length === plan.steps.length,
+    'Missing restore receipts');
+  const versions = new Map();
+  for (const [i,step] of plan.steps.entries()) {
+    const receipt = restoreReceipts[i];
+    must(receipt?.key === step.key && receipt.fence === fence && token(receipt.version) &&
+      receipt.version !== initial.get(step.key).version && receipt.version !== step.expect.version &&
+      receipt.sha256 === step.sha256, 'Unreconciled restore receipt');
+    versions.set(step.key,receipt.version);
+  }
+  for (const [key,entry] of old) {
+    const seen = readback.get(key);
+    must(matches(seen,entry) && seen.version === (versions.get(key) ?? partial.get(key).version),
+      'Restored release does not match exact prior bytes and expected version');
+  }
+  for (const [key,entry] of after) {
+    if (old.has(key)) continue;
+    const retained = partial.get(key), seen = readback.get(key);
+    must(retained ? matches(seen,entry) && seen.version === retained.version : !seen,
+      'Immutable object changed during rollback');
+  }
+  return {restoredRevision:plan.restoreRevision, immutableObjectsRetained:true};
+}
