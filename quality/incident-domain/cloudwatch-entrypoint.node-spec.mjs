@@ -45,6 +45,8 @@ test('SDK uses exact Tokyo metric and verifies complete, unpaginated and correct
  assert.equal(await metrics.readClosedSum({...metric,metricName:'arbitrary-name'}),undefined);
  for(const adjust of [
    data=>({...data,NextToken:'next'}),
+   data=>{ data.MetricDataResults[0].Id='otherbucket'; return data; },
+   data=>{ delete data.MetricDataResults[0].Id; return data; },
    data=>{ data.MetricDataResults[0].StatusCode='PartialData'; return data; },
    data=>{ data.MetricDataResults[0].Timestamps=[new Date(base+P)]; return data; },
    data=>{ data.MetricDataResults[0].Timestamps=[]; data.MetricDataResults[0].Values=[]; return data; },
