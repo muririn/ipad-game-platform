@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useEffectEvent, useRef, useState, type PointerEvent, type KeyboardEvent } from 'react';
 import { BOARD, MAX_INPUTS, encodeTarget, initialState, step, verifyReplay, type BreakoutReplay, type BreakoutState } from './breakout-rules';
 import { createBreakoutSound } from './breakout-sound';
-import { AUTOSAVE_INTERVAL_MS, shouldAutosave } from './autosave';
+import { AUTOSAVE_INTERVAL_MS, canAttemptSave, shouldAutosave } from './autosave';
 import { attachBreakoutSuspension, boardTarget, createStartFence, emptyClock, frameBudget } from './breakout-clock';
 import { createSaveAttempt, decodeCheckpoint, encodeCheckpoint, type GameApi, type LocalRun, type RankEntry, type SaveAttempt } from './local-client';
 
@@ -119,7 +119,10 @@ export function Breakout({api, onPracticeFrame, suspended = false}: {api?: GameA
 
   function saveGame(manual: boolean) {
     const run = active.current, current = sim.current;
-    if (!api || !run || document.hidden || current.state.status !== 'playing' || saveConflict.current) return;
+    if (!api || !run || document.hidden || !canAttemptSave({
+      playing: current.state.status === 'playing', manual,
+      unacknowledged: unacknowledged.current !== null, blocked: saveConflict.current,
+    })) return;
     const frame = current.state.frame;
     if (!manual && !shouldAutosave({frame, now: performance.now(), previous: saveClock.current,
       pending: pending.current, unacknowledged: unacknowledged.current !== null})) return;
@@ -139,7 +142,8 @@ export function Breakout({api, onPracticeFrame, suspended = false}: {api?: GameA
         revision.current = save.revision;
         clearSaveRetry();
         setSaveConfirmation(Date.now());
-        setNetwork(manual ? 'サーバーに保存しました。再開を押すと続けられます。' : '');
+        setNetwork(manual ? (retry && current.state.status !== 'playing'
+          ? '前回の保存を確認しました。' : 'サーバーに保存しました。再開を押すと続けられます。') : '');
       } catch (error) {
         current.paused = true; current.clock = emptyClock(); sync();
         const code = error instanceof Error ? error.message : '';
@@ -294,7 +298,7 @@ export function Breakout({api, onPracticeFrame, suspended = false}: {api?: GameA
     <p>指でパドルを左右に動かします。画面を離れたら自動で停止し、タップで再開します。</p>
     {receipt !== null && <p>{usesServer ? 'サーバー再計算スコア' : 'ローカル再計算スコア'}: {receipt}</p>}
     {usesServer && <section aria-label="保存と順位表">
-      <button type="button" onClick={() => saveGame(true)} disabled={busy || saveBlocked || !hasStarted || view.status !== 'playing'}>{saveRetry ? '前回の保存を再試行' : '保存する'}</button>{' '}
+      <button type="button" onClick={() => saveGame(true)} disabled={busy || !hasStarted || !canAttemptSave({playing: view.status === 'playing', manual: true, unacknowledged: saveRetry, blocked: saveBlocked})}>{saveRetry ? '前回の保存を再試行' : '保存する'}</button>{' '}
       <button type="button" onClick={resumeSave} disabled={busy || saveRetry}>保存を復元</button>{' '}
       <button type="button" onClick={submitResult} disabled={busy || view.status === 'playing' || submitted || restoredUnranked}>スコア登録</button>{' '}
       <button type="button" onClick={refreshRanking} disabled={busy}>順位表を取得</button>
