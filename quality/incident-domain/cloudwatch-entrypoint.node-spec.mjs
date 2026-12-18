@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {readFileSync} from 'node:fs';
+import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {spawnSync} from 'node:child_process';
+import {execPath} from 'node:process';
 import {gzipSync} from 'node:zlib';
 import { URL } from 'node:url';
 import {makeCloudWatchHandler,makeCloudWatchMetrics,makeTokyoCloudWatchHandler} from './cloudwatch-entrypoint.mjs';
@@ -180,4 +184,61 @@ test('each generated sweep transformer reconciles the older valid bucket after a
    assert.equal(queue.claim()?.generation,10);
   } finally { queue.close(); }
  }
+});
+const restartBase=Date.parse('2026-12-17T12:00:00Z'), restartNow=restartBase+600000;
+const restartEvent={schema:'ipad-game.incident-alarm.v1',code:'SAVE_CHECK_FAILED',severity:'warning',alarmEventId:'c4c1c1c9-6542-e61b-6ef0-8c4d36933a92',transitionAt:'2026-12-17T12:05:00Z'};
+function restartIntake(queue,time){
+  return makeCloudWatchHandler({clock:()=>time,queue,isOperational:async()=>true,
+    GetMetricDataCommand:class{constructor(input){this.input=input}},
+    client:{async send({input}){return {MetricDataResults:[{Id:'closedbucket',StatusCode:'Complete',Timestamps:[input.StartTime],Values:[10]}]}}},
+  })(restartEvent,{getRemainingTimeInMillis:()=>3000});
+}
+
+const bootstrap = `
+import assert from 'node:assert/strict';
+import {DurableIncidentQueue} from ${JSON.stringify(new URL('./durable.ts',import.meta.url).href)};
+import {makeCloudWatchHandler} from ${JSON.stringify(new URL('./cloudwatch-entrypoint.mjs',import.meta.url).href)};
+const base=Date.parse('2026-12-17T12:00:00Z'), now=base+600000;
+const event={schema:'ipad-game.incident-alarm.v1',code:'SAVE_CHECK_FAILED',severity:'warning',alarmEventId:'c4c1c1c9-6542-e61b-6ef0-8c4d36933a92',transitionAt:'2026-12-17T12:05:00Z'};
+function intake(queue,time){
+  return makeCloudWatchHandler({clock:()=>time,queue,isOperational:async()=>true,
+    GetMetricDataCommand:class{constructor(input){this.input=input}},
+    client:{async send({input}){return {MetricDataResults:[{Id:'closedbucket',StatusCode:'Complete',Timestamps:[input.StartTime],Values:[10]}]}}},
+  })(event,{getRemainingTimeInMillis:()=>3000});
+}
+
+  const queue=new DurableIncidentQueue(process.argv[1],()=>now);
+  assert.equal((await intake(queue,now)).recorded,10);
+  const claim=queue.claim(); 
+  assert.equal(claim.generation,10);
+  assert.deepEqual(queue.reconcile(claim,{complete:true,matches:[]}),{state:'create-once'});
+  process.kill(process.pid,'SIGKILL');
+`;
+test('restart after uncertain create keeps sticky reservation and exact receipts',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'incident-restart-'));
+  const db=join(dir,'queue.sqlite');
+  try{
+    const child=spawnSync(execPath,['--input-type=module','--eval',bootstrap,db],{encoding:'utf8'});
+    assert.equal(child.signal,'SIGKILL',child.stderr);
+    let time=restartNow+1000;
+    const queue=new DurableIncidentQueue(db,()=>time);
+    try{
+      assert.equal((await restartIntake(queue,time)).recorded,0);
+      assert.equal(queue.claim(),undefined);
+      time=restartNow+31000;
+      const claim=queue.claim();
+      assert.equal(claim.generation,10);
+      assert.deepEqual(queue.reconcile(claim,{complete:true,matches:[]}),{state:'blocked'});
+      const match={number:123,managed:true,correlation:claim.payload.correlationId};
+      assert.deepEqual(queue.reconcile(claim,{complete:false,matches:[match]}),{state:'blocked'});
+      assert.deepEqual(queue.reconcile(claim,{complete:true,matches:[{...match,managed:false}]}),{state:'blocked'});
+      assert.deepEqual(queue.reconcile(claim,{complete:true,matches:[match]}),{state:'linked',issue:123});
+      assert.equal(queue.acknowledge(claim),true);
+    } finally { queue.close(); }
+    const reopened=new DurableIncidentQueue(db,()=>restartNow+32000);
+    try{
+      assert.equal((await restartIntake(reopened,restartNow+32000)).recorded,0);
+      assert.equal(reopened.claim(),undefined);
+    } finally { reopened.close(); }
+  } finally {rmSync(dir,{recursive:true,force:true})}
 });
