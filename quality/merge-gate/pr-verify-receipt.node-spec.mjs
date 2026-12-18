@@ -7,7 +7,7 @@ import {test} from 'node:test';
 import {URL} from 'node:url';
 const yaml=readFileSync(new URL('../../.github/workflows/verify.yml',import.meta.url),'utf8');
 const job=yaml.split('\n  pr-binding:\n')[1];
-const body=job.match(/receipt="\$\(python3 - "\$GITHUB_EVENT_PATH" "\$tmp" <<'PY'\n([\s\S]+?)\n          PY\n/)?.[1]
+const body=job.match(/receipt="\$\(python3 - "\$GITHUB_EVENT_PATH" "\$tmp" <<'PY'\n([\s\S]+?)\n {10}PY\n/)?.[1]
 ?.split('\n').map(x=>x.slice(10)).join('\n');
 assert.ok(body);
 function fixture(){
