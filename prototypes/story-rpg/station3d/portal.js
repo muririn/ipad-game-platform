@@ -7,9 +7,9 @@
  function disarm(){if(timer!==null){clearTimeout(timer);timer=null;}}
  function release(){disarm();const f=dispose;dispose=null;try{f?.();}catch{}stage.replaceChildren();}
  function clear(){++generation;release();}
- function fail(g){
+ function fail(g,afterReady=false){
   if(g!==generation||!portal.open)return;
-  ++generation;release();copy.textContent='3D画面を表示できませんでした。本編の記録は変更していません。';
+  ++generation;release();copy.textContent=afterReady?'3D画面が途中で停止しました。駅の試遊は最初から再開します。本編の記録は変更していません。':'3D画面を表示できませんでした。本編の記録は変更していません。';
   status.hidden=false;retry.hidden=false;
   if(document.activeElement!==back)retry.focus({preventScroll:true});
  }
@@ -25,7 +25,7 @@
    const cleanup=window.mountStation192(host,()=>{
     if(g!==generation||!portal.open)return;
     disarm();status.hidden=true;
-   });
+   },()=>fail(g,true));
    if(g===generation)dispose=cleanup;else cleanup?.();
   }catch{fail(g);}
  }

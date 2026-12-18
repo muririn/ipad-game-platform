@@ -7,14 +7,14 @@ import re
 parser=ArgumentParser()
 parser.add_argument('--v46',required=True,type=Path)
 parser.add_argument('--chromium',type=Path)
-parser.add_argument('--variant',choices=('all','normal','no-renderer','first-draw-throws','nested-escape','missing','throw','partial'),default='all')
+parser.add_argument('--variant',choices=('all','normal','no-renderer','first-draw-throws','post-ready-draw-throws','nested-escape','missing','throw','partial'),default='all')
 args=parser.parse_args()
 orig=args.v46.read_bytes()
 candidate=compose(orig)
 blocked=re.sub(rb'<script id="station-mount">.*?</script>',b'',candidate,flags=re.S)
 assert blocked!=candidate and b'id="station-watchdog"' in blocked
 assert re.findall(rb'<script id="game">(.*?)</script>',orig,re.S)==re.findall(rb'<script id="game">(.*?)</script>',candidate,re.S)
-modes=['normal','no-renderer','first-draw-throws','nested-escape','missing','throw','partial'] if args.variant=='all' else [args.variant]
+modes=['normal','no-renderer','first-draw-throws','post-ready-draw-throws','nested-escape','missing','throw','partial'] if args.variant=='all' else [args.variant]
 launch_args={'args':['--no-sandbox']}
 if args.chromium:launch_args['executable_path']=str(args.chromium.resolve())
 with sync_playwright() as p:
@@ -35,6 +35,18 @@ with sync_playwright() as p:
      CanvasRenderingContext2D.prototype.fillRect=function(...args){
       if(this.canvas.id==='world'){window.firstDrawCalls++;throw new Error('synthetic station first draw failure');}
       return real.apply(this,args);
+     };
+    })();""")
+   if failure=='post-ready-draw-throws':
+    c.add_init_script("""(()=>{
+     window.stationAfterReady={attempts:0,fail:false};
+     const raw=CanvasRenderingContext2D.prototype.fillRect;
+     CanvasRenderingContext2D.prototype.fillRect=function(...args){
+      if(this.canvas.id==='world'){
+       stationAfterReady.attempts++;
+       if(stationAfterReady.fail){stationAfterReady.fail=false;throw new Error('synthetic retry after readiness');}
+      }
+      return raw.apply(this,args);
      };
     })();""")
    def tap(id):L(id).tap(timeout=5500)
@@ -101,13 +113,40 @@ with sync_playwright() as p:
      stage=L('station-stage')
      assert stage.locator('#world').evaluate('c=>c.width>0&&c.height>0&&c.getContext("2d").getImageData(0,0,1,1).data[3]===255')
      stage.locator('#begin').tap()
+     if failure=='post-ready-draw-throws':
+      for attempt in range(3):
+       g.evaluate('stationAfterReady.fail=true')
+       L('station-retry').wait_for(state='visible',timeout=2500)
+       assert '途中で停止' in L('boot-192-status-copy').inner_text()
+       assert not stage.locator('canvas').count()
+       attempts=g.evaluate('stationAfterReady.attempts')
+       g.wait_for_timeout(180)
+       assert attempts==g.evaluate('stationAfterReady.attempts'), 'unexpected retry'
+       if attempt<2:
+        tap('station-retry')
+        L('boot-192-status').wait_for(state='hidden',timeout=5800)
+        assert g.evaluate('stationAfterReady.attempts')>=attempts+2
+        stage.locator('#begin').tap()
+      tap('station-return')
+      assert original==g.evaluate('window.fixture()') and g.evaluate('window.audit')=={'gets':0,'sets':0}
+      assert L('station-stage').locator('div').count()==0
+      tap('open-station-3d')
+      L('boot-192-status').wait_for(state='hidden',timeout=5800)
+      stage.locator('#begin').tap()
      pad=stage.locator('#pad');q=pad.bounding_box()
      x,y=q['x']+q['width']/2,q['y']+q['height']/2
      dev=c.new_cdp_session(g)
      dev.send('Input.dispatchTouchEvent',{'type':'touchStart','touchPoints':[{'x':x,'y':y}]})
      dev.send('Input.dispatchTouchEvent',{'type':'touchMove','touchPoints':[{'x':x,'y':y-q['height']*.35}]})
-     g.wait_for_timeout(1320)
-     dev.send('Input.dispatchTouchEvent',{'type':'touchEnd','touchPoints':[]})
+     try:
+      if failure=='post-ready-draw-throws':
+       for _ in range(110):
+        if stage.locator('#act').is_enabled():break
+        g.wait_for_timeout(42)
+      else:
+       g.wait_for_timeout(1320)
+     finally:
+      dev.send('Input.dispatchTouchEvent',{'type':'touchEnd','touchPoints':[]})
      stage.locator('#act').tap(timeout=3500)
      assert stage.locator('#modal-title').inner_text()=='ユイ'
      assert stage.locator('#yui').evaluate('(im)=>im.complete&&im.naturalWidth>0')
@@ -124,6 +163,6 @@ with sync_playwright() as p:
     assert len(injected)<=1,injected
     errors=[e for e in errors if e not in injected]
    assert not errors and not outside,(errors,outside)
-   evidence={'normal':'real renderer/touch/portrait', 'no-renderer':'initial abort + deadline + explicit retry', 'first-draw-throws':'mounted renderer fails before readiness; watchdog with no auto retry', 'nested-escape':'menu Tab loop, first Escape closes only menu, second restores title focus'}.get(failure,'accessible dialog fallback without boot')
+   evidence={'normal':'real renderer/touch/portrait', 'no-renderer':'initial abort + deadline + explicit retry', 'first-draw-throws':'mounted renderer fails before readiness; watchdog with no auto retry', 'post-ready-draw-throws':'real paint, post-ready failure + two explicit retries that fail, safe return, reopen and touch', 'nested-escape':'menu Tab loop, first Escape closes only menu, second restores title focus'}.get(failure,'accessible dialog fallback without boot')
    print(w,h,failure,evidence,'unchanged old save restores PASS',flush=True)
    c.close()
