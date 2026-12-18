@@ -75,7 +75,13 @@ export async function dispatchPrivateIssue({queue, lookup, expected, request, to
   const headers = Object.freeze({Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28',
     Authorization:'Bearer '+token});
   const invoke = (url,options) => request(url,{...options,signal,redirect:'error'});
-  const claim = await queue.claim();
+  let claim;
+  try {
+    claim = await queue.claim();
+  } catch {
+    // Allocation may have committed without an acknowledgement. The lease expires naturally.
+    return 'held';
+  }
   if (!claim) return 'idle';
   let linked = false;
   try {
@@ -102,6 +108,13 @@ export async function dispatchPrivateIssue({queue, lookup, expected, request, to
     // Do not expose provider exception content, request token, private body or URL.
     return 'pending-readback';
   } finally {
-    if (!linked) await queue.release(claim);
+    if (!linked) {
+      try {
+        await queue.release(claim);
+      } catch {
+        // Keep the original sanitized outcome. Lease expiry permits read-back under the
+        // same durable reservation; do not retry release or create a second issue here.
+      }
+    }
   }
 }

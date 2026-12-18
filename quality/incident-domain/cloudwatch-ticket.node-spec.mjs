@@ -88,3 +88,29 @@ test('unclosed windows, invalid Sum and oversized buckets never invent observati
  assert.equal((await ingestClosedMetric({...options,metrics:{readClosedSum:async()=>31}})).state,'saturated');
  assert.equal((await ingestClosedMetric({...options,metrics:{readClosedSum:async()=>1.2}})).state,'unavailable');
 });
+
+test('claim and lease release failures stay sanitized; expiry recovers without a second POST', async()=>{
+ let clock=now,posts=0;
+ const real=new DurableIncidentQueue(':memory:',()=>clock);
+ let body='';
+ const fail=()=>{throw new Error('synthetic provider detail must not escape');};
+ const request=async (_url,{method,body:incoming})=>{
+   if(method==='GET') return {status:200,json:async()=>repo};
+   posts++;body=JSON.parse(incoming).body;
+   return fail();
+ };
+ const run=(queue,req=request)=>dispatchPrivateIssue({queue,expected,token,signal,request:req,
+   lookup:async()=>snapshot(body?[inRepo(body)]:[])});
+ try {
+   assert.equal(await run({claim:fail},()=>assert.fail('provider called after failed claim')),'held');
+   await ingestClosedMetric({alarmHint:hint(),windowStart:start,now,metrics:{readClosedSum:async()=>1},queue:real});
+   const flaky={claim:()=>real.claim(),reconcile:(...a)=>real.reconcile(...a),release:fail};
+   assert.equal(await run(flaky),'pending-readback');
+   assert.equal(posts,1);
+   assert.equal(await run(real),'idle');
+   clock+=31000;
+   assert.equal(await run(real),'linked');
+   assert.equal(posts,1);
+   assert.equal(await run(real),'idle');
+ } finally {real.close();}
+});
