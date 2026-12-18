@@ -1,0 +1,30 @@
+name: Verify budget guard (offline)
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'infra/budget/**'
+      - '.github/workflows/verify-budget.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'infra/budget/**'
+      - '.github/workflows/verify-budget.yml'
+permissions:
+  contents: read
+jobs:
+  budget-guard:
+    name: Budget guard template and receipt tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Run local template and isolated receipt regressions
+        env:
+          PYTHONNOUSERSITE: '1'
+        run: |
+          set -euo pipefail
+          python3 -B infra/budget/test_baseline.py
+          python3 -B infra/budget/test_reconcile_candidate.py

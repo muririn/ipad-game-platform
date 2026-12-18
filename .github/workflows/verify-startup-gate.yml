@@ -1,0 +1,29 @@
+name: Verify startup evidence contract
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'quality/startup-gate/**'
+      - 'prototypes/story-rpg/**'
+      - '.github/workflows/verify-startup-gate.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'quality/startup-gate/**'
+      - 'prototypes/story-rpg/**'
+      - '.github/workflows/verify-startup-gate.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  evidence-contract:
+    name: Evidence contract only (not a browser or device test)
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Run pure startup evidence tests
+        run: python3 -m unittest discover -s quality/startup-gate -p 'test_*.py'
