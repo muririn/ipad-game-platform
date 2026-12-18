@@ -5,6 +5,8 @@ import json
 import re
 import sys
 
+MAX_REVIEW_BUNDLE_BYTES = 16 * 1024 * 1024
+
 STACKS = {
     'ipad-game-app-storage': {'AWS::S3::Bucket', 'AWS::S3::BucketPolicy',
                               'AWS::CloudFront::Distribution', 'AWS::CloudFront::OriginAccessControl',
@@ -168,8 +170,10 @@ def run(argv):
     try:
         require(__debug__, 'OPTIMIZED_PYTHON')
         require(len(argv) == 1, 'INPUT_REQUIRED')
-        with open(argv[0], encoding='utf-8') as f:
-            bundle = json.load(f, object_pairs_hook=_unique)
+        with open(argv[0], 'rb') as f:
+            raw = f.read(MAX_REVIEW_BUNDLE_BYTES + 1)
+        require(len(raw) <= MAX_REVIEW_BUNDLE_BYTES, 'EVIDENCE_TOO_LARGE')
+        bundle = json.loads(raw.decode('utf-8'), object_pairs_hook=_unique)
         check(bundle)
     except Hold as error:
         print(f'HOLD {error}')
