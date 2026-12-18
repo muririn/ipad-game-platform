@@ -187,7 +187,12 @@ async function evaluateImpl(trigger, runnerCommit, client, receiptVerified) {
     headChanges.workflowBlob===workflowBlob && headTree.sha===b.sha);
   const raw=await json(repo+'/git/blobs/'+workflowBlob);
   requireFact(raw?.encoding==='base64' && typeof raw.content==='string' && raw.sha===workflowBlob && raw.size<=logLimit);
-  const digest=await globalThis.crypto.subtle.digest('SHA-256',Buffer.from(raw.content,'base64'));
+  const bytes=Buffer.from(raw.content,'base64');
+  requireFact(Number.isSafeInteger(raw.size) && raw.size===bytes.length);
+  const object=Buffer.concat([Buffer.from('blob '+bytes.length+'\0'),bytes]);
+  const objectSha=await globalThis.crypto.subtle.digest('SHA-1',object);
+  requireFact(Buffer.from(objectSha).toString('hex')===workflowBlob);
+  const digest=await globalThis.crypto.subtle.digest('SHA-256',bytes);
   const fingerprint=Buffer.from(digest).toString('hex');
   const latest=latestExactVerify(await json(repo+'/actions/workflows/456588732/runs?event=pull_request&head_sha='+run.head_sha+'&per_page=100'),run);
   const reread=await json(repo+'/git/ref/heads/main'), prNow=await json(repo+'/pulls/'+receipt.pr);

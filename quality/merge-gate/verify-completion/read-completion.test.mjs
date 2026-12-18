@@ -1,7 +1,7 @@
 import {test} from 'vitest';
 import assert from 'node:assert/strict';
 import {evaluate,evaluateObserved,latestExactVerify,makeReader,mergeChanges,parseReceipt,upstreamBinding} from './read-completion.mjs';
-const a='a'.repeat(40),b='b'.repeat(40),c='c'.repeat(40),d='d'.repeat(40);
+const a='a'.repeat(40),b='b'.repeat(40),c='c'.repeat(40),d='8b137891791fe96927ad78e64b0aad7bded08bdc';
 const receipt={schema:'ipad-game.verify-pr-checkout.v1',repoId:1499292716,pr:223,run:12,attempt:3,base:a,head:b,testedMerge:c};
 const record='2026-12-18T16:00:00.00000Z VERIFY_PR_CHECKOUT_V1 '+JSON.stringify(receipt);
 const file=(path,sha,mode='100644')=>({path,sha,mode,type:'blob'});
@@ -111,6 +111,10 @@ test('a complete immutable snapshot is dry-run only; stale main and incomplete l
    return path.endsWith('/pulls/223')&&madeDraft?{...value,draft:true}:value;
  }};
  assert.deepEqual(await evaluateObserved(trigger,a,changedDuringLatest),{state:'hold',reason:'PR_NOT_ELIGIBLE'});
+ const withWrongBlob={...client,json:p=>p.endsWith('/git/blobs/'+d)?
+   {sha:d,encoding:'base64',size:1,content:'YQ=='}:client.json(p)};
+ assert.deepEqual(await evaluateObserved(trigger,a,withWrongBlob),
+   {state:'hold',reason:'EVIDENCE_UNAVAILABLE',stage:'POST_RECEIPT'});
  const result=await evaluate(trigger,a,client);
  assert.equal(result.state,'dry-run-eligible');
  await assert.rejects(evaluate(trigger,d,client));
