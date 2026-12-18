@@ -44,11 +44,16 @@ test('a complete immutable snapshot is dry-run only; stale main and incomplete l
  const pr={number:223,changed_files:1,user:{id:51231871},state:'open',draft:false,merged:false,mergeable:true,
    mergeable_state:'clean',head:{repo:meta,sha:b,ref:'issue-220'},base:{repo:meta,sha:a,ref:'main'},merge_commit_sha:c};
  const jobs=['Local checks','Record tested PR merge binding'].map((name,i)=>({id:70+i,name,run_id:12,run_attempt:3,head_sha:b,status:'completed',conclusion:'success'}));
+ const rootTree='1'.repeat(40),changeTree='2'.repeat(40);
  const data=new Map([
   ['/git/ref/heads/main',main], ['/actions/runs/12',run],
   ['/actions/runs/12/attempts/3/jobs?per_page=100',{jobs,total_count:2}],
-  ['/pulls/223',pr], ['/git/commits/'+c,{sha:c,parents:[{sha:a},{sha:b}]}],
-  ['/git/trees/'+a+'?recursive=1',tree(a)], ['/git/trees/'+b+'?recursive=1',tree(b)], ['/git/trees/'+c+'?recursive=1',tree(b)],
+  ['/pulls/223',pr],
+  ['/git/commits/'+a,{sha:a,tree:{sha:rootTree}}],
+  ['/git/commits/'+b,{sha:b,tree:{sha:changeTree}}],
+  ['/git/commits/'+c,{sha:c,tree:{sha:changeTree},parents:[{sha:a},{sha:b}]}],
+  ['/git/trees/'+rootTree+'?recursive=1',{...tree(a),sha:rootTree}],
+  ['/git/trees/'+changeTree+'?recursive=1',{...tree(b),sha:changeTree}],
   ['/git/blobs/'+d,{sha:d,encoding:'base64',size:1,content:'Cg=='}],
   ['/actions/workflows/456588732/runs?event=pull_request&head_sha='+b+'&per_page=100',{total_count:2,workflow_runs:[{...run,id:11,run_number:100},run]}],
  ]);
@@ -57,6 +62,12 @@ test('a complete immutable snapshot is dry-run only; stale main and incomplete l
  const result=await evaluate(trigger,a,client);
  assert.equal(result.state,'dry-run-eligible');
  await assert.rejects(evaluate(trigger,d,client));
+ data.get('/git/trees/'+changeTree+'?recursive=1').sha=b;
+ await assert.rejects(evaluate(trigger,a,client));
+ data.get('/git/trees/'+changeTree+'?recursive=1').sha=changeTree;
+ data.get('/git/commits/'+b).tree.sha=rootTree;
+ await assert.rejects(evaluate(trigger,a,client));
+ data.get('/git/commits/'+b).tree.sha=changeTree;
  data.get('/actions/workflows/456588732/runs?event=pull_request&head_sha='+b+'&per_page=100').total_count=3;
  await assert.rejects(evaluate(trigger,a,client));
 });

@@ -142,9 +142,19 @@ export async function evaluate(trigger, runnerCommit, client) {
   const testedCommit=await json(repo+'/git/commits/'+receipt.testedMerge);
   requireFact(testedCommit.sha===receipt.testedMerge && testedCommit.parents?.length===2 &&
     testedCommit.parents[0].sha===runnerCommit && testedCommit.parents[1].sha===run.head_sha);
-  const a=await json(repo+'/git/trees/'+runnerCommit+'?recursive=1');
-  const headTree=await json(repo+'/git/trees/'+run.head_sha+'?recursive=1');
-  const b=await json(repo+'/git/trees/'+receipt.testedMerge+'?recursive=1');
+  const baseCommit=await json(repo+'/git/commits/'+runnerCommit);
+  const headCommit=await json(repo+'/git/commits/'+run.head_sha);
+  requireFact(baseCommit.sha===runnerCommit && headCommit.sha===run.head_sha);
+  async function exactTree(commit) {
+    const treeId=commit?.tree?.sha;
+    requireFact(oid(treeId));
+    const tree=await json(repo+'/git/trees/'+treeId+'?recursive=1');
+    requireFact(tree.sha===treeId);
+    return tree;
+  }
+  const a=await exactTree(baseCommit);
+  const headTree=await exactTree(headCommit);
+  const b=await exactTree(testedCommit);
   const {files,workflowBlob}=mergeChanges(a,b);
   const headChanges=mergeChanges(a,headTree);
   requireFact(Number.isInteger(pr.changed_files) && files.length===pr.changed_files &&
