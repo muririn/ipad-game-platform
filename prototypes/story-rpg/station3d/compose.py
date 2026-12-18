@@ -7,29 +7,40 @@ import base64,json,re
 
 d=Path(__file__).resolve().parent
 V46='6c3bcd5d39a0e23e0a710d2f58e7ae8cf0d2f43a398dc6606861ecb06d85edfa'
-STATION='e26563da51acbb8dce39cd307a4d3771ca89875d98cb4ef13c177902d18af9ab'
-RECOVERY='6dd0b062b965b536a07ff0b3ca53e3b6fc3d7e8cc8ccdc5ae1510871cd28f914'
-OVERLAY='77c8e8751e95ef5d87158cd417e2518f3645e7290ad02335886f3a23cd0bd9dd'
+STATION = '66e4e0391f48733c0ce9b8a4b5d5c3ac010a8e5e2965997dbed1adcf89fac380'
+RECOVERY = 'd0b3654798e147df0dee578ee3564a4fdc95fe02908db5ad18c47566bea7cfde'
+OVERLAY = '2fa99181ebf7e0e11f2fc31668c2d11bbb20d07194ad2128a561586b203e6f9d'
 
 def pin(actual,expected,description):
     if sha256(actual).hexdigest()!=expected:
         raise ValueError(description + ' digest mismatch')
     return actual
 
+PORTRAITS = {
+    'normal': ('yui-neutral.webp', '55e6054fe6bdf8658fa241c47d4e6026632d0342748590f65cca3e315325ecb1'),
+    'happy': ('yui-warm.webp', 'd8bebeef42fdef56425086fdc0ed854ace672c42b470108667f767e3f76c5bc8'),
+    'worried': ('yui-worried.webp', 'f059d9d7b15272bb038bcc8eb4362f4d1c9a3a67899b5f916bda169ed66c9377'),
+}
+
+def portraits():
+    assets=d/'assets'
+    return {m:'data:image/webp;base64,'+base64.b64encode(pin((assets/f).read_bytes(),h,f)).decode()
+            for m,(f,h) in PORTRAITS.items()}
+
 def standalone(old):
-    source=re.search(r'const nagiSheet=(.+);',old)
-    if not source:raise ValueError('Expected pinned v46 embedded portrait')
-    warm=json.loads(source.group(1))
-    if not warm.startswith('data:image/'):raise ValueError('Expected embedded portrait only')
+    art=portraits()
     def token(s):return "'sha256-"+base64.b64encode(sha256(s.encode()).digest()).decode()+"'"
     shell=(d/'template.html').read_text(encoding='utf-8')
     js=(d/'game.js').read_text(encoding='utf-8')
     css=(d/'style.css').read_text(encoding='utf-8')
-    return shell.replace('@SCRIPT@',js).replace('@STYLE@',css).replace('@CSS@',token(css)).replace('@JS@',token(js)).replace('@YUI@',warm)
+    attrs=' '.join(f'data-{m}="{uri}"' for m,uri in art.items())
+    shell=shell.replace('id="yui"', 'id="yui" '+attrs)
+    return shell.replace('@SCRIPT@',js).replace('@STYLE@',css).replace('@CSS@',token(css)).replace('@JS@',token(js)).replace('@YUI@',art['normal'])
 
 def recover(s,g):
     auto=re.search(r'<body>(.*?)<script>',g,re.S).group(1)
-    auto=re.sub(r' src="data:image/png;base64,[^"]+"','',auto,count=1)
+    auto, count=re.subn(r' (?:src|data-(?:normal|happy|worried))="data:image/webp;base64,[A-Za-z0-9+/=]+"','',auto)
+    assert count==4
     assert 'id="yui"' in auto and 'data:image' not in auto
     css=re.search(r'<style>(.*?)</style>',g,re.S).group(1)
     css=css.replace(':root{',':host{display:block;position:relative;width:100%;height:100%;').replace('main{position:fixed;','main{position:absolute;')
@@ -49,7 +60,10 @@ def recover(s,g):
 window.mountStation192=(host,ready)=>{
  const shadow=host.attachShadow({mode:'open'}), child=document.getElementById('station-shadow-asset');
  shadow.append(child.content.cloneNode(true));
- shadow.getElementById('yui').src=nagiSheet;
+ const yuiAssets="""+json.dumps(portraits(),separators=(",",":"))+""";
+ const yuiImage=shadow.getElementById('yui');
+ Object.assign(yuiImage.dataset,yuiAssets);
+ yuiImage.src=yuiAssets.normal;
  const life=new AbortController();
  let frameId=0,draws=0;
  const listen=(target,type,fn)=>target.addEventListener(type,fn,{signal:life.signal});

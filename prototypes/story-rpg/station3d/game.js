@@ -64,7 +64,51 @@ for(const [x,z] of [[-5.2,3.7],[4.7,2.5],[-5.25,-3.3],[4.6,-.3]]){
  box(x,0,z,.1,1.85,.11,'#65576c');box(x,1.76,z,.29,.34,.29,'#f9c97d');roof(x,2.10,z,.35,.35,.13,'#72586c');
 }
 for(const [x,z] of [[-7,-4],[-8,4],[-6,-8],[2,-8],[6,-8],[-7,-1]]){box(x,0,z,.23,1.4,.25,'#715866');box(x,1.14,z,1.04,1.25,1.14,'#688f86');box(x,1.85,z,.68,1.02,.7,'#78a095');}
+/** Local Yui mesh adapter. Feet are the origin, +Z faces the viewer. No UI or dependency. */
+const yuiPalette = Object.freeze({
+  hair:'#302630', hairLight:'#53424e', skin:'#d7a68f', coat:'#e1c3af', cuff:'#603444',
+  scarf:'#673e54', scarfLight:'#9a6e7e', trousers:'#3f303a', boots:'#403039',
+  case:'#543b3b', clasp:'#aa7847', eye:'#392d39', lip:'#89535c',
+});
+function emitYui(box, {x=0,z=0,face=1,pose='idle',expression='neutral',phase=0,reducedMotion=false,palette=yuiPalette}={}) {
+  const forward = face < 0 ? -1 : 1;
+  const bob = pose==='idle' && !reducedMotion ? .012*Math.sin(phase) : 0;
+  const solid=(a,b,c,w,h,d,t)=>box(x+a*forward,b,z+c*forward,w,h,d,palette[t]??yuiPalette[t]);
+  for(const a of [-.13,.13]){
+    solid(a,0,.028,.18,.14,.27,'boots');
+    solid(a,.12,0,.15,.33,.18,'trousers');
+  }
+  const B=(a,b,c,w,h,d,t)=>solid(a,b+bob,c,w,h,d,t);
+  B(0,.29,0,.46,.15,.34,'cuff');
+  B(0,.36,0,.51,.21,.35,'coat');
+  B(0,.51,0,.47,.35,.34,'coat');
+  B(0,.81,.07,.47,.087,.27,'scarf');
+  B(.13,.67,.189,.13,.18,.045,'scarfLight');
+  B(-.29,.45,pose==='greet'?.11:0,.16,pose==='greet'?.43:.33,.23,'coat');
+  B(-.29,pose==='greet'?.81:.43,pose==='greet'?.17:.03,.16,.075,.20,'cuff');
+  B(-.29,pose==='greet'?.89:.39,pose==='greet'?.23:.035,.11,.071,.105,'skin');
+  B(.29,.47,0,.16,.32,.23,'coat');
+  B(.29,.45,.015,.16,.072,.20,'cuff');
+  B(.29,.40,.03,.11,.07,.11,'skin');
+  B(.39,.24,pose==='wait'?.10:.03,.26,.22,.19,'case');
+  B(.36,.455,.026,.10,.061,.08,'case');
+  B(.39,.36,pose==='wait'?.202:.131,.055,.042,.024,'clasp');
+  B(0,.86,0,.49,.43,.45,'skin');
+  B(0,1.23,0,.56,.20,.51,'hair');
+  B(-.16,1.157,.21,.22,.12,.12,'hairLight');
+  B(.118,1.19,.22,.21,.10,.10,'hair');
+  B(-.224,.98,.02,.085,.30,.49,'hair');
+  B(.222,.95,.02,.095,.34,.49,'hair');
+  for(const [a,y,z0] of [[.247,.91,.105],[.244,.83,.146],[.252,.74,.164],[.261,.65,.172]]){
+    B(a,y,z0,.119,.125,.122,y>.8?'hair':'hairLight');
+  }
+  B(.258,.65,.182,.109,.047,.115,'scarfLight');
+  for(const a of [-.102,.102]) B(a,1.056,.233,.047,expression==='warm'?.023:.046,.020,'eye');
+  B(0,expression==='worried'?.976:.963,.233,expression==='warm'?.093:.056,.020,.022,'lip');
+}
+
 function person(x,z,kind,face,walk){
+ if(kind==="yui"){emitYui(box,{x,z,face,reducedMotion:reduced});return;}
  const y=walk&&!reduced?.035*Math.sin(walk):0;
  const hero=kind==='hero',hair=hero?'#4d435b':'#536d99',cloth=hero?'#7195a7':'#e7aa70';
  box(x-.14,y,z,.2,.38,.2,'#35475d');box(x+.14,y,z,.2,.38,.2,'#35475d');
@@ -147,20 +191,30 @@ function tick(now){
  render(now);requestAnimationFrame(tick);
 }
 let primaryAction=null,secondaryAction=null,returnFocus=null;
+const yuiPortrait=el('yui');
+const yuiExpressions=['normal','happy','worried'];
+function showYuiPortrait(mood){
+ if(!yuiExpressions.includes(mood))mood='normal';
+ const asset=yuiPortrait.dataset[mood]||yuiPortrait.dataset.normal;
+ yuiPortrait.setAttribute('src',asset);
+ el('portrait').dataset.mood=mood;
+ el('portrait').dataset.layout='headshot';
+ yuiPortrait.alt='';
+}
 function panel({label,title,copy,portrait=false,primary='閉じる',secondary='',confirm=close,back=close}){
  returnFocus=state==='play'?document.activeElement:returnFocus;state='modal';clear();hud();el('modal').hidden=false;
  el('modal-label').textContent=label;el('modal-title').textContent=title;el('modal-copy').textContent=copy;
- el('portrait').hidden=!portrait;el('modal-primary').textContent=primary;el('modal-secondary').textContent=secondary;el('modal-secondary').hidden=!secondary;
+ if(portrait)showYuiPortrait(portrait);el('portrait').hidden=!portrait;el('modal-primary').textContent=primary;el('modal-secondary').textContent=secondary;el('modal-secondary').hidden=!secondary;
  primaryAction=confirm;secondaryAction=back;el('modal-primary').focus();
 }
 function close(){el('modal').hidden=true;state='play';clear();hud();const target=returnFocus&&document.contains(returnFocus)&&!returnFocus.hidden&&!returnFocus.disabled?returnFocus:el('pad');target.focus({preventScroll:true});}
-function talk(copy){panel({label:'駅舎の前',title:'ユイ',copy,portrait:true});}
+function talk(copy,mood='normal'){panel({label:'駅舎の前',title:'ユイ',copy,portrait:mood});}
 function interact(){
  if(state!=='play')return;
  const at=near();
  if(at==='yui'){
- if(step===0){step=1;talk('来てくれたんだ。ねえ、窓の向こうにひとつだけ乾いた席がある。あれ、誰の席だと思う？');}
- else if(step===2){step=3;talk('誰の名前も書いてないね。じゃあ、次にここへ来た人のために、空けておこう。');}
+ if(step===0){step=1;talk('来てくれたんだ。ねえ、窓の向こうにひとつだけ乾いた席がある。あれ、誰の席だと思う？','worried');}
+ else if(step===2){step=3;talk('誰の名前も書いてないね。じゃあ、次にここへ来た人のために、空けておこう。','happy');}
  else talk('黄色い窓のそばで待ってるね。空いたベンチは、あっち。');
  }else if(at==='bench'&&step===1){
  step=2;panel({label:'旧ホームのベンチ',title:'濡れていない席',copy:'座布団の下の券は、まだ誰の名前も書かれていない。ユイに話してみよう。'});
