@@ -9,7 +9,7 @@ From this directory, with Python 3.10+:
     python -m unittest discover -p 'test_*.py'
     python compose.py --v46 /authorized/export-v46.html --out /scratch/station-preview-local.html
 
-The composer verifies the input, intermediate standalone and recovery content and final byte SHA-256. It refuses modified input and pre-existing output. The output is the exact tested candidate whose prefix is decf7a2c, or no file is written. It is not an AWS build input. To see legitimate output only use managed authorized preview/testing hand-off. The source includes only the three generated, pinned Yui portrait assets listed below; no save tokens, environment secrets, original 2D artwork, or networking dependencies.
+The composer verifies the input, intermediate standalone and recovery content and final byte SHA-256. It refuses modified input and pre-existing output. The output is the exact tested candidate identified by the `OVERLAY` digest in `compose.py`, or no file is written. It is not an AWS build input. To see legitimate output only use managed authorized preview/testing hand-off. The source includes only the three generated, pinned Yui portrait assets listed below; no save tokens, environment secrets, original 2D artwork, or networking dependencies.
 
 Optional exact browser check, with local Playwright and Chromium already installed:
 
