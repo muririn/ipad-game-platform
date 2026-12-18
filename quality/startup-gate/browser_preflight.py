@@ -2,6 +2,7 @@ from hashlib import sha256
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 import re,json,argparse,sys
+from evidence import same_game_script
 if sys.flags.optimize:
  raise SystemExit("HOLD: browser assertions are disabled")
 parser=argparse.ArgumentParser()
@@ -17,7 +18,8 @@ if sha256(orig).hexdigest()!=args.baseline_sha or sha256(candidate).hexdigest()!
  raise SystemExit('HOLD: source SHA mismatch')
 blocked=re.sub(rb'<script id="station-mount">.*?</script>',b'',candidate,flags=re.S)
 assert blocked!=candidate and b'id="station-watchdog"' in blocked
-assert re.findall(rb'<script id="game">(.*?)</script>',orig,re.S)==re.findall(rb'<script id="game">(.*?)</script>',candidate,re.S)
+if not same_game_script(orig,candidate):
+ raise SystemExit('HOLD: original game script missing, duplicate, empty or changed')
 with sync_playwright() as p:
  b=p.chromium.launch(executable_path=str(args.chromium.resolve()),args=['--no-sandbox'])
  for w,h in [(390,844),(820,1180),(1180,820)]:

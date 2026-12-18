@@ -10,6 +10,13 @@ MODES = ('normal','missing','no-ready','throws','no-dialog','throws-dialog','par
 EXPECTED = {(w,h,mode) for w,h in SIZES for mode in MODES}
 DIGEST = re.compile(r'[0-9a-f]{64}')
 
+def same_game_script(baseline, candidate):
+    """Require one nonempty inline game script with identical bytes in both inputs."""
+    pattern = rb'<script id="game">(.*?)</script>'
+    before = re.findall(pattern, baseline, re.S)
+    after = re.findall(pattern, candidate, re.S)
+    return len(before) == len(after) == 1 and bool(before[0].strip()) and before[0] == after[0]
+
 def report(candidate, expected, records):
     actual=sha256(candidate).hexdigest()
     seen=set()
