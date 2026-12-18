@@ -12,7 +12,7 @@ const definition = {
 function scenario(){
   const props={TableName:scope.name, KeySchema:keys('PK','SK'), GlobalSecondaryIndexes:[definition]};
   const template={Resources:{Data:{Type:'AWS::DynamoDB::Table',DeletionPolicy:'Retain',UpdateReplacePolicy:'Retain',Properties:props}}};
-  const index={...structuredClone(definition),IndexArn:scope.arn+'/index/ScoreRankingV1',IndexStatus:'ACTIVE'};
+  const index={...definition, Projection:{...definition.Projection, NonKeyAttributes:[...definition.Projection.NonKeyAttributes]},IndexArn:scope.arn+'/index/ScoreRankingV1',IndexStatus:'ACTIVE'};
   const table={TableName:scope.name,TableArn:scope.arn,TableStatus:'ACTIVE',KeySchema:props.KeySchema,GlobalSecondaryIndexes:[index]};
   return {run:()=>rankingReadback({Table:table},scope,template),index,table};
 }
