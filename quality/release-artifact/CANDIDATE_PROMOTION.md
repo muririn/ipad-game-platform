@@ -13,3 +13,10 @@ Read authoritative state again immediately before any consequential application:
 For a release that needs both artifacts, pin the repository and Verify workflow IDs, exact current main commit, run ID and attempt once for the pair. Both artifacts must come from that **same successful main push attempt**, not merely the same commit. Record each artifact's ID, outer archive digest, independently expected payload digest(s), and expiration separately. Do not mix attempts or substitute a synthetic frontend artifact.
 
 Read back both artifacts through an authorized path and verify their bytes before reusing the pair. If either is missing, expired, inaccessible, corrupt, or mismatched, HOLD the whole pair. Once the build inputs and artifact access are approved, create a fresh pair in one controlled build attempt and verify both receipts anew; do not carry forward one artifact or retry on each observation. This check does not authorize deployment, alter access restrictions, or replace the budget and rollback gates.
+
+## Evidence to record separately
+
+- **Build checked:** record the tested revision, command and exit result. Local CI and synthetic frontend output are not upload or release evidence.
+- **Candidate pair verified:** record the same main SHA, Verify run/attempt and both artifact IDs plus checked digests. If any required evidence is missing, HOLD.
+- **Production verified:** after the authorized application, read back the HTTPS frontend revision and the live Lambda code digest against the approved pair. A merge, artifact upload, or change-set success alone does not verify production.
+- **Rollback verified:** after an authorized rollback, read back both restored versions; an unknown result stays HOLD pending reconciliation.
