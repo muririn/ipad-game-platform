@@ -7,9 +7,16 @@
  function disarm(){if(timer!==null){clearTimeout(timer);timer=null;}}
  function release(){disarm();const f=dispose;dispose=null;try{f?.();}catch{}stage.replaceChildren();}
  function clear(){++generation;release();}
- function fail(g,afterReady=false){
+ function fail(g,reason){
   if(g!==generation||!portal.open)return;
-  ++generation;release();copy.textContent=afterReady?'3D画面が途中で停止しました。駅の試遊は最初から再開します。本編の記録は変更していません。':'3D画面を表示できませんでした。本編の記録は変更していません。';
+  ++generation;release();
+  const note={
+   missing:' M1（読み込み未完了）',
+   deadline:' T1（表示待ち）',
+   initial:' I1（初期化）',
+   runtime:' R1（表示中）',
+  }[reason];
+  copy.textContent=(reason==='runtime'?'3D画面が途中で停止しました。駅の試遊は最初から再開します。本編の記録は変更していません。':'3D画面を表示できませんでした。本編の記録は変更していません。')+note;
   status.hidden=false;retry.hidden=false;
   if(document.activeElement!==back)retry.focus({preventScroll:true});
  }
@@ -19,15 +26,16 @@
   copy.textContent='3Dの駅を準備しています。';
   status.hidden=false;retry.hidden=true;
   // Install deadline before potentially calling the renderer. Only manual retry.
-  timer=setTimeout(()=>fail(g),4000);
-  if(typeof window.mountStation192!=='function')return;
+  const missing=typeof window.mountStation192!=='function';
+  timer=setTimeout(()=>fail(g,missing?'missing':'deadline'),4000);
+  if(missing)return;
   try{
    const cleanup=window.mountStation192(host,()=>{
     if(g!==generation||!portal.open)return;
     disarm();status.hidden=true;
-   },()=>fail(g,true));
+   },()=>fail(g,'runtime'));
    if(g===generation)dispose=cleanup;else cleanup?.();
-  }catch{fail(g);}
+  }catch{fail(g,'initial');}
  }
  function exit(){clear();if(portal.open)portal.close();open.focus({preventScroll:true});}
  open.addEventListener('click',()=>{if(portal.open)return;portal.showModal();back.focus({preventScroll:true});boot();});
