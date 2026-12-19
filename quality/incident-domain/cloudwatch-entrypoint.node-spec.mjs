@@ -124,6 +124,23 @@ const resources=JSON.parse(readFileSync(new URL('../../infra/observability/templ
 const mockEvent={id:'00000000-0000-4000-8000-000000000000',time:'2026-12-17T12:05:00Z'};
 const make=(send,queue,gate=()=>true)=>makeCloudWatchHandler({client:{send},GetMetricDataCommand:class{constructor(input){this.input=input}},queue:{lambda:queue},isOperational:gate,clock:()=>Date.parse('2026-12-17T12:10:00Z')});
 const context={getRemainingTimeInMillis:()=>3000};
+test('two complete result rows for one metric never admit ambiguous incidents',async t=>{
+ const admit=t.mock.fn(()=> 'recorded');
+ const send=t.mock.fn(async({input})=>{
+  const response=result(input,2);
+  response.MetricDataResults.push(result(input,4).MetricDataResults[0]);
+  return response;
+ });
+ const run=make(send,admit);
+ assert.deepEqual(await run(alarm,context),{state:'deferred',recorded:0});
+ assert.equal(send.mock.callCount(),1);
+ assert.equal(admit.mock.callCount(),0);
+ send.mock.mockImplementation(async({input})=>result(input,2));
+ assert.deepEqual(await run(alarm,context),{state:'complete',recorded:2});
+ assert.equal(send.mock.callCount(),2);
+ assert.equal(admit.mock.callCount(),2);
+});
+
 test('invocation deadline stops further admission and replay reuses the durable receipt',async t=>{
  const controller=new globalThis.AbortController(),next=new globalThis.AbortController(),timeoutCalls=[];
  t.mock.method(globalThis.AbortSignal,'timeout',ms=>{timeoutCalls.push(ms);return timeoutCalls.length===1?controller.signal:next.signal;});
