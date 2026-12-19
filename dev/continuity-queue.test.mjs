@@ -92,3 +92,32 @@ it('triages verified failures and denials immediately without expediting ordinar
     ['wait_approval', false], ['ready_local', false], ['done', false],
   ]);
 });
+
+const uncertain = () => ({
+  asOf: '2026-12-19T04:35:00Z',
+  lanes: [lane('test', 'launch_uncertain', {
+    observation: {lastProgress: null, waitSince: '2026-12-19T04:34:00Z', recheckAt: '2026-12-19T05:05:00Z'},
+    launchEvidence: {observedAt: '2026-12-19T04:34:30Z', revision: 'a'.repeat(40), receipt: 'b'.repeat(64)},
+  })],
+});
+it.each([false, true])('does not relaunch an uncertain dispatch (due=%s)', due => {
+  const input = uncertain();
+  if (due) input.asOf = input.lanes[0].observation.recheckAt;
+  const out = planQueue(input)[0];
+  expect(out.next).toBe('hold_launch_uncertain');
+  expect(out.diagnostic).toMatchObject({due, nextCheck: 'inspect_existing_launch_do_not_retry'});
+  expect(JSON.stringify(out)).not.toContain(input.lanes[0].launchEvidence.receipt);
+});
+it.each([
+  ['missing evidence', l => {delete l.launchEvidence;}],
+  ['invalid receipt', l => {l.launchEvidence.receipt = 'x';}],
+  ['future observation', l => {l.launchEvidence.observedAt = '2026-12-19T04:36:00Z';}],
+  ['observation before wait', l => {l.launchEvidence.observedAt = '2026-12-19T04:33:00Z';}],
+  ['raw extra field', l => {l.launchEvidence.note = 'raw';}],
+  ['other lane state', l => {l.state = 'local';}],
+  ['invalid calendar date', l => {l.observation.waitSince = '2026-02-30T00:00:00Z';}],
+])('rejects uncertain dispatch with %s', (_label, edit) => {
+  const input = uncertain();
+  edit(input.lanes[0]);
+  expect(() => planQueue(input)).toThrow();
+});
