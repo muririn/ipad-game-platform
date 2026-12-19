@@ -98,3 +98,18 @@ for(const [name,event,loseObservation] of [
   assert.equal(JSON.stringify(corrupt),saved);
  });
 }
+
+test('inconsistent persisted time bounds must not show measured zero',()=>{
+ const loaded=success(initialFreshness(),100,99);
+ for(const corrupt of [
+  {...loaded,lastObservation:{...loaded.lastObservation,at:102}},
+  {...loaded,lastSuccessfulFetchAt:103},
+  {...loaded,lastSuccessfulFetchAt:98},
+  {...loaded,lastSuccessfulFetchAt:null},
+ ]){
+  const result=reduceFreshness(corrupt,{type:'tick',at:101});
+  assert.equal(result.accepted,false);
+  assert.equal(result.state,corrupt);
+  assert.deepEqual(result.display,{state:'unknown',reason:'invalid_persisted_observation'});
+ }
+});
