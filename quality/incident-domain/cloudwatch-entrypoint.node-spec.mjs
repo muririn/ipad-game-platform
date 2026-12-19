@@ -105,8 +105,8 @@ const mockEvent={id:'00000000-0000-4000-8000-000000000000',time:'2026-12-17T12:0
 const make=(send,queue,gate=()=>true)=>makeCloudWatchHandler({client:{send},GetMetricDataCommand:class{constructor(input){this.input=input}},queue:{lambda:queue},isOperational:gate,clock:()=>Date.parse('2026-12-17T12:10:00Z')});
 const context={getRemainingTimeInMillis:()=>3000};
 test('invocation deadline stops further admission and replay reuses the durable receipt',async t=>{
- const controller=new AbortController(),next=new AbortController(),timeoutCalls=[];
- t.mock.method(AbortSignal,'timeout',ms=>{timeoutCalls.push(ms);return timeoutCalls.length===1?controller.signal:next.signal;});
+ const controller=new globalThis.AbortController(),next=new globalThis.AbortController(),timeoutCalls=[];
+ t.mock.method(globalThis.AbortSignal,'timeout',ms=>{timeoutCalls.push(ms);return timeoutCalls.length===1?controller.signal:next.signal;});
  const seen=new Set();let attempts=0;
  const run=make(async({input})=>result(input,3),(key)=>{
   attempts++;
