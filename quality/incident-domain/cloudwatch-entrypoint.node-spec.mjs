@@ -104,6 +104,24 @@ const resources=JSON.parse(readFileSync(new URL('../../infra/observability/templ
 const mockEvent={id:'00000000-0000-4000-8000-000000000000',time:'2026-12-17T12:05:00Z'};
 const make=(send,queue,gate=()=>true)=>makeCloudWatchHandler({client:{send},GetMetricDataCommand:class{constructor(input){this.input=input}},queue:{lambda:queue},isOperational:gate,clock:()=>Date.parse('2026-12-17T12:10:00Z')});
 const context={getRemainingTimeInMillis:()=>3000};
+
+test('bounded alarm redeliveries keep partial queue failure distinct from duplicate recovery',async()=>{
+ const pending = new Set();
+ const calls = [];
+ let failOnce = true;
+ const run=make(async({input})=>result(input,4),(key,body)=>{
+  assert.deepEqual(JSON.parse(body),{code:catalog,severity:'warning'});
+  if(pending.has(key)){calls.push('duplicate');return 'duplicate';}
+  if(failOnce && pending.size===2){failOnce=false;calls.push('throttled');return 'throttled';}
+  pending.add(key);calls.push('recorded');return 'recorded';
+ });
+ assert.deepEqual(await run(alarm,context),{state:'deferred',recorded:2});
+ assert.deepEqual(await run(alarm,context),{state:'complete',recorded:2});
+ assert.deepEqual(await run(alarm,context),{state:'complete',recorded:0});
+ assert.equal(pending.size,4);
+ assert.deepEqual(calls,['recorded','recorded','throttled','duplicate','duplicate','recorded','recorded','duplicate','duplicate','duplicate','duplicate']);
+});
+
 test('exact IaC takes metric filters, not a raw Logs subscription; encoded raw data never reaches scope gate or SDK',async()=>{
  assert.equal(Object.values(resources).some(r=>r.Type==='AWS::Logs::SubscriptionFilter'),false);
  const data=gzipSync(JSON.stringify({messageType:'DATA_MESSAGE',logEvents:[{id:'fixture',message:'SYNTHETIC_PRIVATE_CANARY'}]})).toString('base64');
