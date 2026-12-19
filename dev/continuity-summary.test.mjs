@@ -63,3 +63,14 @@ test('only validated same-repository cross-slot IDs affect their own streams; ma
  assert.deepEqual(sum([...active,active[0],...forged]),sum(active));
  assert.equal(sum(active).total.active,16);
 });
+
+test('elapsed time between observed assignments is not classified as wait or idle',()=>{
+ const before=[e(0,220,'start',0,'gap-a'),e(0,220,'handoff',10,'gap-b')];
+ const after=[e(0,277,'start',30,'gap-c'),e(0,277,'handoff',40,'gap-d')];
+ const {total}=sum([...before,...after]);
+ assert.equal(total.active,20);
+ assert.equal(total.unknown,220); // 20 on lane zero, plus five unobserved lanes
+ assert.equal(total['wait:handoff'],0);
+ assert.equal(total.idle,0);
+ assert.equal(total.missed,0);
+});
