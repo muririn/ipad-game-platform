@@ -180,3 +180,45 @@ test('billing scope is explicit on all candidate cost-bearing resource types inc
   }
   equal(required.size,0);
 });
+
+test('private home tour is opt-in, paired and version-pinned in a held Tokyo plan',()=>{
+  const account='222222222222';
+  const base={mode:'PROTECTED_PLAN_ONLY',ingress:'held',account,appOrigin:'https://d0123abcd1234.cloudfront.net',
+    domainPrefix:'ipad-game-fixture012', ownerMode:'opaque-greenfield',
+    runtimeBoundaryArn:'arn:aws:iam::'+account+':policy/ipad-game-runtime-boundary',
+    artifact:{bucket:'ipad-game-lambda-artifacts-'+account+'-ap-northeast-1',objectVersion:'NoNetworkCaseA',sha256:'1'.repeat(64)}};
+  function synth(options) {
+    const app=new App({autoSynth:false,analyticsReporting:false});
+    const stack=makeRuntimeCandidate(app,options);
+    return app.synth().getStackArtifact(stack.artifactId).template;
+  }
+  const off=synth(base), opt=synth({...base,enableHomeTourParameters:true});
+  const resources=(t,type)=>Object.values(t.Resources).find(r=>r.Type===type).Properties;
+  const f='AWS::Lambda::Function', v='AWS::Lambda::Version', a='AWS::Lambda::Alias';
+  const offEnv=resources(off,f).Environment.Variables, optEnv=resources(opt,f).Environment.Variables;
+  equal(Object.hasOwn(offEnv,'HOME_TOUR_OWNER_SUB'),false);
+  equal(off.Parameters?.HomeTourOwnerSub,undefined);
+  deepEqual(resources(opt,a),resources(off,a));
+  equal(resources(opt,f).ReservedConcurrentExecutions,0);
+  deepEqual(opt.Outputs,off.Outputs);
+  for (const [env,param] of [['HOME_TOUR_OWNER_SUB','HomeTourOwnerSub'],['HOME_TOUR_SITES_URL','HomeTourSitesUrl']]) {
+    equal(opt.Parameters[param].NoEcho,true);
+    equal(opt.Parameters[param].Default,'');
+    deepEqual(optEnv[env],{'Fn::If':['HomeTourEnabled',{Ref:param},{Ref:'AWS::NoValue'}]});
+  }
+  equal(opt.Parameters.HomeTourConfigGeneration.Default,'0');
+  deepEqual(opt.Conditions.HomeTourEnabled,{'Fn::And':[
+    {'Fn::Not':[{'Fn::Equals':[{Ref:'HomeTourOwnerSub'},'']}]},
+    {'Fn::Not':[{'Fn::Equals':[{Ref:'HomeTourSitesUrl'},'']}]},
+    {'Fn::Not':[{'Fn::Equals':[{Ref:'HomeTourConfigGeneration'},'0']}]},
+  ]});
+  deepEqual(resources(opt,v).Description,{'Fn::Join':['',[resources(off,v).Description+' home-tour-config ',{Ref:'HomeTourConfigGeneration'}]]});
+  const validUrl=new RegExp(opt.Parameters.HomeTourSitesUrl.AllowedPattern);
+  ok(validUrl.test('')); ok(validUrl.test('https://tour-view.example.chatgpt.site/'));
+  for (const bad of ['https://tour-view.exampleXchatgptXsite','https://tour-view.example.chatgpt.site/share','https://tour-view.example.chatgpt.site?key=x']) {
+    equal(validUrl.test(bad),false);
+  }
+  throws(()=>synth({...base,enableHomeTourParameters:'true'}),/explicit protected plan/);
+  throws(()=>synth({...base,homeTourOwnerSub:'fixture-sub'}),/not synth inputs/);
+  throws(()=>synth({...base,HOME_TOUR_SITES_URL:'https://tour-view.example.chatgpt.site'}),/not synth inputs/);
+});

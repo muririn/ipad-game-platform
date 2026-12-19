@@ -1,5 +1,5 @@
 import { Buffer } from "node:buffer";
-import { App, ArnFormat, BootstraplessSynthesizer, CfnOutput, RemovalPolicy, Stack } from 'aws-cdk-lib';
+import { App, ArnFormat, BootstraplessSynthesizer, CfnCondition, CfnOutput, CfnParameter, Fn, RemovalPolicy, Stack } from 'aws-cdk-lib';
 import { CfnManagedPolicy, CfnRole } from 'aws-cdk-lib/aws-iam';
 import { CfnAlias, CfnFunction, CfnVersion } from 'aws-cdk-lib/aws-lambda';
 import { CfnLogGroup } from 'aws-cdk-lib/aws-logs';
@@ -28,6 +28,13 @@ function requireLiteral(input, pattern, wrong) {
 function validate(options) {
   const { account, appOrigin, domainPrefix, ownerMode, opaquePreflight, secretArn, artifact, mode, runtimeBoundaryArn, ingress } = options;
   const plan = mode === planFlag;
+  if (options.enableHomeTourParameters !== undefined &&
+      (typeof options.enableHomeTourParameters !== 'boolean' || (!plan && options.enableHomeTourParameters))) {
+    throw new Error('Home tour parameters require an explicit protected plan opt-in');
+  }
+  for (const key of ['homeTourOwnerSub','homeTourUrl','homeTourSitesUrl','HOME_TOUR_OWNER_SUB','HOME_TOUR_SITES_URL']) {
+    if (Object.hasOwn(options,key)) throw new Error('Private home tour values are deployment parameters, not synth inputs');
+  }
   if (!plan && mode !== fixtureFlag) throw new Error('HOLD: runtime must use a synthetic fixture or an explicit protected plan');
   if ((plan || ingress !== undefined) && ingress !== 'held' && ingress !== 'enabled') {
     throw new Error('Explicit runtime ingress stage required');
@@ -81,6 +88,28 @@ export function makeRuntimeCandidate(app, options) {
   });
   tagGameBilling(stack);
   const auth = new GameAuth(stack,'GameAuth',{appOrigin,domainPrefix});
+  let homeTourVariables = {};
+  let homeTourVersionSuffix = '';
+  if (options.enableHomeTourParameters === true) {
+    const owner = new CfnParameter(stack,'HomeTourOwnerSub',{
+      type:'String', default:'', noEcho:true, allowedPattern:'^(?:[A-Za-z0-9][A-Za-z0-9_-]{0,63})?$',
+    });
+    const tour = new CfnParameter(stack,'HomeTourSitesUrl',{
+      type:'String', default:'', noEcho:true, allowedPattern:'^(?:https://[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.chatgpt\\.site/?)?$',
+    });
+    const generation = new CfnParameter(stack,'HomeTourConfigGeneration',{
+      type:'String', default:'0', allowedPattern:'^(?:0|[1-9][0-9]{0,8})$',
+    });
+    const differs = (parameter, value) => Fn.conditionNot(Fn.conditionEquals(parameter.valueAsString,value));
+    const enabled = new CfnCondition(stack,'HomeTourEnabled',{
+      expression:Fn.conditionAnd(differs(owner,''),differs(tour,''),differs(generation,'0')),
+    });
+    const optional = parameter => Fn.conditionIf(enabled.logicalId,parameter.valueAsString,Fn.ref('AWS::NoValue')).toString();
+    homeTourVariables = {HOME_TOUR_OWNER_SUB:optional(owner), HOME_TOUR_SITES_URL:optional(tour)};
+    // Never derive the version marker from the private parameters or put their values in metadata.
+    homeTourVersionSuffix = ' home-tour-config ' + generation.valueAsString;
+  }
+
   const logGroup = new CfnLogGroup(stack,'Logs',{logGroupName, retentionInDays:14});
   logGroup.applyRemovalPolicy(RemovalPolicy.RETAIN);
 
@@ -128,6 +157,7 @@ export function makeRuntimeCandidate(app, options) {
     environment:{variables:{
       ...auth.runtimeEnvironment, GAME_DATA_TABLE_NAME:table,
       SCORE_OWNER_MODE:ownerMode,
+      ...homeTourVariables,
       ...(ownerMode === 'hmac-reference' ? {SCORE_OWNER_SECRET_ARN:secretArn} : {}),
     }},
   });
@@ -136,7 +166,7 @@ export function makeRuntimeCandidate(app, options) {
   const stamp = createHash('sha256').update(JSON.stringify([artifact, appOrigin, domainPrefix, ownerMode, secretArn, 'runtime-config-r2'])).digest('hex');
   const version = new CfnVersion(stack,'ReleaseVersion',{
     functionName:handler.ref, codeSha256:Buffer.from(artifact.sha256,'hex').toString('base64'),
-    description:'Release bundle/config fingerprint ' + stamp,
+    description:'Release bundle/config fingerprint ' + stamp + homeTourVersionSuffix,
   });
   version.applyRemovalPolicy(RemovalPolicy.RETAIN);
   const alias = new CfnAlias(stack,'LiveAlias',{name:'live',functionName:handler.ref,functionVersion:version.attrVersion});
