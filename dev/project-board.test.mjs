@@ -184,3 +184,37 @@ describe('branch creation reconciliation', () => {
     assert.equal(statusFromFacts(117, [pr({head: {repo: repository, ref: slug}, state: 'closed', merged_at: 'x'})], false), 'Todo');
   });
 });
+
+it('binds branch validation to CLI sync and reports missing Projects access as not applied', async () => {
+  const {spawnSync} = await import('node:child_process');
+  const {mkdtempSync, readFileSync, rmSync, writeFileSync} = await import('node:fs');
+  const {tmpdir} = await import('node:os');
+  const {join} = await import('node:path');
+  const {fileURLToPath, URL} = await import('node:url');
+  const process = (await import('node:process')).default;
+  const dir = mkdtempSync(join(tmpdir(), 'project-board-cli-'));
+  try {
+    const event = join(dir, 'event.json'), output = join(dir, 'output'), summary = join(dir, 'summary');
+    writeFileSync(event, JSON.stringify({repository, ref_type: 'branch', ref: 'issue-117-test'}));
+    const disableFetch = 'data:text/javascript,globalThis.fetch=()=>{process.exit(99)}';
+    const cli = fileURLToPath(new URL('./project-board.mjs', import.meta.url));
+    const run = (action, issue) => spawnSync(process.execPath, ['--import', disableFetch, cli, action], {
+      encoding: 'utf8', timeout: 5000,
+      env: {GITHUB_EVENT_NAME: 'create', GITHUB_EVENT_PATH: event, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary, BOARD_ISSUE: issue},
+    });
+    const classifyResult = run('classify', '');
+    assert.equal(classifyResult.status, 0, classifyResult.stderr);
+    assert.equal(readFileSync(output, 'utf8'), 'issue=117\n');
+    const missing = run('sync', '117');
+    assert.equal(missing.status, 0, missing.stderr);
+    assert.match(missing.stdout, /not applied/);
+    assert.match(readFileSync(summary, 'utf8'), /not applied/);
+    assert.doesNotMatch(missing.stdout, /updated/);
+    const mismatch = run('sync', '118');
+    assert.equal(mismatch.status, 1, mismatch.stderr);
+    assert.match(mismatch.stderr, /Project board sync stopped/);
+    assert.equal(mismatch.stdout, '');
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
