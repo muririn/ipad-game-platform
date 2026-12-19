@@ -53,7 +53,7 @@ def recover(s,g):
     js=swap(js,"\naddEventListener('resize',resize);resize();","listen(window,'resize',resize);const watcher=new ResizeObserver(resize);watcher.observe(host);resize();")
     js=swap(js,"\naddEventListener('keydown',","listen(window,'keydown',")
     js=swap(js,"\naddEventListener('keyup',e=>pressed.delete(e.key));addEventListener('blur',clear);document.addEventListener('visibilitychange',clear);","listen(window,'keyup',e=>pressed.delete(e.key));listen(window,'blur',clear);listen(document,'visibilitychange',clear);")
-    js=swap(js," render(now);requestAnimationFrame(tick);"," try{render(now);}catch(error){if(draws<2)throw error;failed();return;}if(ctx&&W>0&&H>0&&++draws===2)ready();if(!life.signal.aborted)frameId=requestAnimationFrame(tick);")
+    js=swap(js," render(now);requestAnimationFrame(tick);"," try{render(now);}catch(error){if(draws<2)throw error;failed();return;}if(draws<2){const box=canvas.getBoundingClientRect();const visible=ctx&&W>0&&H>0&&box.width>0&&box.height>0&&document.visibilityState!=='hidden'&&getComputedStyle(canvas).visibility==='visible'&&(!canvas.checkVisibility||canvas.checkVisibility({opacityProperty:true,visibilityProperty:true}));if(visible){if(++draws===2)ready();}else draws=0;}if(!life.signal.aborted)frameId=requestAnimationFrame(tick);")
     js=swap(js,"if(ctx)requestAnimationFrame(tick);","if(ctx)frameId=requestAnimationFrame(tick);")
     newjs="""(function(){
 'use strict';
