@@ -61,7 +61,7 @@ test('a late renderer starts only when Retry is pressed after the watchdog',()=>
 
 test.each(['cancel', 'close'])('retry releases its resize observer and listener on %s', exit=>{
  const nodes=new Map(),timers=new Map(),observers=new Set();
- const viewport=new EventTarget();
+ const viewport=new globalThis.EventTarget();
  let seq=0, attempts=0, resizeCalls=0;
  const get=id=>{
   if(!nodes.has(id))nodes.set(id,{on:{},children:[],addEventListener(k,f){this.on[k]=f},focus(){},
@@ -70,7 +70,7 @@ test.each(['cancel', 'close'])('retry releases its resize observer and listener 
  };
  const window={mountStation192(_host,ready){
   if(++attempts===1)throw Error('synthetic mount fault before registration');
-  const lifecycle=new AbortController(),observer={};
+  const lifecycle=new globalThis.AbortController(),observer={};
   observers.add(observer);
   viewport.addEventListener('resize',()=>resizeCalls++,{signal:lifecycle.signal});
   ready();
@@ -86,7 +86,7 @@ test.each(['cancel', 'close'])('retry releases its resize observer and listener 
  get('station-retry').on.click();
  expect(get('boot-192-status').hidden).toBe(true);
  expect(observers.size).toBe(1);
- viewport.dispatchEvent(new Event('resize'));
+ viewport.dispatchEvent(new globalThis.Event('resize'));
  expect(resizeCalls).toBe(1);
  const portal=get('station-portal');
  if(exit==='cancel')portal.on.cancel({preventDefault(){}});
@@ -95,6 +95,6 @@ test.each(['cancel', 'close'])('retry releases its resize observer and listener 
  expect(get('station-stage').children.length).toBe(0);
  expect(timers.size).toBe(0);
  expect(observers.size).toBe(0);
- viewport.dispatchEvent(new Event('resize'));
+ viewport.dispatchEvent(new globalThis.Event('resize'));
  expect(resizeCalls).toBe(1);
 });
