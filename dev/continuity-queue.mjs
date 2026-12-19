@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 
 const slug = /^[a-z][a-z0-9-]{0,63}$/;
 const sha = /^[0-9a-f]{40}$/;
-const states = new Set(['local', 'running', 'ci', 'approval', 'failed', 'done']);
+const states = new Set(['local', 'running', 'ci', 'approval', 'launch_uncertain', 'failed', 'done']);
 const fail = (message) => { throw new Error(message); };
 
 const progressKinds = new Set(['local-check', 'ci-result', 'artifact', 'merge']);
@@ -42,6 +42,7 @@ function diagnose(lane, next, byId, inputTime) {
     wait_ci: [lane.evidence?.outcome === 'failed' ? 'ci_failed' : 'ci_wait', 'inspect_exact_revision_ci'],
     wait_approval: [lane.evidence?.outcome === 'denied' ? 'approval_denied' : 'approval_wait', 'verify_latest_scoped_owner_decision'],
     wait_dependencies: ['dependency_wait', 'inspect_unfinished_dependencies'],
+    hold_launch_uncertain: ['launch_uncertain', 'inspect_existing_launch_do_not_retry'],
     hold_scope_mismatch: ['scope_mismatch', 'compare_action_revision_and_evidence'],
     hold_retry_limit: ['retry_limit', 'collect_failures_for_manual_decision'],
     review_handoff: ['handoff_review', 'revalidate_actual_gate_before_dispatch'],
@@ -72,6 +73,15 @@ export function planQueue(input) {
       if (!e || typeof e.action !== 'string' || !slug.test(e.action) ||
           typeof e.revision !== 'string' || !sha.test(e.revision)) fail('invalid gate scope');
     }
+    // Shape-only reference. This does not prove a launcher admitted the request.
+    if (lane.state === 'launch_uncertain') {
+      const e = lane.launchEvidence;
+      if (!e || Object.keys(e).sort().join(',') !== 'observedAt,receipt,revision' ||
+          typeof e.revision !== 'string' || !sha.test(e.revision) ||
+          typeof e.receipt !== 'string' || !/^[0-9a-f]{64}$/.test(e.receipt) ||
+          !lane.observation || timestamp(e.observedAt) > timestamp(input.asOf) ||
+          timestamp(lane.observation.waitSince) > timestamp(e.observedAt)) fail('invalid launch uncertainty');
+    } else if (lane.launchEvidence !== undefined) fail('unexpected launch evidence');
     byId.set(lane.id, lane);
   }
   const visiting = new Set();
@@ -88,6 +98,7 @@ export function planQueue(input) {
   for (const id of byId.keys()) visit(id);
 
   function next(lane) {
+    if (lane.state === 'launch_uncertain') return 'hold_launch_uncertain';
     if (lane.state === 'done') return 'done';
     if (lane.state === 'running') return 'wait_running';
     if (lane.attempts === 3) return 'hold_retry_limit';
