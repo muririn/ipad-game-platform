@@ -124,6 +124,25 @@ test('invocation deadline stops further admission and replay reuses the durable 
  assert.deepEqual(timeoutCalls,[1500,1500]);
 });
 
+test('an operational gate resolving after the deadline cannot read or admit incidents',async t=>{
+ const controller=new globalThis.AbortController();
+ t.mock.method(globalThis.AbortSignal,'timeout',()=>controller.signal);
+ let allow;
+ const permission=new Promise(resolve=>{allow=resolve;});
+ const check=t.mock.fn(()=>permission);
+ const read=t.mock.fn();
+ const write=t.mock.fn();
+ const run=make(read,write,check);
+ const pending=run(alarm,context);
+ assert.equal(check.mock.callCount(),1);
+ assert.deepEqual(check.mock.calls[0].arguments,[controller.signal]);
+ controller.abort();
+ allow(true);
+ assert.deepEqual(await pending,{state:'held',recorded:0});
+ assert.equal(read.mock.callCount(),0);
+ assert.equal(write.mock.callCount(),0);
+});
+
 test('bounded alarm redeliveries keep partial queue failure distinct from duplicate recovery',async()=>{
  const pending = new Set();
  const calls = [];
