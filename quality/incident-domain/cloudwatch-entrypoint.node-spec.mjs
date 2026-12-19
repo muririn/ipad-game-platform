@@ -9,6 +9,7 @@ import {gzipSync} from 'node:zlib';
 import { URL } from 'node:url';
 import {makeCloudWatchHandler,makeCloudWatchMetrics,makeTokyoCloudWatchHandler} from './cloudwatch-entrypoint.mjs';
 import {DurableIncidentQueue} from './durable.ts';
+import {dispatchPrivateIssue} from './cloudwatch-ticket.mjs';
 
 const base=Date.parse('2026-12-17T12:00:00Z');
 const P=300000;
@@ -279,4 +280,41 @@ test('restart after uncertain create keeps sticky reservation and exact receipts
       assert.equal(reopened.claim(),undefined);
     } finally { reopened.close(); }
   } finally {rmSync(dir,{recursive:true,force:true})}
+});
+
+test('created Issue survives failed durable acknowledgement across a restarted intake',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'incident-ack-restart-'));
+ const db=join(dir,'queue.sqlite');
+ const expected={repositoryId:1499292716,appId:999,botUserId:1000};
+ let posts=0,body;
+ const dispatch=queue=>dispatchPrivateIssue({queue,expected,token:'ghs_SyntheticTestOnly',signal:{aborted:false},
+  lookup:async()=>({destination:expected,exhausted:true,pages:[body?[{
+   repositoryId:expected.repositoryId,appId:expected.appId,authorId:expected.botUserId,
+   pullRequest:false,issueNumber:8,body,
+  }]:[]]}),
+  request:async(_,{method,body:input})=>{
+   if(method==='GET')return {status:200,json:async()=>({id:expected.repositoryId,full_name:'muririn/ipad-game-platform',
+    private:true,visibility:'private',archived:false,disabled:false})};
+   assert.equal(method,'POST');posts++;body=JSON.parse(input).body;
+   return {status:201};
+  },
+ });
+ try{
+  const first=new DurableIncidentQueue(db,()=>restartNow);
+  try{
+   assert.equal((await restartIntake(first,restartNow)).recorded,10);
+   const ackFailure={claim:()=>first.claim(),reconcile:(...args)=>first.reconcile(...args),
+    release:(...args)=>first.release(...args),acknowledge:()=>{throw new Error('synthetic lost durable acknowledgement');}};
+   assert.equal(await dispatch(ackFailure),'pending-readback');
+   assert.equal(posts,1);
+  }finally{first.close();}
+  const later=restartNow+31_000;
+  const reopened=new DurableIncidentQueue(db,()=>later);
+  try{
+   assert.equal((await restartIntake(reopened,later)).recorded,0);
+   assert.equal(await dispatch(reopened),'linked');
+   assert.equal(await dispatch(reopened),'idle');
+   assert.equal(posts,1);
+  }finally{reopened.close();}
+ }finally{rmSync(dir,{recursive:true,force:true});}
 });
