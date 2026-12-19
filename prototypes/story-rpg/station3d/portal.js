@@ -34,5 +34,5 @@
  back.addEventListener('click',exit);
  portal.addEventListener('cancel',e=>{e.preventDefault();exit();});
  portal.addEventListener('close',()=>{if(!portal.open){clear();open.focus({preventScroll:true});}});
- retry.addEventListener('click',()=>{back.focus({preventScroll:true});boot();});
+ retry.addEventListener('click',()=>{if(!portal.open||retry.hidden)return;back.focus({preventScroll:true});boot();});
 })();
