@@ -43,3 +43,16 @@ test('future and malformed timestamps, and malformed worker IDs, fail closed',()
   assert.deepEqual(observe([v2[0],invalid]),unknown('invalid_observation'));
  assert.deepEqual(v2Observation(scope,v2,NaN),unknown('invalid_scope'));
 });
+test('GitHub activity does not substitute for an observed worker start',()=>{
+ const worker='fixture';
+ const received=v2[0];
+ const selected=line('assignment_selected','00:30:40Z',{worker});
+ const ended=line('completed','00:30:57Z',{worker});
+ const activity=line('first_work_tool','00:30:51Z',{worker,evidence:'github_pull_request'});
+ const expected={selection:'observed',worker:'unknown',coverage:'unknown',reason:'incomplete_observation'};
+ assert.deepEqual(observe([received,selected,ended]),expected);
+ assert.deepEqual(observe([received,selected,activity,ended]),expected);
+ const started=line('first_work_tool','00:30:51Z',{worker});
+ assert.deepEqual(observe([received,selected,activity,started,ended]),
+  {selection:'observed',worker:'linked',coverage:'unknown',reason:'one_assignment_only'});
+});
