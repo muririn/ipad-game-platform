@@ -104,6 +104,24 @@ const resources=JSON.parse(readFileSync(new URL('../../infra/observability/templ
 const mockEvent={id:'00000000-0000-4000-8000-000000000000',time:'2026-12-17T12:05:00Z'};
 const make=(send,queue,gate=()=>true)=>makeCloudWatchHandler({client:{send},GetMetricDataCommand:class{constructor(input){this.input=input}},queue:{lambda:queue},isOperational:gate,clock:()=>Date.parse('2026-12-17T12:10:00Z')});
 const context={getRemainingTimeInMillis:()=>3000};
+test('invocation deadline stops further admission and replay reuses the durable receipt',async t=>{
+ const controller=new AbortController(),next=new AbortController(),timeoutCalls=[];
+ t.mock.method(AbortSignal,'timeout',ms=>{timeoutCalls.push(ms);return timeoutCalls.length===1?controller.signal:next.signal;});
+ const seen=new Set();let attempts=0;
+ const run=make(async({input})=>result(input,3),(key)=>{
+  attempts++;
+  if(seen.has(key))return 'duplicate';
+  seen.add(key);
+  if(attempts===1)controller.abort();
+  return 'recorded';
+ });
+ assert.deepEqual(await run(alarm,context),{state:'deferred',recorded:1});
+ assert.equal(attempts,1);
+ assert.deepEqual(await run(alarm,context),{state:'complete',recorded:2});
+ assert.equal(attempts,4);
+ assert.equal(seen.size,3);
+ assert.deepEqual(timeoutCalls,[1500,1500]);
+});
 
 test('bounded alarm redeliveries keep partial queue failure distinct from duplicate recovery',async()=>{
  const pending = new Set();
