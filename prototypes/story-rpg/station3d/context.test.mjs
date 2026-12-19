@@ -54,3 +54,46 @@ test('valid canvas queues one first frame and leaves Start available', () => {
   expect(begin.disabled).not.toBe(true);
   expect(requested).toBe(1);
 });
+
+test('waits to paint until the station canvas has a real size without forking RAF', () => {
+  const frames = [];
+  const nodes = new Map();
+  let resize;
+  let paints = 0;
+  const noop = () => {};
+  const ctx = {
+    setTransform: noop,
+    createLinearGradient: () => ({ addColorStop: noop }),
+    fillRect: () => { paints++; },
+    beginPath: noop, moveTo: noop, lineTo: noop, closePath: noop, fill: noop,
+  };
+  const world = { clientWidth: 0, clientHeight: 844, getContext: () => ctx };
+  const get = id => {
+    if (id === 'world') return world;
+    if (!nodes.has(id)) nodes.set(id, { dataset: {}, addEventListener: noop });
+    return nodes.get(id);
+  };
+  runInNewContext(source, {
+    document: { getElementById: get, addEventListener: noop },
+    requestAnimationFrame: cb => frames.push(cb),
+    addEventListener: (kind, cb) => { if (kind === 'resize') resize = cb; },
+    matchMedia: () => ({ matches: false }),
+    devicePixelRatio: 1,
+  });
+  function frame(time) {
+    expect(frames).toHaveLength(1);
+    frames.shift()(time);
+    expect(frames).toHaveLength(1);
+  }
+  frame(16);
+  expect(paints).toBe(0);
+  world.clientWidth = 390;
+  world.clientHeight = 0;
+  resize();
+  frame(32);
+  expect(paints).toBe(0);
+  world.clientHeight = 844;
+  resize();
+  frame(48);
+  expect(paints).toBe(1);
+});
