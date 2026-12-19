@@ -15,6 +15,9 @@ function issueNumber(v) {
   return Number(v);
 }
 const branchNumber = ref => typeof ref === 'string' ? issueNumber(/^issue-([1-9][0-9]{0,9})$/.exec(ref)?.[1]) : undefined;
+const slugBranchNumber = ref => typeof ref === 'string' && ref.length <= 96
+  ? issueNumber(/^issue-([1-9][0-9]{0,9})-[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.exec(ref)?.[1]) : undefined;
+const createBranchNumber = ref => branchNumber(ref) ?? slugBranchNumber(ref);
 const sameRepo = r => r?.id === repoId && r.full_name === repo;
 
 function matchingPull(pr, branch) {
@@ -29,7 +32,7 @@ export function classify(event, payload, dispatchOnMain = false) {
   if (event === 'issues' && payload.action === 'opened' && !payload.issue?.pull_request) {
     n = payload.issue?.number;
   } else if (event === 'create' && payload.ref_type === 'branch') {
-    n = branchNumber(payload.ref);
+    n = createBranchNumber(payload.ref);
   } else if (event === 'workflow_run' && ['requested', 'completed'].includes(payload.action)) {
     const run = payload.workflow_run;
     if (run?.workflow_id === verifyWorkflowId && run.event === 'pull_request' && sameRepo(run.head_repository)) {
@@ -76,17 +79,30 @@ export function transition(current, desired) {
 
 function nonEmpty(v) { return typeof v === 'string' && v.length > 0; }
 
-export async function synchronize({n, read, graphql, dryRun}) {
+export async function synchronize({n, read, graphql, dryRun, createdBranch, openedIssue = false}) {
   if (!validNumber(n)) throw new Error('Invalid issue');
   const issue = await read(`/issues/${n}`);
   if (issue?.number !== n || issue.pull_request || issue.repository_url !== `${api}/repos/${repo}` || !nonEmpty(issue.node_id)) {
     throw new Error('Expected an issue in the configured repository');
   }
-  const branch = `issue-${n}`;
-  const pulls = await read(`/pulls?state=all&base=main&head=${encodeURIComponent(`${owner}:${branch}`)}&per_page=100`);
-  const ref = await read(`/git/ref/heads/${branch}`, true);
-  if (ref !== null && ref?.ref !== `refs/heads/${branch}`) throw new Error('Unexpected branch response');
-  const desired = statusFromFacts(n, pulls, ref !== null);
+  let desired;
+  if (createdBranch !== undefined) {
+    if (createBranchNumber(createdBranch) !== n) throw new Error('Unexpected branch create scope');
+    if (issue.state !== 'open') return {desired: null, changed: false};
+    const ref = await read(`/git/ref/heads/${createdBranch}`, true);
+    if (ref === null) return {desired: null, changed: false};
+    if (ref?.ref !== `refs/heads/${createdBranch}`) throw new Error('Unexpected branch response');
+    const pulls = await read(`/pulls?state=open&base=main&head=${encodeURIComponent(`${owner}:${createdBranch}`)}&per_page=100`);
+    if (!Array.isArray(pulls) || pulls.length >= 100) throw new Error('Incomplete open PR data');
+    if (pulls.some(pr => pr.state === 'open' && matchingPull(pr, createdBranch))) return {desired: null, changed: false};
+    desired = 'In Progress';
+  } else {
+    const branch = `issue-${n}`;
+    const pulls = await read(`/pulls?state=all&base=main&head=${encodeURIComponent(`${owner}:${branch}`)}&per_page=100`);
+    const ref = await read(`/git/ref/heads/${branch}`, true);
+    if (ref !== null && ref?.ref !== `refs/heads/${branch}`) throw new Error('Unexpected branch response');
+    desired = statusFromFacts(n, pulls, ref !== null);
+  }
 
   const cfg = await graphql(`query Board($owner: String!, $number: Int!) {
     viewer { login }
@@ -116,17 +132,21 @@ export async function synchronize({n, read, graphql, dryRun}) {
   }`, {project: p.id, content: issue.node_id});
   const itemId = added.addProjectV2ItemById?.item?.id;
   if (!nonEmpty(itemId)) throw new Error('Project item not confirmed');
-  const data = await graphql(`query Item($item: ID!) {
+  const readItem = () => graphql(`query Item($item: ID!) {
     node(id: $item) { ... on ProjectV2Item {
       id isArchived project { id } content { ... on Issue { id } }
       fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } }
     } }
   }`, {item: itemId});
-  const item = data.node;
+  const item = (await readItem()).node;
   if (item?.id !== itemId || item.project?.id !== p.id || item.content?.id !== issue.node_id ||
       typeof item.isArchived !== 'boolean') throw new Error('Project item identity not confirmed');
   if (item.isArchived) return {desired, changed: false};
-  const next = transition(item.fieldValueByName?.name, desired);
+  const current = item.fieldValueByName?.name;
+  if ((createdBranch !== undefined || (openedIssue && desired === 'Todo')) && current && current !== 'Todo') {
+    return {desired, changed: false};
+  }
+  const next = transition(current, desired);
   if (!next) return {desired, changed: false};
   const result = await graphql(`mutation SetStatus($project: ID!, $item: ID!, $field: ID!, $option: String!) {
     updateProjectV2ItemFieldValue(input: {
@@ -134,6 +154,13 @@ export async function synchronize({n, read, graphql, dryRun}) {
     }) { projectV2Item { id } }
   }`, {project: p.id, item: itemId, field: f.id, option: options[next]});
   if (result.updateProjectV2ItemFieldValue?.projectV2Item?.id !== itemId) throw new Error('Status update not confirmed');
+  if (createdBranch !== undefined) {
+    const confirmed = (await readItem()).node;
+    if (confirmed?.id !== itemId || confirmed.project?.id !== p.id || confirmed.content?.id !== issue.node_id ||
+        confirmed.isArchived !== false || confirmed.fieldValueByName?.name !== next) {
+      throw new Error('Created branch status readback failed');
+    }
+  }
   return {desired, changed: true};
 }
 
@@ -175,7 +202,9 @@ async function main() {
     return decoded.data;
   };
   const dryRun = env.GITHUB_EVENT_NAME === 'workflow_dispatch' && String(payload.inputs?.dry_run) !== 'false';
-  const result = await synchronize({n, read, graphql, dryRun});
+  const createdBranch = env.GITHUB_EVENT_NAME === 'create' ? payload.ref : undefined;
+  const openedIssue = env.GITHUB_EVENT_NAME === 'issues' && payload.action === 'opened';
+  const result = await synchronize({n, read, graphql, dryRun, createdBranch, openedIssue});
   process.stdout.write(`#${n}: ${result.desired} (${dryRun ? 'dry run' : result.changed ? 'updated' : 'unchanged'})\n`);
 }
 

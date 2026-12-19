@@ -32,3 +32,29 @@ test('a failed mount cannot settle or dispose a later retry',()=>{
  expect(timers.size).toBe(0);
  click('station-return');expect(disposed).toBe(1);expect(get('station-stage').children.length).toBe(0);
 });
+
+test('a late renderer starts only when Retry is pressed after the watchdog',()=>{
+ const nodes=new Map();
+ let watchdog,mounted=0;
+ const get=id=>{
+  if(!nodes.has(id))nodes.set(id,{on:{},children:[],addEventListener(k,f){this.on[k]=f},focus(){},
+   append(x){this.children.push(x)},replaceChildren(){this.children=[]},showModal(){this.open=true}});
+  return nodes.get(id);
+ };
+ const window={};
+ runInNewContext(source,{
+  document:{getElementById:get,createElement:()=>({})},window,
+  setTimeout(fn,delay){expect(delay).toBe(4000);watchdog=fn;return 1;},clearTimeout(){},
+ });
+ get('open-station-3d').on.click();
+ const old=get('station-stage').children[0];
+ expect(get('station-retry').hidden).toBe(true);
+ watchdog();
+ expect(get('station-retry').hidden).toBe(false);
+ expect(get('station-stage').children.length).toBe(0);
+ window.mountStation192=(host,ready)=>{expect(host===old).toBe(false);mounted++;ready();};
+ expect(mounted).toBe(0);
+ get('station-retry').on.click();
+ expect(mounted).toBe(1);
+ expect(get('boot-192-status').hidden).toBe(true);
+});
