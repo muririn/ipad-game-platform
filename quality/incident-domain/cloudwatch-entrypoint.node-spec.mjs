@@ -195,6 +195,44 @@ test('a saturated recent bucket never suppresses the neighboring valid bucket on
  } finally { queue.close(); }
 });
 
+for (const kind of ['PartialData','NextToken']) {
+ test(`an incomplete recent bucket (${kind}) preserves the older bucket and can recover`,async()=>{
+  let now=base+3*P;
+  let ready=false;
+  const queue=new DurableIncidentQueue(':memory:',()=>now);
+  const reads=[];
+  const writes=[];
+  const client={async send({input}){
+   const start=input.StartTime.getTime();
+   reads.push([start,input.EndTime.getTime()]);
+   const response=result(input,start===base+2*P?0:1);
+   if(start===base+P&&!ready){
+    if(kind==='PartialData') response.MetricDataResults[0].StatusCode='PartialData';
+    else response.NextToken='opaque-fixture';
+   }
+   return response;
+  }};
+  const observed={lambda(id,body){writes.push([id,body]);return queue.lambda(id,body);}};
+  try {
+   const run=makeCloudWatchHandler({client,GetMetricDataCommand:Command,queue:observed,isOperational:async()=>true,clock:()=>now});
+   const event=sweep(now);
+   assert.deepEqual(await run(event,deadline),{state:'deferred',recorded:1});
+   assert.deepEqual(reads.splice(0),[[base+P,base+2*P],[base,base+P]]);
+   assert.equal(writes.length,1);
+   assert.deepEqual(JSON.parse(writes[0][1]),{code:catalog,severity:'warning'});
+   assert.deepEqual(await run(event,deadline),{state:'deferred',recorded:0});
+   assert.deepEqual(reads.splice(0),[[base+P,base+2*P],[base,base+P]]);
+   assert.deepEqual(writes[1],writes[0]);
+   ready=true;
+   now+=P;
+   assert.deepEqual(await run(sweep(now),deadline),{state:'complete',recorded:1});
+   assert.deepEqual(reads,[[base+2*P,base+3*P],[base+P,base+2*P]]);
+   assert.equal(writes.length,3);
+   assert.notEqual(writes[2][0],writes[0][0]);
+  } finally {queue.close();}
+ });
+}
+
 test('each generated sweep transformer reconciles the older valid bucket after a saturated one',async()=>{
  const filters=Object.values(resources).filter(r=>r.Type==='AWS::Logs::MetricFilter');
  const sweeps=Object.values(resources).filter(r=>r.Type==='AWS::Events::Rule' && r.Properties.ScheduleExpression);
