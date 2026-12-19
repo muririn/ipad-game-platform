@@ -119,3 +119,12 @@ test('pre-window malformed delimiter does not erase a later independently closed
    {slot:2,state:'active',issue:220,start:t(16),end:t(30)}]);
  assert.equal(result.unmeasuredSeconds,22);
 });
+test('a fractional stop quarantines its stream without discarding another measured stream',()=>{
+ const result=normalizeLaneLedger([
+  e('start',0,'old-start'),e('stop',5,'fractional',{at:'2026-12-18T16:00:05.500Z',reason:'ci'}),
+  e('handoff',20,'old-end'),e('start',21,'other-start',{stream:'other'}),
+  e('handoff',30,'other-end',{stream:'other'}),
+ ],{slot:2,start:t(0),end:t(30)});
+ assert.equal(result.unmeasuredSeconds,21);
+ assert.deepEqual(result.rows,[{slot:2,state:'active',issue:220,start:t(21),end:t(30)}]);
+});

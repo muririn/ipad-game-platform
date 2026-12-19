@@ -34,7 +34,13 @@ function recognizableWorkRow(e,slot){
  if(!e||e.source!=='issue_work_log'||e.repository!==repo||e.slot!==slot||
    !pos(e.issue)||!token(e.stream)||!token(e.id)||
    (!workKinds.has(e.kind)&&!rangeKinds.has(e.kind)))return;
- const at=utc(e.at);
+ let at=utc(e.at);
+ // A canonical fractional timestamp is not a valid seconds-only event, but
+ // does identify where this stream would otherwise silently bridge a stop.
+ if(!Number.isFinite(at)&&typeof e.at==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(e.at)){
+  const ms=Date.parse(e.at);
+  if(Number.isFinite(ms)&&new Date(ms).toISOString()===e.at)at=ms/1000;
+ }
  if(!Number.isFinite(at))return;
  return {key:e.source+':'+e.id,stream:e.issue+':'+e.stream,at};
 }
