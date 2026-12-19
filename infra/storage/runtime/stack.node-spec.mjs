@@ -80,8 +80,8 @@ test('published artifact checksum and JWT integrations always use the qualified 
   const expectedArn = {'Fn::GetAtt':[aid,'AliasArn']};
   deepEqual(one('AWS::ApiGatewayV2::Integration')[1].Properties.IntegrationUri,expectedArn);
   equal(one('AWS::ApiGatewayV2::Stage')[1].Properties.DefaultRouteSettings.ThrottlingRateLimit,5);
-  equal(find('AWS::ApiGatewayV2::Route').length,5);
-  equal(find('AWS::Lambda::Permission').length,5);
+  equal(find('AWS::ApiGatewayV2::Route').length,6);
+  equal(find('AWS::Lambda::Permission').length,6);
   for (const [, {Properties:p}] of find('AWS::ApiGatewayV2::Route')) {
     equal(p.AuthorizationType,'JWT');
     equal(p.AuthorizationScopes.length,1);
@@ -119,7 +119,7 @@ test('opaque greenfield uses the pre-existing boundary and removes every secret 
   equal(exec.Path,'/ipad-game/protected-runtime/');
   equal(env.SCORE_OWNER_MODE,'opaque-greenfield');
   equal(values.filter(r=>r.Type==='AWS::IAM::ManagedPolicy').length,0);
-  equal(values.filter(r=>r.Type==='AWS::ApiGatewayV2::Route' && r.Properties.AuthorizationType==='JWT').length,5);
+  equal(values.filter(r=>r.Type==='AWS::ApiGatewayV2::Route' && r.Properties.AuthorizationType==='JWT').length,6);
   deepEqual(exec.Policies[0].PolicyDocument.Statement,role[1].Properties.Policies[0].PolicyDocument.Statement.slice(0,3));
   ok(!JSON.stringify(opaque).includes('secretsmanager'));
   ok(!JSON.stringify(opaque).includes('SCORE_OWNER_SECRET_ARN'));

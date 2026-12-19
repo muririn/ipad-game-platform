@@ -40,9 +40,9 @@ it('puts the initial function and later ingress in disjoint CDK templates', () =
   assert.deepEqual(Object.keys(gateway.Outputs),['ApiOrigin']);
   const fixedCounts = {
     'AWS::ApiGatewayV2::Api':1, 'AWS::ApiGatewayV2::Authorizer':1, 'AWS::ApiGatewayV2::Integration':1,
-    'AWS::ApiGatewayV2::Route':5,'AWS::ApiGatewayV2::Stage':1,'AWS::Lambda::Permission':5,
+    'AWS::ApiGatewayV2::Route':6,'AWS::ApiGatewayV2::Stage':1,'AWS::Lambda::Permission':6,
   };
-  assert.equal(Object.keys(gateway.Resources).length,14);
+  assert.equal(Object.keys(gateway.Resources).length,16);
   for (const [type,count] of Object.entries(fixedCounts)) assert.equal(byType(gateway,type).length,count,type);
   for (const type of ['AWS::ApiGatewayV2::Api','AWS::ApiGatewayV2::Stage']) {
     assert.deepEqual(byType(gateway,type)[0].Properties.Tags,{IpadGameBudgetScope:'production',Project:'ipad-game'});

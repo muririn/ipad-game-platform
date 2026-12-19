@@ -28,6 +28,7 @@ export interface Ports {
 export type RuntimeOptions = Readonly<{
   origin: string; issuer: string; clientId: string; readScope: string; writeScope: string;
   games: readonly string[]; deadlineMs?: number;
+  homeTourOwnerSub?: string; homeTourUrl?: string;
 }>;
 
 const safeCodes = {
@@ -98,6 +99,11 @@ export function createHandler(options: RuntimeOptions, ports: Ports) {
       cfg.readScope === cfg.writeScope || games.size === 0 || [...games].some(game => !slug.test(game)) ||
       !Number.isSafeInteger(deadline) || deadline < 1 || deadline > 5000) throw new Error('Invalid runtime configuration');
 
+  const homeTour = typeof cfg.homeTourOwnerSub === 'string' && slug.test(cfg.homeTourOwnerSub) &&
+    typeof cfg.homeTourUrl === 'string' && cfg.homeTourUrl.trim() === cfg.homeTourUrl &&
+    /^https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.chatgpt\.site\/?$/.test(cfg.homeTourUrl)
+    ? {owner:cfg.homeTourOwnerSub,url:cfg.homeTourUrl} : undefined;
+
   async function route(e: HttpEvent, signal: AbortSignal) {
     if (e.version !== '2.0' || !e.requestContext?.http?.method) fail('BAD_REQUEST');
     const method = e.requestContext.http.method;
@@ -110,6 +116,12 @@ export function createHandler(options: RuntimeOptions, ports: Ports) {
     const site = headers.get('sec-fetch-site');
     if ((given !== null && given !== cfg.origin) || (site !== null && site !== 'same-origin' && site !== 'none')) fail('ORIGIN_DENIED');
     if (e.rawQueryString || ['x-owner-id','x-user-id','x-dev-owner'].some(k => headers.has(k))) fail('BAD_REQUEST');
+    if (e.rawPath === '/api/private-apps/home-tour') {
+      if (method !== 'GET') return response({code:'METHOD_NOT_ALLOWED'},405,'GET');
+      parse(e,headers,0);
+      if (!homeTour || owner !== homeTour.owner) fail('NOT_FOUND');
+      return response({url:homeTour.url});
+    }
     const game = gameRoute.exec(e.rawPath);
     const finish = finishRoute.exec(e.rawPath);
     const gameId = game?.[1];

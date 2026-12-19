@@ -15,6 +15,13 @@ const publicSettings = {
 const alternate = 'FixtureDotenvMustNotLoad';
 const unrelated = 'FixtureProcessMustNotShip';
 const invalid = 'FixtureInvalidInputMustNeverBeLogged';
+const privateTourSettings = {
+  HOME_TOUR_OWNER_SUB: 'FixtureHomeTourServerOwnerSUB81973',
+  HOME_TOUR_SITES_URL: 'https://home-tour-fixture.example.test/private-server-path-81973',
+  VITE_HOME_TOUR_OWNER_SUB: 'FixtureHomeTourViteOwnerSUB81973',
+  VITE_HOME_TOUR_SITES_URL: 'https://home-tour-vite-fixture.example.test/private-vite-path-81973',
+};
+const tourCanaries = [...Object.values(privateTourSettings), 'private-server-path-81973', 'private-vite-path-81973'];
 const dotenv = [
   'NODE_ENV=development',
   'VITE_COGNITO_CLIENT_ID=' + alternate,
@@ -45,25 +52,26 @@ it('builds an allowlisted deterministic artifact; neither ambient VITE values no
     const scripts: Record<string,string> = JSON.parse(readFileSync(join(fixture,'package.json'),'utf8')).scripts;
     expect(scripts['build:release-like']).toBe('vite build --config vite.release.config.ts');
     const cleanEnv = Object.fromEntries(Object.entries(env).filter(([key]) =>
-      !key.startsWith('VITE') && key !== 'NODE_ENV' && key !== 'DEBUG'));
+      !key.startsWith('VITE') && !key.startsWith('HOME_TOUR_') && key !== 'NODE_ENV' && key !== 'DEBUG'));
     const build = (out: string, extra: NodeJS.ProcessEnv) => {
       const result = spawnSync(execPath,[join(root,'node_modules/vite/bin/vite.js'),
         'build','--config','vite.release.config.ts','--outDir',out],
       {cwd:fixture,env:{...cleanEnv,...extra},encoding:'utf8',timeout:9000});
       const log=result.stdout+result.stderr;
       expect(result.error).toBeUndefined();
-      for (const canary of [...Object.values(publicSettings),alternate,unrelated,invalid]) expect(log).not.toContain(canary);
+      for (const canary of [...Object.values(publicSettings),alternate,unrelated,invalid,...tourCanaries]) expect(log).not.toContain(canary);
       return {status:result.status,log};
     };
     expect(build('one',publicSettings).status).toBe(0);
     for (const name of ['.env','.env.local','.env.production','.env.production.local']) writeFileSync(join(fixture,name),dotenv);
-    expect(build('two',{...publicSettings,VITE_UNRELATED_PROCESS:unrelated,VITE_USER_NODE_ENV:unrelated}).status).toBe(0);
+    expect(build('two',{...publicSettings,...privateTourSettings,VITE_UNRELATED_PROCESS:unrelated,VITE_USER_NODE_ENV:unrelated}).status).toBe(0);
     const one=assets(join(fixture,'one'));
     expect(assets(join(fixture,'two'))).toEqual(one);
     const content=Object.values(one).map(value=>Buffer.from(value,'base64').toString('utf8')).join('\n');
     for (const value of Object.values(publicSettings)) expect(content).toContain(value);
     expect(content).not.toContain(alternate);
     expect(content).not.toContain(unrelated);
+    for (const canary of tourCanaries) expect(content).not.toContain(canary);
     expect(Object.keys(one).every(file=>!file.endsWith('.map'))).toBe(true);
     const partial={...publicSettings,VITE_COGNITO_CLIENT_ID:undefined};
     const missing=build('missing',partial);

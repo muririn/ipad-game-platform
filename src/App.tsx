@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {platformTitle} from './platform';
 import {CartridgeShelf} from './CartridgeShelf';
+import {PrivateHomeTour} from './PrivateHomeTour';
 import {Breakout} from './Breakout';
 import {LocalIncidentProbe} from './LocalIncidentProbe';
 import {localApiEnabled,localGameApi} from './local-client';
@@ -60,6 +61,7 @@ export function App({auth}: {auth?: BrowserAuth}) {
 
     </>}
     <div ref={shelf} hidden={playing}>
+      {!localApiEnabled && !playing && state === 'authenticated' && auth && <PrivateHomeTour auth={auth}/>}
       <CartridgeShelf playable={Boolean(api)} onLaunch={()=>{restoreFocus.current=true;setOpened(true);setGame('breakout');}}/>
     </div>
     {api && opened && <div hidden={!playing}>

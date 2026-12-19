@@ -27,6 +27,8 @@ export function readProductionConfig(env: NodeJS.ProcessEnv): ProductionConfig {
     readScope: env.API_READ_SCOPE ?? '',
     writeScope: env.API_WRITE_SCOPE ?? '',
     dataTable: env.GAME_DATA_TABLE_NAME ?? '',
+    ...(env.HOME_TOUR_OWNER_SUB !== undefined ? {homeTourOwnerSub:env.HOME_TOUR_OWNER_SUB} : {}),
+    ...(env.HOME_TOUR_SITES_URL !== undefined ? {homeTourUrl:env.HOME_TOUR_SITES_URL} : {}),
   };
   const mode = env.SCORE_OWNER_MODE;
   const key = env.SCORE_OWNER_KEY_HEX;

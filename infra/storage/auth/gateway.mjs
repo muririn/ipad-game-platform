@@ -12,6 +12,7 @@ const readScope = resourceServerId + '/read';
 const writeScope = resourceServerId + '/write';
 
 const routes = Object.freeze([
+  Object.freeze({ id: 'GetHomeTour', method: 'GET', route: '/api/private-apps/home-tour', invoke: 'api/private-apps/home-tour', scope: readScope }),
   Object.freeze({ id: 'GetSave', method: 'GET', route: '/api/games/{gameId}/save', invoke: 'api/games/*/save', scope: readScope }),
   Object.freeze({ id: 'PutSave', method: 'PUT', route: '/api/games/{gameId}/save', invoke: 'api/games/*/save', scope: writeScope }),
   Object.freeze({ id: 'StartRun', method: 'POST', route: '/api/games/{gameId}/runs', invoke: 'api/games/*/runs', scope: writeScope }),

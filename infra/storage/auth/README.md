@@ -45,11 +45,11 @@ also depends on this API's domain.
    email-verification status before relying on email-only recovery. Do not mark
    arbitrary email addresses as verified to bypass proof of control.
 5. The AWS API endpoint is still reachable directly unless a future origin
-   redesign provides a supported alternative. All five routes still require
+   redesign provides a supported alternative. All six routes still require
    a signed scoped JWT, and no catch-all/OPTIONS route is created. Neither
    browser Origin checks nor the private bucket are authentication boundaries.
    Lambda IAM wildcard is confined to the dynamic identifier in the path shape;
-   IAM cannot restrict it to one URI segment, so the five concrete Gateway
+   IAM cannot restrict it to one URI segment, so the six concrete Gateway
    routes and #34's strict path matching remain required. Ensure no other
    API, principals or workflow roles grant direct runtime invocation.
 

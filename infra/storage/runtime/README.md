@@ -34,7 +34,7 @@ cfn-lint -r ap-northeast-1 -t cdk.runtime.opaque/IpadGameRuntimeCandidate.templa
    uses handler `index.handler`. Lambda publication compares `CodeSha256`
    to the same digest and retains prior numbered versions. The owner-approved
    runtime stack creates Cognito via #45 GameAuth, ready JWKS, an arm64 Node
-   24 Lambda and a qualified `live` alias for five JWT-only API routes.
+   24 Lambda and a qualified `live` alias for six JWT-only API routes.
    Do not add a Function URL, NAT/ECS, general Lambda invoke path, public
    sign-up or long-term keys. Never point the live alias at `$LATEST`.
 3. **Hosting behavior update, still IaC:** read the runtime stack's HTTPS API

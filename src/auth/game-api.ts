@@ -46,6 +46,13 @@ function ranking(value: unknown): RankEntry[] {
   });
 }
 
+const privateTourPath = '/api/private-apps/home-tour';
+function privateHomeTourUrl(value: unknown): string | null {
+  if (!value || typeof value !== 'object' || !('url' in value) || typeof value.url !== 'string') return null;
+  const raw = value.url;
+  return raw === raw.trim() && /^https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.chatgpt\.site\/?$/.test(raw) ? new URL(raw).href : null;
+}
+
 /** Only this closed set of same-origin relative routes receives the bearer. */
 export function createProductionGameApi(session: Session, send: typeof fetch) {
   async function request<T>(path: string, method: 'GET'|'PUT'|'POST', parse: (body:unknown)=>T, body?:string): Promise<T> {
@@ -67,11 +74,15 @@ export function createProductionGameApi(session: Session, send: typeof fetch) {
         ...(body === undefined ? {} : {body}),
       });
       if (op.signal.aborted || session.accessToken() !== token) throw authFailure();
+      if (path === privateTourPath && reply.status !== 200) {
+        void reply.body?.cancel().catch(()=>{});
+        return parse(null);
+      }
       if (reply.status === 401 || reply.status === 403) {
         session.invalidate();
         throw authFailure();
       }
-      const data = await readBoundedJson(reply,131_072,op.signal);
+      const data = await readBoundedJson(reply,path === privateTourPath ? 2_048 : 131_072,op.signal);
       if (op.signal.aborted || session.accessToken() !== token) throw authFailure();
       if (!reply.ok) {
         const {code} = fields(data);
@@ -96,6 +107,7 @@ export function createProductionGameApi(session: Session, send: typeof fetch) {
     }
   }
   return {
+    getPrivateHomeTour:()=>request(privateTourPath,'GET',privateHomeTourUrl).catch(()=>null),
     startRun:()=>request(game+'/runs','POST',run),
     getSave:()=>request(game+'/save','GET',value=>value===null ? null : save(value)),
     putSave:async (attempt:SaveAttempt)=>verifySaveReceipt(attempt, await request(game+'/save','PUT',save,attempt.serialized)),

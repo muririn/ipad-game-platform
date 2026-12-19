@@ -51,7 +51,7 @@ export function startBrowserAuth(browser: Window, env: Record<string, unknown>, 
   if (completion) state = 'pending';
 
   return {
-    state:stateNow, completion,
+    state:stateNow, completion, sessionSignal:sessionEnd.signal,
     api:createProductionGameApi({accessToken:client.accessToken,signal:sessionEnd.signal,invalidate:()=>invalidate('sessionEnded')},send),
     returnToShelf: () => {
       if (state === 'authenticated') return;
