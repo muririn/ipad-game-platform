@@ -122,9 +122,10 @@ function emitYui(box, {x=0,z=0,face=1,pose='idle',expression='neutral',phase=0,r
 
 function person(x,z,kind,face,walk){
  if(kind==="yui"){emitYui(box,{x,z,face,reducedMotion:reduced});return;}
- const y=walk&&!reduced?.035*Math.sin(walk):0;
+ const y=0;
  const hero=kind==='hero',hair=hero?'#4d435b':'#536d99',cloth=hero?'#7195a7':'#e7aa70';
- box(x-.14,y,z,.2,.38,.2,'#35475d');box(x+.14,y,z,.2,.38,.2,'#35475d');
+ const gait=hero&&walk&&!reduced?Math.sin(walk):0;
+ for(const side of [-1,1]){const swing=side*gait,lift=.055*Math.max(0,swing);box(x+side*.14,lift,z+swing*.07*(Math.sign(face)||1),.2,.38-lift,.2,'#35475d');}
  box(x,y+.31,z,.54,.58,.37,cloth);box(x-.32,y+.44,z,.18,.35,.25,cloth);box(x+.32,y+.44,z,.18,.35,.25,cloth);
  box(x,y+.84,z,.52,.48,.49,'#efbd92');box(x,y+1.22,z,.58,.22,.54,hair);
  box(x-.243,y+1.01,z,.085,.22,.50,hair);box(x+.243,y+1.01,z,.085,.22,.50,hair);
@@ -185,7 +186,7 @@ function render(now){
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x)),dist=q=>Math.hypot(P.x-q.x,P.z-q.z);
 const pressed=new Set();let drag=null,axis=[0,0];
 function setAxis(e){const b=pad.getBoundingClientRect(),dx=e.clientX-b.left-b.width/2,dy=e.clientY-b.top-b.height/2,n=Math.max(Math.hypot(dx,dy),b.width*.29);axis=[dx/n,dy/n];nub.style.setProperty('--jx',axis[0]*b.width*.24+'px');nub.style.setProperty('--jy',axis[1]*b.height*.24+'px');}
-function clear(){drag=null;axis=[0,0];pressed.clear();nub.style.setProperty('--jx','0px');nub.style.setProperty('--jy','0px');}
+function clear(){moving=0;drag=null;axis=[0,0];pressed.clear();nub.style.setProperty('--jx','0px');nub.style.setProperty('--jy','0px');}
 pad.onpointerdown=e=>{if(state!=='play'||drag!==null)return;drag=e.pointerId;pad.setPointerCapture?.(drag);setAxis(e);};
 pad.onpointermove=e=>{if(e.pointerId===drag)setAxis(e);};
 pad.onpointerup=pad.onpointercancel=pad.onlostpointercapture=e=>{if(e.pointerId===drag)clear();};
@@ -209,9 +210,9 @@ function tick(now){
  if(state==='play'){
  const x=axis[0]+Number(pressed.has('ArrowRight')||pressed.has('d'))-Number(pressed.has('ArrowLeft')||pressed.has('a'));
  const z=axis[1]+Number(pressed.has('ArrowDown')||pressed.has('s'))-Number(pressed.has('ArrowUp')||pressed.has('w'));
- if(Math.hypot(x,z)>.11){const speed=2.85*dt/Math.max(1,Math.hypot(x,z)),nx=P.x+x*speed,nz=P.z+z*speed;
+ if(Math.hypot(x,z)>.11){const oldX=P.x,oldZ=P.z;const speed=2.85*dt/Math.max(1,Math.hypot(x,z)),nx=P.x+x*speed,nz=P.z+z*speed;
  if(free(nx,P.z))P.x=nx;else block++;if(free(P.x,nz))P.z=nz;else block++;
- if(Math.abs(z)>.2)P.face=Math.sign(z);moving=(moving||1)+dt*13;}else moving=0;
+ if(Math.abs(z)>.2)P.face=Math.sign(z);moving=P.x!==oldX||P.z!==oldZ?(moving||1)+dt*13:0;}else moving=0;
  hud();
  }
  // Keep the previous state in the doorway band instead of oscillating there.
