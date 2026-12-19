@@ -20,7 +20,8 @@ export function reduceFreshness(previous,event){
     (previous.at!==null&&event.at<previous.at))return {state:previous,accepted:false,display:{state:'unknown',reason:'invalid_clock_or_event'}};
  const prior=previous.lastObservation;
  if((prior===null&&previous.latestFetch==='complete')||
-    (prior!==null&&(!ms(prior?.at)||!Array.isArray(prior?.slots)||prior.slots.length!==6||
+    (prior!==null&&(!ms(prior?.at)||!ms(previous.at)||!ms(previous.lastSuccessfulFetchAt)||
+     prior.at>previous.lastSuccessfulFetchAt||previous.lastSuccessfulFetchAt>previous.at||!Array.isArray(prior?.slots)||prior.slots.length!==6||
      !Array.from(prior.slots).every(slot))))
   return {state:previous,accepted:false,display:{state:'unknown',reason:'invalid_persisted_observation'}};
  const t=event.at;
