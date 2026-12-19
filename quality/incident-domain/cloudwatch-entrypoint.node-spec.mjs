@@ -58,6 +58,25 @@ test('SDK uses exact Tokyo metric and verifies complete, unpaginated and correct
  }
 });
 
+test('a valid metric response arriving after abort is not treated as an observation',async t=>{
+ const controller=new globalThis.AbortController();
+ let complete;
+ const response=new Promise(resolve=>{complete=resolve;});
+ const send=t.mock.fn(()=>response);
+ const metrics=makeCloudWatchMetrics({client:{send},GetMetricDataCommand:Command,abortSignal:controller.signal});
+ const pending=metrics.readClosedSum(metric);
+ assert.equal(send.mock.callCount(),1);
+ const [command,options]=send.mock.calls[0].arguments;
+ assert.equal(options.abortSignal,controller.signal);
+ controller.abort();
+ complete(result(command.input,7));
+ assert.equal(await pending,undefined);
+ const retry=new globalThis.AbortController();
+ const retryMetrics=makeCloudWatchMetrics({client:{send},GetMetricDataCommand:Command,abortSignal:retry.signal});
+ assert.equal(await retryMetrics.readClosedSum(metric),7);
+ assert.equal(send.mock.callCount(),2);
+});
+
 test('alarm not counted; eventually available datapoint is retried and deduplicated across alarms and sweep',async()=>{
  let now=base+P;
  let ready=false;
