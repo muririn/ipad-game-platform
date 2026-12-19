@@ -102,3 +102,26 @@ test('a stalled dependency receives abort and cannot hold a response indefinitel
 test('HTTPS and dedicated configuration are required',()=>{
   for(const patch of [{origin:'http://example.com'},{origin:cfg.origin+'/'},{issuer:'other'},{readScope:cfg.writeScope},{games:[]},{deadlineMs:0}])assert.throws(()=>fixture({},patch),/Invalid runtime/);
 });
+test('private home-tour route is owner-only and fails closed',async()=>{
+  const path='private-apps/home-tour';
+  const url='https://home-tour.fixture.chatgpt.site';
+  const options={homeTourOwnerSub:'player-a',homeTourUrl:url};
+  const {send,calls}=fixture({},options);
+  assert.deepEqual(await send(event('GET',path)),{url});
+  assert.deepEqual(await send(event('GET',path,'player-b'),404),{code:'NOT_FOUND'});
+  const missing=event('GET',path);delete missing.requestContext.authorizer;
+  await send(missing,401);
+  const expired=event('GET',path);expired.requestContext.authorizer.jwt.claims.exp='1';
+  await send(expired,401);
+  const wrongScope=event('GET',path);wrongScope.requestContext.authorizer.jwt.scopes=[cfg.writeScope];
+  await send(wrongScope,403);
+  await send({...event('GET',path),headers:{'x-owner-id':'player-a'}},400);
+  await send({...event('GET',path),rawQueryString:'owner=player-a'},400);
+  await send(event('GET',path+'/'),404);
+  await send(event('POST',path),405);
+  for(const value of [undefined,url+'.invalid','https://user@home-tour.fixture.chatgpt.site',url+':443',url+'/other',url+'?x=1',url+'\n']){
+    await fixture({}, {...options,homeTourUrl:value}).send(event('GET',path),404);
+  }
+  await fixture({}, {...options,homeTourOwnerSub:undefined}).send(event('GET',path),404);
+  assert.deepEqual(calls,[]);
+});

@@ -117,3 +117,31 @@ it('keeps timeout retries on the same finish run and relays expiry without a ran
     ['/api/runs/expired-run/finish','POST'],
   ]);
 });
+it('checks the private card with a fixed request and never exposes invalid destinations',async()=>{
+  const {api,send,invalidate}=fixture();
+  const url='https://fixture.demo.chatgpt.site';
+  send.mockResolvedValueOnce(Response.json({url}));
+  await expect(api.getPrivateHomeTour()).resolves.toBe(url+'/');
+  expect(send.mock.calls[0]).toEqual(['/api/private-apps/home-tour',expect.objectContaining({
+    method:'GET', redirect:'error', cache:'no-store', referrerPolicy:'no-referrer',
+    headers:{Authorization:'Bearer fixture.only.token'},
+  })]);
+  for(const status of [401,403,404,500,201]){
+    send.mockResolvedValueOnce(Response.json({url},{status}));
+    await expect(api.getPrivateHomeTour()).resolves.toBeNull();
+  }
+  for(const target of [url+'.invalid',url+'/path',url+'?data=1','https://user@fixture.demo.chatgpt.site',url+'\n']){
+    send.mockResolvedValueOnce(Response.json({url:target}));
+    await expect(api.getPrivateHomeTour()).resolves.toBeNull();
+  }
+  expect(invalidate).not.toHaveBeenCalled();
+});
+it('discards a private link received after logout',async()=>{
+  const {api,send,lifetime}=fixture();
+  let respond!:(response:Response)=>void;
+  send.mockImplementation(()=>new Promise<Response>(resolve=>{respond=resolve;}));
+  const pending=api.getPrivateHomeTour();
+  lifetime.abort();
+  respond(Response.json({url:'https://fixture.demo.chatgpt.site'}));
+  await expect(pending).resolves.toBeNull();
+});

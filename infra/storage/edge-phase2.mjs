@@ -31,7 +31,7 @@ export const apiRequestCode = [
   '  var r = event.request;',
   "  if (r.method !== 'GET' && r.method !== 'PUT' && r.method !== 'POST')",
   "    return {statusCode:405, headers:{allow:{value:'GET, PUT, POST'}, 'cache-control':{value:'no-store'}}};",
-  // These five authenticated routes have no query contract. Do not forward cookies or callback
+  // These authenticated routes have no query contract. Do not forward cookies or callback
   // referrers to the API; preserve Authorization and Content-Type for its native JWT/routing.
   '  r.querystring = {};',
   '  r.cookies = {};',

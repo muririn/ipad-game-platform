@@ -55,7 +55,7 @@ test('exact app redirect, public code-only grant, and distinct access scopes', (
   deepEqual(client.Properties.ExplicitAuthFlows, ['ALLOW_REFRESH_TOKEN_AUTH']);
   equal(client.Properties.AccessTokenValidity, 10);
 });
-test('only five explicit JWT routes, exact scopes, no CORS or URL', () => {
+test('only six explicit JWT routes, exact scopes, no CORS or URL', () => {
   const { auth, template } = make();
   const [apiId, api] = one(template, 'AWS::ApiGatewayV2::Api');
   const [clientId] = one(template, 'AWS::Cognito::UserPoolClient');
@@ -79,6 +79,7 @@ test('only five explicit JWT routes, exact scopes, no CORS or URL', () => {
     equal(p.AuthorizationScopes.length, 1);
     return [p.RouteKey, p.AuthorizationScopes[0]];
   })), {
+    'GET /api/private-apps/home-tour': 'ipad-game-api/read',
     'GET /api/games/{gameId}/save': 'ipad-game-api/read',
     'PUT /api/games/{gameId}/save': 'ipad-game-api/write',
     'POST /api/games/{gameId}/runs': 'ipad-game-api/write',
@@ -109,12 +110,13 @@ test('Lambda grants are restricted to the API, stage, verb, path shape and same 
     const [, parts] = p.SourceArn['Fn::Join'];
     deepEqual(parts.at(-2), { Ref: apiId });
     const arnSuffix = parts.at(-1);
-    equal(arnSuffix.split('*').length - 1, 1);
+    equal(arnSuffix.split('*').length - 1, id.includes('GetHomeTourInvoke') ? 0 : 1);
     return arnSuffix;
   });
   deepEqual(suffixes.sort(), [
     '/$default/GET/api/games/*/ranking',
     '/$default/GET/api/games/*/save',
+    '/$default/GET/api/private-apps/home-tour',
     '/$default/POST/api/games/*/runs',
     '/$default/POST/api/runs/*/finish',
     '/$default/PUT/api/games/*/save',
