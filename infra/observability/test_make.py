@@ -1,7 +1,12 @@
 import json
 import unittest
+from pathlib import Path
 from make import generate, CODES, SOURCE
 class Test(unittest.TestCase):
+    def test_checked_in_template_matches_generator(self):
+        path = Path(__file__).with_name('template.json')
+        self.assertEqual(json.loads(path.read_text(encoding='utf-8')), generate())
+
     def test_privacy_and_bounds(self):
         res = generate()["Resources"]
         self.assertEqual(len(res),48)
