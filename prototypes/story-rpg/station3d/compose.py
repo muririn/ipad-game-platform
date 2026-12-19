@@ -147,9 +147,18 @@ def git_root_for(source_dir):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--v46',required=True,type=Path,help='authorized exact UTF-8 HTML export; never commit')
-    parser.add_argument('--out',required=True,type=Path,help='new generated file outside this source directory')
+    parser.add_argument('--v46',type=Path,help='authorized exact UTF-8 HTML export; never commit')
+    parser.add_argument('--out',type=Path,help='new generated file outside this source directory')
+    parser.add_argument('--check-standalone',action='store_true',help='check local source against the pinned standalone without creating output')
     args=parser.parse_args()
+    if args.check_standalone:
+        if args.v46 is not None or args.out is not None:
+            parser.error('--check-standalone cannot be combined with --v46 or --out')
+        actual=sha256(standalone(None).encode()).hexdigest()
+        print('standalone expected',STATION,'actual',actual)
+        raise SystemExit(0 if actual==STATION else 1)
+    if args.v46 is None or args.out is None:
+        parser.error('--v46 and --out are required when composing output')
     origin=args.v46.resolve()
     target=args.out.resolve()
     git_root=git_root_for(d)
