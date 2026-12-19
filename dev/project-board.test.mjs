@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import {describe, expect, it, vi} from 'vitest';
 import {classify, routeEvent, statusFromFacts, synchronize, transition} from './project-board.mjs';
 
@@ -26,11 +27,12 @@ const fixture = ({pulls = [], branch = true, status = 'Todo', account = 'muririn
 };
 
 describe('project board lifecycle', () => {
-  it('recognizes only the configured repo, real issue events and the canonical branch', () => {
+  it('recognizes only the configured repo, real issue events and approved branch names', () => {
     expect(classify('issues', {repository, action: 'opened', issue: {number: 117}})).toBe(117);
     expect(classify('issues', {repository, action: 'edited', issue: {number: 117}})).toBeUndefined();
     expect(classify('create', {repository, ref_type: 'branch', ref: 'issue-117'})).toBe(117);
-    for (const ref of ['issue-0117','issue-117-extra','main','issue-0','issue-117\n']) {
+    expect(classify('create', {repository, ref_type: 'branch', ref: 'issue-117-review'})).toBe(117);
+    for (const ref of ['issue-0117','issue-117-123','main','issue-0','issue-117\n']) {
       expect(classify('create', {repository, ref_type: 'branch', ref})).toBeUndefined();
     }
     expect(classify('create', {repository, ref_type: 'tag', ref: 'issue-117'})).toBeUndefined();
@@ -108,5 +110,77 @@ describe('project board lifecycle', () => {
       expect((await f.run()).changed).toBe(false);
       expect(f.calls).toHaveBeenCalledTimes(3);
     }
+  });
+});
+
+const slug = 'issue-117-review';
+function createFixture({initial = 'Todo', branch = slug, open = true, live = true, archived = false, pulls = [], openedIssue = false, staleReadback = false} = {}) {
+  let current = initial, writes = 0;
+  const operations = [];
+  const read = async path => {
+    if (path === '/issues/117') return {number: 117, node_id: 'issue-id', state: open ? 'open' : 'closed', repository_url: 'https://api.github.com/repos/muririn/ipad-game-platform'};
+    if (path === '/git/ref/heads/' + (openedIssue ? 'issue-117' : branch)) return !openedIssue && live ? {ref: 'refs/heads/' + branch} : null;
+    if (path === '/pulls?state=' + (openedIssue ? 'all' : 'open') + '&base=main&head=' + encodeURIComponent('muririn:' + (openedIssue ? 'issue-117' : branch)) + '&per_page=100') return pulls;
+    throw new Error('Unanticipated repository read');
+  };
+  const graphql = async (query, variables) => {
+    operations.push(query.split('(')[0]);
+    if (query.startsWith('query Board')) return {viewer: {login: 'muririn'}, user: {projectV2: {id: 'board', number: 1, field: {id: 'field', options: sortOptions}}}};
+    if (query.startsWith('mutation Add')) return {addProjectV2ItemById: {item: {id: 'card'}}};
+    if (query.startsWith('query Item')) return {node: {id: 'card', isArchived: archived, project: {id: 'board'}, content: {id: 'issue-id'}, fieldValueByName: {name: current}}};
+    if (query.startsWith('mutation SetStatus')) {
+      writes++;
+      if (!staleReadback) current = sortOptions.find(o => o.id === variables.option)?.name;
+      return {updateProjectV2ItemFieldValue: {projectV2Item: {id: 'card'}}};
+    }
+    throw new Error('Unanticipated project request');
+  };
+  return {get writes() { return writes; }, operations,
+    run: () => synchronize({n: 117, read, graphql, dryRun: false, createdBranch: openedIssue ? undefined : branch, openedIssue})};
+}
+
+describe('branch creation reconciliation', () => {
+  it('promotes one exact branch create and reads back the new column; duplicate does not write', async () => {
+    for (const branch of ['issue-117', slug]) {
+      const f = createFixture({branch});
+      assert.deepEqual(await f.run(), {desired: 'In Progress', changed: true});
+      assert.equal(f.operations.filter(op => op === 'query Item').length, 2);
+      assert.equal((await f.run()).changed, false);
+      assert.equal(f.writes, 1);
+    }
+  });
+
+  it('does not report a successful write when the current status cannot be read back', async () => {
+    await assert.rejects(createFixture({staleReadback: true}).run(), /status readback failed/);
+  });
+
+  it('does not promote closed issues, vanished branches, archived cards or cards beyond Todo', async () => {
+    for (const options of [{open: false}, {live: false}, {archived: true}, {initial: 'In Review'}, {initial: 'Done'}, {initial: 'ブロック中'}]) {
+      const f = createFixture(options);
+      assert.equal((await f.run()).changed, false);
+      assert.equal(f.writes, 0);
+      if (options.open === false || options.live === false) assert.deepEqual(f.operations, []);
+    }
+  });
+
+  it('gives an earlier same-repo/main open PR precedence without treating a different branch as associated', async () => {
+    const exact = pr({head: {repo: repository, ref: slug}});
+    const f = createFixture({pulls: [exact]});
+    assert.equal((await f.run()).changed, false);
+    assert.deepEqual(f.operations, []);
+    const fork = pr({head: {repo: {...repository, id: 7}, ref: slug}});
+    assert.equal((await createFixture({pulls: [fork, pr()]}).run()).changed, true);
+  });
+
+  it('does not roll back In Progress when issues.opened arrives late', async () => {
+    const f = createFixture({openedIssue: true, initial: 'In Progress'});
+    assert.equal((await f.run()).changed, false);
+    assert.equal(f.writes, 0);
+  });
+
+  it('does not expand workflow_run or merged PR matching to suffix branches', () => {
+    const run = {workflow_id: 456588732, event: 'pull_request', head_repository: repository, head_branch: slug};
+    assert.equal(classify('workflow_run', {repository, action: 'completed', workflow_run: run}), undefined);
+    assert.equal(statusFromFacts(117, [pr({head: {repo: repository, ref: slug}, state: 'closed', merged_at: 'x'})], false), 'Todo');
   });
 });
