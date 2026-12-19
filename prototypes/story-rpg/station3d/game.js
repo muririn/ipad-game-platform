@@ -123,7 +123,7 @@ function emitYui(box, {x=0,z=0,face=1,pose='idle',expression='neutral',phase=0,r
 function person(x,z,kind,face,walk){
  if(kind==="yui"){emitYui(box,{x,z,face,reducedMotion:reduced});return;}
  const y=0;
- const hero=kind==='hero',hair=hero?'#4d435b':'#536d99',cloth=hero?'#7195a7':'#e7aa70';
+ const hero=kind==='hero',hair=hero?'#30364e':'#536d99',cloth=hero?'#7195a7':'#e7aa70';
  const gait=hero&&walk&&!reduced?Math.sin(walk):0;
  for(const side of [-1,1]){const swing=side*gait,lift=.055*Math.max(0,swing);box(x+side*.14,lift,z+swing*.07*(Math.sign(face)||1),.2,.38-lift,.2,'#35475d');}
  box(x,y+.31,z,.54,.58,.37,cloth);box(x-.32,y+.44,z,.18,.35,.25,cloth);box(x+.32,y+.44,z,.18,.35,.25,cloth);
@@ -132,7 +132,7 @@ function person(x,z,kind,face,walk){
  const front=Math.sign(face)||1;
  for(const i of [-1,1])box(x+i*.12,y+1.06,z+front*.247,.055,.05,.037,'#4c425a');
  if(!hero){box(x+.198,y+1.19,z+.254,.106,.085,.055,'#ffd774');box(x,y+.80,z+.19,.48,.095,.07,'#fff0c7');}
- else {box(x,y+.63,z+front*.20,.28,.084,.045,'#bcb285');}
+ else {box(x,y+.77,z,.58,.095,.425,'#a34939');box(x-.075,y+.65,z-front*.234,.13,.22,.075,'#a34939');box(x+.362,y+.31,z,.29,.255,.31,'#79503a');box(x+.362,y+.477,z+.016,.31,.088,.32,'#a77550');}
 }
 let W=0,H=0,ratio=1;
 function resize(){
