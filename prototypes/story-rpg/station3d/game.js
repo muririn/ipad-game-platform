@@ -239,7 +239,7 @@ function panel({label,title,copy,portrait=false,primary='閉じる',secondary=''
  if(portrait)showYuiPortrait(portrait);el('portrait').hidden=!portrait;el('modal-primary').textContent=primary;el('modal-secondary').textContent=secondary;el('modal-secondary').hidden=!secondary;
  primaryAction=confirm;secondaryAction=back;el('modal-primary').focus();
 }
-function close(){el('modal').hidden=true;state='play';clear();hud();const target=returnFocus&&document.contains(returnFocus)&&!returnFocus.hidden&&!returnFocus.disabled?returnFocus:el('pad');target.focus({preventScroll:true});}
+function close(){el('modal').hidden=true;state='play';clear();hud();const target=returnFocus&&returnFocus!==document.body&&returnFocus!==document.documentElement&&document.contains(returnFocus)&&!returnFocus.hidden&&!returnFocus.disabled?returnFocus:el('pad');target.focus({preventScroll:true});}
 function talk(copy,mood='normal'){panel({label:'駅舎の前',title:'ユイ',copy,portrait:mood});}
 function interact(){
  if(state!=='play')return;
