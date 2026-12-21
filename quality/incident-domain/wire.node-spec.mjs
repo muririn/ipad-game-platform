@@ -10,7 +10,7 @@ const row = (fields) => ({
   pullRequest: false, body: '## Observation\nCorrelation: ' + correlation + '\n## Handling',
   ...fields,
 });
-const scan = (...pages) => ({ destination, exhausted: true, pages });
+const scan = (...pages) => ({ destination: { ...destination, private: true, visibility: 'private' }, exhausted: true, pages });
 
 test('queue carries only a bounded canonical pointer, neither content nor identity', () => {
   const pointer = makePointer(fingerprint, 256);
@@ -41,7 +41,7 @@ test('unknown metadata, bad repository or incomplete/oversized pagination cannot
     null,
     scan([null]),
     { ...scan([]), exhausted: false },
-    { ...scan([]), destination: { ...destination, repositoryId: 123 } },
+    { ...scan([]), destination: { ...scan([]).destination, repositoryId: 123 } },
     scan([row({ appId: 999 })]),
     scan([row({ repositoryId: 123 })]),
     scan([row({ body: 'x'.repeat(2049) })]),
@@ -59,4 +59,20 @@ test('owner-notice content, routing boundary and repeat keys stay static', () =>
   assert.equal(ownerNotice('private@example.test', 'incident'), undefined);
   assert.equal(ownerNotice(correlation, 'example.test token'), undefined);
   assert.doesNotMatch(JSON.stringify(notice), /@|https?:|recipient|authorization|message/);
+});
+
+
+test('directory reconciliation requires independently observed private visibility', () => {
+  const snapshot = scan([row({})]);
+  for (const observed of [
+    destination,
+    { ...snapshot.destination, private: false, visibility: 'public' },
+    { ...snapshot.destination, visibility: 'internal' },
+    { ...snapshot.destination, private: undefined },
+    { ...snapshot.destination, visibility: undefined },
+  ]) {
+    assert.deepEqual(matchIssue(destination, correlation, { ...snapshot, destination: observed }),
+      { complete: false, matches: [] });
+  }
+  assert.equal(matchIssue(destination, correlation, snapshot).matches.length, 1);
 });
