@@ -74,10 +74,12 @@ export function statusFromFacts(n, pulls, branchExists, branch = `issue-${n}`) {
 
 export function transition(current, desired) {
   if (!statuses.includes(desired)) throw new Error('Unexpected desired status');
-  // A manual Done card is not reopened by lagging events. Keep a manual hold
-  // while the issue has no active branch or PR.
-  if (current === 'Done' || current === desired || (current === 'ブロック中' && desired === 'Todo')) return;
-  if (current && !statuses.includes(current) && current !== 'ブロック中') return;
+  // The board card summarizes the issue, but a late event can see only one branch.
+  // Never move a card backwards based on incomplete per-branch lifecycle facts.
+  const currentRank = statuses.indexOf(current);
+  if (currentRank >= 0 && statuses.indexOf(desired) <= currentRank) return;
+  if (current === 'ブロック中' && desired === 'Todo') return;
+  if (current && currentRank < 0 && current !== 'ブロック中') return;
   return desired;
 }
 
@@ -108,7 +110,7 @@ export async function synchronize({n, read, graphql, dryRun, createdBranch, open
     if (ref !== null && ref?.ref !== `refs/heads/${branch}`) throw new Error('Unexpected branch response');
     desired = statusFromFacts(n, pulls, ref !== null, branch);
     // A stale event for a deleted/closed branch cannot downgrade parallel work.
-    if (routedBranch && desired === 'Todo') return {desired: null, changed: false};;
+    if (routedBranch && desired === 'Todo') return {desired: null, changed: false};
   }
 
   const cfg = await graphql(`query Board($owner: String!, $number: Int!) {
