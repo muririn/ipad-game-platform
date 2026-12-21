@@ -11,6 +11,10 @@ REPO_ID = 1499292716
 VERIFY_ID = 456588732
 VERIFY_PATH = ".github/workflows/verify.yml"
 RESPONSE_LIMIT = 2 * 1024 * 1024
+REQUIRED_STEPS = (
+    "Run npm ci", "Lint", "Type check", "Unit tests", "Build",
+    "Package and verify Lambda release candidate",
+)
 
 
 def require(ok):
@@ -54,10 +58,22 @@ def verify(event, get):
     job = required[0]
     require(
         job["run_id"] == run_id
+        and (job.get("run_attempt") is None or (
+            type(job["run_attempt"]) is int and job["run_attempt"] == attempt
+        ))
         and job["head_sha"] == sha
         and job["status"] == "completed"
         and job["conclusion"] == "success"
     )
+    steps = job.get("steps")
+    require(isinstance(steps, list) and all(isinstance(step, dict) for step in steps))
+    for name in REQUIRED_STEPS:
+        matches = [step for step in steps if step.get("name") == name]
+        require(
+            len(matches) == 1
+            and matches[0].get("status") == "completed"
+            and matches[0].get("conclusion") == "success"
+        )
     require(matching(get(path)) and current())
     return sha, run_id, attempt
 
