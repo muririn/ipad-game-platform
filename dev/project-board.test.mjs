@@ -1,3 +1,9 @@
+import {spawnSync} from 'node:child_process';
+import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath, URL} from 'node:url';
+import process from 'node:process';
 import assert from 'node:assert/strict';
 import {describe, expect, it, vi} from 'vitest';
 import {classify, routeEvent, statusFromFacts, synchronize, transition} from './project-board.mjs';
@@ -27,6 +33,31 @@ const fixture = ({pulls = [], branch = true, status = 'Todo', account = 'muririn
 };
 
 describe('project board lifecycle', () => {
+  it.each([
+    ['automatic issue event', 'issues', {action: 'opened', issue: {number: 117}}, 0],
+    ['manual dry run', 'workflow_dispatch', {inputs: {issue_number: '117', dry_run: true}}, 1],
+    ['manual apply', 'workflow_dispatch', {inputs: {issue_number: '117', dry_run: false}}, 1],
+  ])('reports a missing credential for %s without network access', (_label, event, payload, expectedExit) => {
+    const dir = mkdtempSync(join(tmpdir(), 'project-board-test-'));
+    try {
+      const eventPath = join(dir, 'event.json');
+      const summaryPath = join(dir, 'summary.md');
+      writeFileSync(eventPath, JSON.stringify({repository, ...payload}));
+      const result = spawnSync(process.execPath, [
+        '--import', 'data:text/javascript,globalThis.fetch=()=>process.exit(99)',
+        fileURLToPath(new URL('./project-board.mjs', import.meta.url)),
+      ], {encoding: 'utf8', env: {
+        GITHUB_EVENT_NAME: event, GITHUB_EVENT_PATH: eventPath, GITHUB_REF: 'refs/heads/main',
+        GITHUB_STEP_SUMMARY: summaryPath, BOARD_ISSUE: '117',
+      }});
+      expect(result.status, result.stderr).toBe(expectedExit);
+      expect(result.stdout).toContain('::warning::Project board: not applied');
+      expect(readFileSync(summaryPath, 'utf8')).toContain('PROJECT_BOARD_TOKEN is not configured');
+    } finally {
+      rmSync(dir, {recursive: true, force: true});
+    }
+  });
+
   it('recognizes only the configured repo, real issue events and approved branch names', () => {
     expect(classify('issues', {repository, action: 'opened', issue: {number: 117}})).toBe(117);
     expect(classify('issues', {repository, action: 'edited', issue: {number: 117}})).toBeUndefined();
