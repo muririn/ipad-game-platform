@@ -21,9 +21,8 @@ const ok = (body = {}, statusCode = 200) => ({response: {statusCode,
 const id = ({PK,SK}) => [PK.S,SK.S].join('|');
 const clone = value => JSON.parse(JSON.stringify(value));
 
-function fixture(override, options = {}, resolveScoreOwner, runtimeConfig = config) {
+function fixture(override, options = {}, resolveScoreOwner, runtimeConfig = config, store = new Map()) {
   const calls = [];
-  const store = new Map();
   const client = DynamoDBDocumentClient.from(new DynamoDBClient({
     region:'ap-northeast-1', endpoint:'http://127.0.0.1:9', maxAttempts:1,
     credentials:{accessKeyId:'synthetic-fixture',secretAccessKey:'synthetic-fixture'},
@@ -271,4 +270,22 @@ test('opaque production release keeps saved games separate even with identical r
   const beforeAnonymousRead = calls.length;
   assert.deepEqual(await call('GET', save, null), {status:401, body:{code:'UNAUTHORIZED'}});
   assert.equal(calls.length, beforeAnonymousRead);
+});
+
+test('fresh runtime restores the latest save after replaying an old receipt', async () => {
+  const first = fixture();
+  const one = {expectedRevision: 0, requestId: 'restore001', payload: {checkpoint: 'first'}};
+  const two = {expectedRevision: 1, requestId: 'restore002', payload: {checkpoint: 'latest'}};
+  assert.deepEqual(await first.call('PUT', save, alice, one), {status: 200, body: {revision: 1, payload: one.payload}});
+  assert.deepEqual(await first.call('PUT', save, alice, two), {status: 200, body: {revision: 2, payload: two.payload}});
+
+  // Only persistent mock storage is shared; the second handler is independent.
+  const fresh = fixture(undefined, {}, undefined, config, first.store);
+  const snapshot = clone([...first.store]);
+  assert.deepEqual(await fresh.call('PUT', save, alice, one), {status: 200, body: {revision: 1, payload: one.payload}});
+  assert.deepEqual([...first.store], snapshot);
+  const beforeRead = fresh.calls.length;
+  assert.deepEqual(await fresh.call('GET', save, alice), {status: 200, body: {revision: 2, payload: two.payload}});
+  assert.deepEqual(await fresh.call('GET', save, bob), {status: 200, body: null});
+  assert.deepEqual(fresh.calls.slice(beforeRead).map(({op}) => op), ['GetItem', 'GetItem']);
 });
