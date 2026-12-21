@@ -163,12 +163,10 @@ export async function synchronize({n, read, graphql, dryRun, createdBranch, open
     }) { projectV2Item { id } }
   }`, {project: p.id, item: itemId, field: f.id, option: options[next]});
   if (result.updateProjectV2ItemFieldValue?.projectV2Item?.id !== itemId) throw new Error('Status update not confirmed');
-  if (createdBranch !== undefined) {
-    const confirmed = (await readItem()).node;
-    if (confirmed?.id !== itemId || confirmed.project?.id !== p.id || confirmed.content?.id !== issue.node_id ||
-        confirmed.isArchived !== false || confirmed.fieldValueByName?.name !== next) {
-      throw new Error('Created branch status readback failed');
-    }
+  const confirmed = (await readItem()).node;
+  if (confirmed?.id !== itemId || confirmed.project?.id !== p.id || confirmed.content?.id !== issue.node_id ||
+      confirmed.isArchived !== false || confirmed.fieldValueByName?.name !== next) {
+    throw new Error('Project status readback failed');
   }
   return {desired, changed: true};
 }
