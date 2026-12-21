@@ -1,10 +1,9 @@
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useState} from 'react';
 import {platformTitle} from './platform';
 import {CartridgeShelf} from './CartridgeShelf';
 import {PrivateHomeTour} from './PrivateHomeTour';
-import {Breakout} from './Breakout';
 import {LocalIncidentProbe} from './LocalIncidentProbe';
-import {localApiEnabled,localGameApi} from './local-client';
+import {localApiEnabled} from './local-client';
 import type {BrowserAuth, BrowserAuthState} from './auth/browser-auth';
 
 export function App({auth}: {auth?: BrowserAuth}) {
@@ -25,19 +24,6 @@ export function App({auth}: {auth?: BrowserAuth}) {
       window.removeEventListener('pagehide',update);
     };
   },[auth]);
-  const [game,setGame] = useState<'shelf'|'breakout'>('shelf');
-  const [opened,setOpened] = useState(false);
-  const restoreFocus = useRef(false);
-  const shelf = useRef<HTMLDivElement>(null);
-  const back = useRef<HTMLButtonElement>(null);
-  useEffect(()=>{
-    if (!restoreFocus.current) return;
-    restoreFocus.current = false;
-    if (game === 'shelf') shelf.current?.querySelector('button')?.focus();
-    else back.current?.focus();
-  },[game]);
-  const api = localApiEnabled ? localGameApi : state === 'authenticated' ? auth?.api : undefined;
-  const playing = Boolean(api) && game === 'breakout';
   return <main>
     <h1>{platformTitle}</h1>
     {localApiEnabled ? <>
@@ -51,7 +37,7 @@ export function App({auth}: {auth?: BrowserAuth}) {
         state === 'loginCancelled' ? 'ログインを取り消しました。' :
         state === 'loginTimedOut' ? 'ログインの確認に時間がかかっています。もう一度お試しください。' :
         state === 'loginFailed' ? 'ログインを確認できませんでした。もう一度お試しください。' :
-        state === 'sessionEnded' ? 'ログインし直して「保存を復元」を押してください。保存結果を確認できなかった進行は、復元できない場合があります。' : '招待されたアカウントでログインしてください。'}</p>
+        state === 'sessionEnded' ? 'セッションが終了しました。もう一度ログインしてください。' : '招待されたアカウントでログインしてください。'}</p>
       {auth && <button type="button" disabled={starting || state === 'pending'} onClick={()=>{
         setStarting(true);
         void auth.signIn().then(()=>{setStarting(false);setState(auth.state());});
@@ -60,15 +46,8 @@ export function App({auth}: {auth?: BrowserAuth}) {
         <button type="button" onClick={()=>{auth.returnToShelf();setState(auth.state());}}>カセット棚へ戻る</button>}
 
     </>}
-    <div ref={shelf} hidden={playing}>
-      {!localApiEnabled && !playing && state === 'authenticated' && auth && <PrivateHomeTour auth={auth}/>}
-      <CartridgeShelf playable={Boolean(api)} onLaunch={()=>{restoreFocus.current=true;setOpened(true);setGame('breakout');}}/>
-    </div>
-    {api && opened && <div hidden={!playing}>
-      <button ref={back} type="button" onClick={()=>{restoreFocus.current=true;setGame('shelf');}}>カセット棚へ戻る</button>
-      <h2>ブロック崩し</h2>
-      <Breakout api={api} suspended={!playing}/>
-    </div>}
+    {!localApiEnabled && state === 'authenticated' && auth && <PrivateHomeTour auth={auth}/>}
+    <CartridgeShelf/>
     {localApiEnabled && <LocalIncidentProbe />}
   </main>;
 }
