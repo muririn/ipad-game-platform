@@ -20,13 +20,27 @@ class SourceCheckTests(unittest.TestCase):
         self.data = {
             "": identity,
             "/actions/runs/151": run,
-            "/git/ref/heads/main": {"object": {"sha": self.sha}},
+            "/git/ref/heads/main": {"ref": "refs/heads/main",
+                                   "object": {"type": "commit", "sha": self.sha}},
             "/actions/runs/151/attempts/2/jobs?per_page=100":
                 {"total_count": 1, "jobs": [self.job]},
         }
 
     def test_accepts_exact_run(self):
         self.assertEqual(verify(self.event, self.data.__getitem__), (self.sha, 151, 2))
+
+    def test_rejects_unbound_main_identity_even_with_matching_sha(self):
+        path = "/git/ref/heads/main"
+        for mutation in (
+            {"ref": "refs/heads/other", "object": {"type": "commit", "sha": self.sha}},
+            {"ref": "refs/heads/main", "object": {"type": "tag", "sha": self.sha}},
+            {"object": {"type": "commit", "sha": self.sha}},
+            {"ref": "refs/heads/main", "object": {"sha": self.sha}},
+        ):
+            with self.subTest(mutation=mutation):
+                self.data[path] = mutation
+                with self.assertRaises(ValueError):
+                    verify(self.event, self.data.__getitem__)
 
     def test_rejects_wrong_event(self):
         for mutation in ({"event": "pull_request"}, {"workflow_id": 42},
@@ -46,7 +60,8 @@ class SourceCheckTests(unittest.TestCase):
                     if path == target:
                         match.append(path)
                         if len(match) == 2:
-                            return {"object": {"sha": "b" * 40}} if "ref" in path else {
+                            return {"ref": "refs/heads/main", "object": {"type": "commit",
+                                                                        "sha": "b" * 40}} if "ref" in path else {
                                 **self.data[path], "run_attempt": 3}
                     return self.data[path]
                 with self.assertRaises(ValueError):
