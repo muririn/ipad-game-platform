@@ -88,6 +88,16 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def source_summary(sha, run_id, attempt):
+    """Summarize this verifier's scope; do not infer other workflow results."""
+    return "\n".join((
+        "### Production release evidence (source checks only)",
+        f"- Source: verified ({sha}, Verify run {run_id}, attempt {attempt}).",
+        "- Private deployment candidate: not evaluated in this workflow.",
+        "- AWS deployment: not evaluated in this workflow.",
+    ))
+
+
 def run():
     if os.environ.get("GITHUB_EVENT_NAME") != "workflow_run":
         raise ValueError("Unexpected event")
@@ -108,9 +118,8 @@ def run():
 
     with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as src:
         sha, run_id, attempt = verify(json.load(src), get)
-    summary = f"Eligible source: {sha}, Verify run {run_id}, attempt {attempt}. No deployment performed."
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
-        print(summary, file=out)
+        print(source_summary(sha, run_id, attempt), file=out)
 
 
 if __name__ == "__main__":
