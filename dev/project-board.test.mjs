@@ -238,3 +238,16 @@ it('routes the production #348 push using the exact GitHub-associated PR branch'
   const fork = {...associated, head: {...associated.head, repo: {...repository, id: 42}}};
   assert.equal(await routeEvent('push', push, false, async () => [fork]), undefined);
 });
+
+it('keeps a reviewed issue in review when a delayed event sees only another live branch', async () => {
+  const f = fixture({status: 'In Review', branch: true});
+  assert.deepEqual(await f.run(), {desired: 'In Progress', changed: false});
+  assert.equal(f.calls.mock.calls.some(([query]) => query.startsWith('mutation SetStatus')), false);
+});
+
+it('keeps progress when a lagging event sees no branch, but permits a verified merge', async () => {
+  const older = fixture({status: 'In Progress', branch: false});
+  assert.deepEqual(await older.run(), {desired: 'Todo', changed: false});
+  const newer = fixture({status: 'In Review', pulls: [merged], branch: false});
+  assert.deepEqual(await newer.run(), {desired: 'Done', changed: true});
+});
