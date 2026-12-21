@@ -45,7 +45,7 @@ test('a complete immutable snapshot is dry-run only; stale main and incomplete l
  const main={ref:'refs/heads/main',object:{sha:a}};
  const run={id:12,run_number:101,run_attempt:3,head_sha:b,repository:meta,head_repository:meta,
    workflow_id:456588732,event:'pull_request',path,status:'completed',conclusion:'success'};
- const pr={number:223,changed_files:1,user:{id:51231871},state:'open',draft:false,merged:false,mergeable:true,
+ const pr={number:223,changed_files:1,user:{id:51231871,type:'User'},author_association:'OWNER',state:'open',draft:false,merged:false,mergeable:true,
    mergeable_state:'clean',head:{repo:meta,sha:b,ref:'issue-220'},base:{repo:meta,sha:a,ref:'main'},merge_commit_sha:c};
  const jobs=['Local checks','Record tested PR merge binding'].map((name,i)=>({id:70+i,name,run_id:12,run_attempt:3,head_sha:b,status:'completed',conclusion:'success'}));
  const rootTree='1'.repeat(40),changeTree='2'.repeat(40);
@@ -76,6 +76,12 @@ test('a complete immutable snapshot is dry-run only; stale main and incomplete l
    }}),{state:'hold',reason:'EVIDENCE_UNAVAILABLE',stage});
  await fixedStage('PRE_RECEIPT','/git/ref/heads/main');
  await fixedStage('POST_RECEIPT','/pulls/223');
+ let exactReads=0;
+ assert.deepEqual(await evaluateObserved(trigger,a,{...client,json:p=>{
+   const response=client.json(p);
+   return p.endsWith('/actions/runs/12') && ++exactReads===2 ?
+     {...response,run_attempt:4,status:'in_progress',conclusion:null} : response;
+ }}),{state:'hold',reason:'EVIDENCE_UNAVAILABLE',stage:'POST_RECEIPT'});
  assert.deepEqual(await evaluateObserved(trigger,a,{...client,log:()=>{throw new Error('private log URL');}}),
    {state:'hold',reason:'EVIDENCE_UNAVAILABLE',stage:'VERIFY_RECEIPT_READ'});
  assert.deepEqual(await evaluateObserved(trigger,a,client),await evaluate(trigger,a,client));
