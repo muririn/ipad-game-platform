@@ -200,10 +200,12 @@ async function main() {
     return;
   }
   if (!n || String(n) !== env.BOARD_ISSUE) throw new Error('Validated issue not confirmed');
+  const manual = env.GITHUB_EVENT_NAME === 'workflow_dispatch';
   if (!env.PROJECT_BOARD_TOKEN) {
     const summary = 'Project board: not applied (PROJECT_BOARD_TOKEN is not configured).';
-    process.stdout.write(`::notice::${summary}\n`);
+    process.stdout.write(`::warning::${summary}\n`);
     if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `${summary}\n`);
+    if (manual) throw new Error('Project board manual verification requires credentials');
     return;
   }
   const graphql = async (query, variables) => {
@@ -213,7 +215,7 @@ async function main() {
     if (decoded.errors?.length || !decoded.data) throw new Error('Project API access or configuration failed');
     return decoded.data;
   };
-  const dryRun = env.GITHUB_EVENT_NAME === 'workflow_dispatch' && String(payload.inputs?.dry_run) !== 'false';
+  const dryRun = manual && String(payload.inputs?.dry_run) !== 'false';
   const createdBranch = env.GITHUB_EVENT_NAME === 'create' ? payload.ref : undefined;
   const openedIssue = env.GITHUB_EVENT_NAME === 'issues' && payload.action === 'opened';
   const result = await synchronize({n, read, graphql, dryRun, createdBranch, openedIssue, routedBranch});
