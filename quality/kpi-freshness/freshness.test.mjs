@@ -113,3 +113,17 @@ test('inconsistent persisted time bounds must not show measured zero',()=>{
   assert.deepEqual(result.display,{state:'unknown',reason:'invalid_persisted_observation'});
  }
 });
+
+test('rejects invalid restored fetch state before a new response can mask it',()=>{
+ const fresh={type:'fetched',at:104,observation:{at:104,slots:idle}};
+ for(const overrides of [{latestFetch:'unknown'},{latestFetch:undefined},
+  {latestFetch:'incomplete'},{latestFetch:'none',lastSuccessfulFetchAt:101}]){
+  const malformed=JSON.parse(JSON.stringify({...initialFreshness(),at:101,...overrides}));
+  const before=JSON.stringify(malformed);
+  const result=reduceFreshness(malformed,fresh);
+  assert.equal(result.accepted,false);
+  assert.equal(result.state,malformed);
+  assert.deepEqual(result.display,{state:'unknown',reason:'invalid_persisted_observation'});
+  assert.equal(JSON.stringify(malformed),before);
+ }
+});
