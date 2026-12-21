@@ -30,7 +30,13 @@ function roof(x,y,z,w,d,h,color){
  poly([[a,y,f],[b,y,f],[x,y+h,f]],'#8f6778');
 }
 function slab(x,z,w,d,y,c){poly([[x-w/2,y,z-d/2],[x+w/2,y,z-d/2],[x+w/2,y,z+d/2],[x-w/2,y,z+d/2]],c, .005);}
-const obstacles=[[-2.8,-2.65,3.4,2.5],[3,-2.05,2.45,.52],[3.55,-4.8,.10,1.7],[6.35,-4.8,.10,1.7],[4.95,-5.6,2.9,.10],[3.85,-3.98,.7,.10],[6.05,-3.98,.7,.10]];
+const shelf=[4.20,-4.65,.90,.24];
+const ticket=[4.72,.73,-5.10];
+const ticketKey='empty-seat-station3d:optional-ticket:v1';
+let ticketHit=null;
+let ticketFound=false;
+try{ticketFound=globalThis.localStorage?.getItem(ticketKey)==='1';}catch{/* Storage is optional. */}
+const obstacles=[shelf,[-2.8,-2.65,3.4,2.5],[3,-2.05,2.45,.52],[3.55,-4.8,.10,1.7],[6.35,-4.8,.10,1.7],[4.95,-5.6,2.9,.10],[3.85,-3.98,.7,.10],[6.05,-3.98,.7,.10]];
 for(let x=-10;x<=10;x++)for(let z=-12;z<=9;z++){
  const station=z>=-5&&z<=7&&Math.abs(x)<=6;
  const colors=station?['#b6b2a7','#a3a9aa']:z<-6?['#6c8d76','#64836f']:['#5b847d','#567c75'];
@@ -72,6 +78,9 @@ box(3.55,0,-4.8,.1,1.57,1.7,'#97aba0');
 box(6.35,0,-4.8,.1,1.57,1.7,'#97aba0');
 box(4.95,0,-5.6,2.9,1.57,.1,'#97aba0');
 box(4.95,.85,-5.51,.33,.36,.14,'#e4a052');
+box(shelf[0],0,shelf[1],shelf[2],1.36,shelf[3],'#695267');
+box(shelf[0],.65,shelf[1],shelf[2]+.02,.07,shelf[3]+.025,'#aa836e');
+box(4.64,.01,-4.94,.22,.015,.12,'#d9cdb2');
 let stationInside=false,stationBlend=0;
 for(const [x,z] of [[-5.2,3.7],[4.7,2.5],[-5.25,-3.3],[4.6,-.3]]){
  box(x,0,z,.1,1.85,.11,'#65576c');box(x,1.76,z,.29,.34,.29,'#f9c97d');roof(x,2.10,z,.35,.35,.13,'#72586c');
@@ -142,6 +151,7 @@ function resize(){
 }
 addEventListener('resize',resize);resize();
 function render(now){
+ ticketHit=null;
  if(!ctx||!W||!H)return;
  const sky=ctx.createLinearGradient(0,0,0,H);sky.addColorStop(0,'#446f91');sky.addColorStop(.68,'#e6bbb1');sky.addColorStop(1,'#9aadc0');ctx.fillStyle=sky;ctx.fillRect(0,0,W,H);
  const wideTarget=v(P.x,.25,P.z-.78),wideOffset=v(3.15,4.45,7.45);
@@ -160,7 +170,7 @@ function render(now){
  const tr=a=>{const p=sub(a,cam);return [dot(p,r),dot(p,u),dot(p,f)]};
  const project=a=>[W*.5+lens*a[0]/a[2],H*.46-lens*a[1]/a[2]];
  const nearClip=(source)=>{const dst=[];for(let i=0;i<source.length;i++){const a=source[i],b=source[(i+1)%source.length];if(a[2]>.20)dst.push(a);if((a[2]>.20)!==(b[2]>.20)){const s=(.20-a[2])/(b[2]-a[2]);dst.push(add(a,mul(sub(b,a),s)));}}return dst;};
- const all=fixed.slice();mesh=all;person(Y.x,Y.z,'yui',1,0);person(P.x,P.z,'hero',P.face,moving);mesh=fixed;
+ const all=fixed.slice();mesh=all;person(Y.x,Y.z,'yui',1,0);person(P.x,P.z,'hero',P.face,moving);if(ticketAvailable()&&!shelfBlocks(cam,ticket)){box(ticket[0],ticket[1]-.06,ticket[2],.24,.12,.025,'#f9db84');}mesh=fixed;
  const polygons=[];
  for(const a of all){const q=nearClip(a.points.map(tr));if(q.length<3)continue;const xy=q.map(project);
   if(xy.every(p=>p[0]<0)||xy.every(p=>p[0]>W)||xy.every(p=>p[1]<0)||xy.every(p=>p[1]>H))continue;
@@ -168,6 +178,19 @@ function render(now){
  polygons.sort((a,b)=>b[0]-a[0]);
  for(const [,q,color,alpha] of polygons){ctx.beginPath();ctx.moveTo(...q[0]);for(const v of q.slice(1))ctx.lineTo(...v);ctx.closePath();ctx.fillStyle=color;ctx.globalAlpha=alpha;ctx.fill();}
  ctx.globalAlpha=1;
+ if(ticketAvailable()&&!shelfBlocks(cam,ticket)){
+  const point=tr(ticket);
+  if(point[2]>.2){
+   const [x,y]=project(point);
+   if(x>=22&&x<=W-22&&y>=22&&y<=H-22){
+    ticketHit=[x,y];
+    ctx.fillStyle='#fff2ae';
+    ctx.fillRect(x-5,y-3,10,6);
+    ctx.fillStyle='#a8794b';
+    ctx.fillRect(x-2,y-2,1,4);
+   }
+  }
+ }
  if(state==='play'){
   for(const [name,x,y,z,color] of [['灯りの駅',-2.8,2.40,-.10,'#3c2946'],['1番のりば',5.4,1.16,-1.35,'#263f59']]){
    const anchor=tr([x,y,z]);if(anchor[2]<.2)continue;
@@ -184,6 +207,34 @@ function render(now){
  const [x,y]=project(label);ctx.font='bold 13px system-ui';ctx.textAlign='center';ctx.fillStyle='#283449';ctx.fillRect(x-20,y-15,40,19);ctx.fillStyle='#fff0cc';ctx.fillText('ユイ',x,y);}
 }
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x)),dist=q=>Math.hypot(P.x-q.x,P.z-q.z);
+function shelfBlocks(from,to){
+ const [x,z,w,d]=shelf;
+ let lo=0,hi=1;
+ const bounds=[[x-w/2,x+w/2],[0,1.36],[z-d/2,z+d/2]];
+ for(let i=0;i<3;i++){
+  const delta=to[i]-from[i],[a,b]=bounds[i];
+  if(Math.abs(delta)<.0001){if(from[i]<a||from[i]>b)return false;continue;}
+  const t1=(a-from[i])/delta,t2=(b-from[i])/delta;
+  lo=Math.max(lo,Math.min(t1,t2));hi=Math.min(hi,Math.max(t1,t2));
+  if(lo>hi)return false;
+ }
+ return true;
+}
+function ticketAvailable(){
+ return state==='play'&&!ticketFound&&stationInside&&P.z<shelf[1]-shelf[3]/2-.04&&
+  Math.hypot(P.x-ticket[0],P.z-ticket[2])<=1.15&&!shelfBlocks([P.x,1.05,P.z],ticket);
+}
+canvas.onclick=e=>{
+ if(!ticketHit||!ticketAvailable())return;
+ const rect=canvas.getBoundingClientRect();
+ if(rect.width<=0||rect.height<=0)return;
+ const x=(e.clientX-rect.left)*W/rect.width,y=(e.clientY-rect.top)*H/rect.height;
+ if(!Number.isFinite(x)||!Number.isFinite(y)||Math.hypot(x-ticketHit[0],y-ticketHit[1])>22)return;
+ ticketFound=true;ticketHit=null;
+ let saved=false;
+ try{globalThis.localStorage?.setItem(ticketKey,'1');saved=globalThis.localStorage?.getItem(ticketKey)==='1';}catch{/* Report unavailable storage below. */}
+ panel({label:'荷棚の裏',title:'雨粒の切符',copy:'金色の雨粒と、小さな窓の模様がある。ユイに見せてみよう。'+(saved?'':' この端末では取得を保存できませんでした。')});
+};
 const pressed=new Set();let drag=null,axis=[0,0];
 function setAxis(e){const b=pad.getBoundingClientRect(),dx=e.clientX-b.left-b.width/2,dy=e.clientY-b.top-b.height/2,n=Math.max(Math.hypot(dx,dy),b.width*.29);axis=[dx/n,dy/n];nub.style.setProperty('--jx',axis[0]*b.width*.24+'px');nub.style.setProperty('--jy',axis[1]*b.height*.24+'px');}
 function clear(){moving=0;drag=null;axis=[0,0];pressed.clear();nub.style.setProperty('--jx','0px');nub.style.setProperty('--jy','0px');}
@@ -248,12 +299,13 @@ function interact(){
  if(at==='yui'){
  if(step===0){step=1;talk('来てくれたんだ。ねえ、窓の向こうにひとつだけ乾いた席がある。あれ、誰の席だと思う？','worried');}
  else if(step===2){step=3;talk('誰の名前も書いてないね。じゃあ、次にここへ来た人のために、空けておこう。','happy');}
+ else if(ticketFound)talk('窓の模様、覚えてる。雨がやむまで、お客さんに貸していた席の印だよ。','happy');
  else talk('黄色い窓のそばで待ってるね。空いたベンチは、あっち。');
  }else if(at==='bench'&&step===1){
  step=2;panel({label:'旧ホームのベンチ',title:'濡れていない席',copy:'座布団の下の券は、まだ誰の名前も書かれていない。ユイに話してみよう。'});
  }
 }
-function menu(){panel({label:'試遊メニュー',title:'持ちもの・装備',copy:(step>=2?'持ちもの：名前のない切符。':'持ちもの：なし。')+' 装備：旅のコート。 本編のセーブとは別です。',primary:'駅へ戻る',secondary:'試遊を終了',back:()=>panel({label:'確認',title:'タイトルへ戻りますか？',copy:'この試遊の進行だけリセットします。本編のセーブには触れません。',primary:'タイトルへ戻る',secondary:'続ける',confirm:title,back:close})});}
+function menu(){panel({label:'試遊メニュー',title:'持ちもの・装備',copy:(step>=2?'持ちもの：名前のない切符。':(ticketFound?'持ちもの：':'持ちもの：なし。'))+(ticketFound?(step>=2?' 雨粒の切符。':'雨粒の切符。'):'')+' 装備：旅のコート。 本編のセーブとは別です。',primary:'駅へ戻る',secondary:'試遊を終了',back:()=>panel({label:'確認',title:'タイトルへ戻りますか？',copy:'この試遊の進行だけリセットします。本編のセーブには触れません。',primary:'タイトルへ戻る',secondary:'続ける',confirm:title,back:close})});}
 function title(){state='title';stationInside=false;stationBlend=0;clear();step=0;P.x=0;P.z=5;P.face=0;el('modal').hidden=true;el('start').hidden=false;hud();el('begin').focus();}
 el('begin').onclick=()=>{state='play';el('start').hidden=true;hud();el('pad').focus({preventScroll:true});};
 el('act').onclick=interact;el('menu').onclick=menu;
