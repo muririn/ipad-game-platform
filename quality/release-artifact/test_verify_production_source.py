@@ -2,6 +2,7 @@ from copy import deepcopy
 import unittest
 
 from verify_production_source import REPO_ID, REQUIRED_STEPS, VERIFY_ID, VERIFY_PATH, verify
+from verify_production_source import source_summary
 
 
 class SourceCheckTests(unittest.TestCase):
@@ -103,6 +104,15 @@ class SourceCheckTests(unittest.TestCase):
                 self.job["steps"] = candidate
                 with self.assertRaises(ValueError):
                     verify(self.event, self.data.__getitem__)
+
+    def test_success_summary_does_not_claim_candidate_or_deployment(self):
+        sha, run_id, attempt = verify(self.event, self.data.__getitem__)
+        self.assertEqual(source_summary(sha, run_id, attempt).splitlines(), [
+            "### Production release evidence (source checks only)",
+            f"- Source: verified ({sha}, Verify run {run_id}, attempt {attempt}).",
+            "- Private deployment candidate: not evaluated in this workflow.",
+            "- AWS deployment: not evaluated in this workflow.",
+        ])
 
 if __name__ == "__main__":
     unittest.main()
