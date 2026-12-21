@@ -25,6 +25,7 @@ export function decideVerifyCompletion(input) {
     return hold('RUN_NOT_CURRENT_SUCCESS');
   if (!pos(pr?.number) || pr.state !== 'open' || pr.draft !== false || pr.merged !== false ||
     pr.mergeable !== true || pr.mergeable_state !== 'clean' || pr.user?.id !== ownerId ||
+    pr.user.type !== 'User' || pr.author_association !== 'OWNER' ||
     !own(pr.base?.repo) || !own(pr.head?.repo) || pr.base.ref !== 'main' ||
     typeof pr.head.ref !== 'string' || !pr.head.ref || pr.head.ref === 'main') return hold('PR_NOT_ELIGIBLE');
   if (!sha(main) || !sha(pr.head.sha) || !sha(pr.merge_commit_sha) ||
