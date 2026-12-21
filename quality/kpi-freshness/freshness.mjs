@@ -18,6 +18,10 @@ export function dailyCoverage(measuredSlotSeconds){
 export function reduceFreshness(previous,event){
  if(!previous||!ms(event?.at)||!['fetched','fetch_failed','tick'].includes(event.type)||
     (previous.at!==null&&event.at<previous.at))return {state:previous,accepted:false,display:{state:'unknown',reason:'invalid_clock_or_event'}};
+ if(!['none','complete','incomplete','failed'].includes(previous.latestFetch)||
+    (previous.latestFetch==='incomplete'&&previous.lastSuccessfulFetchAt===null)||
+    (previous.latestFetch==='none'&&previous.lastSuccessfulFetchAt!==null))
+  return {state:previous,accepted:false,display:{state:'unknown',reason:'invalid_persisted_observation'}};
  const prior=previous.lastObservation;
  if((prior===null&&previous.latestFetch==='complete')||
     (prior!==null&&(!ms(prior?.at)||!ms(previous.at)||!ms(previous.lastSuccessfulFetchAt)||
