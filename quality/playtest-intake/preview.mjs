@@ -7,7 +7,7 @@ const maxBytes = 64 * 1024;
 const keys = ['observations','openIssues','dispositions'];
 
 try {
-  if (process.argv.length !== 2) throw new TypeError('unexpected arguments');
+  if (process.argv.length !== 4 || process.argv[2] !== '--app') throw new TypeError('unexpected arguments');
   const chunks = [];
   let size = 0;
   for await (const chunk of process.stdin) {
@@ -21,7 +21,7 @@ try {
     throw new TypeError('invalid input');
   }
   const {observations,openIssues,dispositions} = input;
-  const preview = collectPlaytestCandidates(observations,openIssues,dispositions);
+  const preview = collectPlaytestCandidates(process.argv[3],observations,openIssues,dispositions);
   process.stdout.write(JSON.stringify(preview)+'\n');
 } catch {
   process.stderr.write('Invalid approved playtest JSON.\n');
