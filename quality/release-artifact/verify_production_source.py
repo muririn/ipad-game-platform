@@ -44,7 +44,12 @@ def verify(event, get):
         )
 
     def current():
-        return get("/git/ref/heads/main")["object"]["sha"] == sha
+        ref = get("/git/ref/heads/main")
+        if not isinstance(ref, dict) or ref.get("ref") != "refs/heads/main":
+            return False
+        target = ref.get("object")
+        return (isinstance(target, dict) and target.get("type") == "commit"
+                and target.get("sha") == sha)
 
     require(event["action"] == "completed" and event["repository"]["id"] == REPO_ID)
     require(matching(trigger) and get("")["id"] == REPO_ID and current())
