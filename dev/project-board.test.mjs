@@ -15,18 +15,22 @@ const pr = (set = {}) => ({
 });
 const merged = pr({state: 'closed', merged_at: '2026-01-01T01:00:00Z'});
 const sortOptions = ['Todo', 'In Progress', 'In Review', 'Done'].map((name, i) => ({name, id: String(i)}));
-const fixture = ({pulls = [], branch = true, status = 'Todo', account = 'muririn', options = sortOptions, archived = false} = {}) => {
+const fixture = ({pulls = [], branch = true, status = 'Todo', account = 'muririn', options = sortOptions, archived = false, staleReadback = false} = {}) => {
+  let current = status;
   const reads = vi.fn(async path => {
     if (path === '/issues/117') return {number: 117, node_id: 'issue-id', repository_url: 'https://api.github.com/repos/muririn/ipad-game-platform'};
     if (path.startsWith('/pulls?state=all&base=main&head=muririn%3Aissue-117&per_page=100')) return pulls;
     if (path === '/git/ref/heads/issue-117') return branch ? {ref: 'refs/heads/issue-117'} : null;
     throw new Error('Unexpected endpoint');
   });
-  const calls = vi.fn(async query => {
+  const calls = vi.fn(async (query, variables) => {
     if (query.startsWith('query Board')) return {viewer: {login: account}, user: {projectV2: {id: 'board', number: 1, field: {id: 'field', options}}}};
     if (query.startsWith('mutation Add')) return {addProjectV2ItemById: {item: {id: 'card'}}};
-    if (query.startsWith('query Item')) return {node: {id: 'card', isArchived: archived, project: {id: 'board'}, content: {id: 'issue-id'}, fieldValueByName: {name: status}}};
-    if (query.startsWith('mutation SetStatus')) return {updateProjectV2ItemFieldValue: {projectV2Item: {id: 'card'}}};
+    if (query.startsWith('query Item')) return {node: {id: 'card', isArchived: archived, project: {id: 'board'}, content: {id: 'issue-id'}, fieldValueByName: {name: current}}};
+    if (query.startsWith('mutation SetStatus')) {
+      if (!staleReadback) current = options.find(o => o.id === variables.option)?.name;
+      return {updateProjectV2ItemFieldValue: {projectV2Item: {id: 'card'}}};
+    }
     throw new Error('Unexpected operation');
   });
   return {calls, reads, run: (dryRun = false) => synchronize({n: 117, read: reads, graphql: calls, dryRun})};
@@ -116,6 +120,15 @@ describe('project board lifecycle', () => {
     const opened = fixture({branch: false, status: null});
     expect(await opened.run()).toEqual({desired: 'Todo', changed: true});
     expect(opened.calls.mock.calls[3][1].option).toBe('0');
+  });
+
+  it('requires the observed status after review, merge, and initial Todo writes', async () => {
+    for (const facts of [{pulls: [pr()]}, {pulls: [merged], branch: false}, {status: null, branch: false}]) {
+      const f = fixture({...facts, staleReadback: true});
+      await expect(f.run()).rejects.toThrow('Project status readback failed');
+      expect(f.calls.mock.calls.filter(([query]) => query.startsWith('query Item'))).toHaveLength(2);
+      expect(f.calls.mock.calls.filter(([query]) => query.startsWith('mutation SetStatus'))).toHaveLength(1);
+    }
   });
 
   it('does not mutate on dry run, account mismatch, or absent status configuration', async () => {
