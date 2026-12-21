@@ -33,3 +33,18 @@ test('unknown data, malformed bytes, oversize and unneeded arguments fail withou
     assert.deepEqual([result.status,result.stdout,result.stderr],[2,'','Invalid approved playtest JSON.\n']);
   }
 });
+
+test('mixed-device replay links a single existing issue and retains both failed observations',()=>{
+  const physical={...observation,device:'physical-ipad-safari'};
+  const data={observations:[observation,physical,physical,observation],openIssues:[{symptom,issueNumber:27}],dispositions};
+  const a=run(JSON.stringify(data)), b=run(JSON.stringify({...data,observations:[...data.observations].reverse()}));
+  assert.deepEqual([a.status,a.stderr,b.status,b.stderr],[0,'',0,'']);
+  assert.equal(a.stdout,b.stdout);
+  const [linked,...others]=JSON.parse(a.stdout);
+  assert.deepEqual(others,[]);
+  assert.deepEqual([linked.action,linked.issueNumber],['link-existing',27]);
+  assert.deepEqual(linked.evidence,[
+    {device,revision,outcomes:['failed']},
+    {device:physical.device,revision,outcomes:['failed']},
+  ]);
+});
