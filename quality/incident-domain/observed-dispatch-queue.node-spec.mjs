@@ -6,7 +6,7 @@ import {makeObservedDispatchQueue} from './observed-dispatch-queue.mjs';
 const destination={repositoryId:1,appId:2,botUserId:3};
 const inject=raw=>raw.lambda(randomUUID(),'{"code":"NETWORK_TIMEOUT","severity":"warning"}');
 const bind=(q,claim)=>q.reconcile(claim,{complete:true,matches:[{managed:true,number:17,correlation:claim.payload.correlationId}]});
-const snapshot=body=>({destination,exhausted:true,pages:[[{repositoryId:1,appId:2,authorId:3,pullRequest:false,issueNumber:17,body}]]});
+const snapshot=body=>({destination:{...destination,private:true,visibility:'private'},exhausted:true,pages:[[{repositoryId:1,appId:2,authorId:3,pullRequest:false,issueNumber:17,body}]]});
 test('exact main durable queue refuses a linked old issue body, then acknowledges only the exact independently read generation',async()=>{
  let now=50000,body='';
  const raw=new DurableIncidentQueue(':memory:',()=>now);

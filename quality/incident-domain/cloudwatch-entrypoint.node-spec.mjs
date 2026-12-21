@@ -381,7 +381,7 @@ test('created Issue survives failed durable acknowledgement across a restarted i
  const expected={repositoryId:1499292716,appId:999,botUserId:1000};
  let posts=0,body;
  const dispatch=queue=>dispatchPrivateIssue({queue,expected,token:'ghs_SyntheticTestOnly',signal:{aborted:false},
-  lookup:async()=>({destination:expected,exhausted:true,pages:[body?[{
+  lookup:async()=>({destination:{...expected,private:true,visibility:'private'},exhausted:true,pages:[body?[{
    repositoryId:expected.repositoryId,appId:expected.appId,authorId:expected.botUserId,
    pullRequest:false,issueNumber:8,body,
   }]:[]]}),
