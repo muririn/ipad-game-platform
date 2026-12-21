@@ -3,6 +3,7 @@ const asset = /^assets\/index-[A-Za-z0-9_-]{8}\.(?:css|js)$/;
 const sha = /^[a-f0-9]{64}$/;
 const revision = /^[a-f0-9]{40}$/;
 const token = value => typeof value === 'string' && /^[!-~]{1,256}$/.test(value);
+const versionId = value => token(value) && value !== 'null';
 const must = (value, message) => { if (!value) throw new Error(message); };
 
 function manifestMap(manifest) {
@@ -32,7 +33,7 @@ function metadata(key) {
 
 function matches(observation, entry) {
   const headers = metadata(entry.path);
-  return observation && token(observation.version) && observation.sha256 === entry.sha256 &&
+  return observation && versionId(observation.version) && observation.sha256 === entry.sha256 &&
     observation.bytes === entry.bytes && observation.contentType === headers.contentType &&
     observation.cacheControl === headers.cacheControl;
 }
@@ -41,7 +42,7 @@ function snapshot(rows, before, after) {
   must(Array.isArray(rows), 'Missing scoped snapshot');
   const observed = new Map();
   for (const row of rows) {
-    must(row && (before.has(row.key) || after.has(row.key)) && !observed.has(row.key) && token(row.version),
+    must(row && (before.has(row.key) || after.has(row.key)) && !observed.has(row.key) && versionId(row.version),
       'Invalid or unscoped observation');
     observed.set(row.key, row);
   }
@@ -88,7 +89,7 @@ export function planRollback({previous,next,beforePublish,current,receipts,evide
   const applied = new Map();
   for (const [i,receipt] of receipts.entries()) {
     const step = plan.steps[i];
-    must(receipt?.key === step.key && receipt.fence === fence && token(receipt.version) &&
+    must(receipt?.key === step.key && receipt.fence === fence && versionId(receipt.version) &&
       receipt.version !== step.expect.version && receipt.sha256 === step.sha256, 'Unreconciled rollout receipt');
     applied.set(step.key,receipt);
   }
@@ -121,7 +122,7 @@ export function verifyRollbackReadback({postRestore, restoreReceipts, ...input})
   const versions = new Map();
   for (const [i,step] of plan.steps.entries()) {
     const receipt = restoreReceipts[i];
-    must(receipt?.key === step.key && receipt.fence === fence && token(receipt.version) &&
+    must(receipt?.key === step.key && receipt.fence === fence && versionId(receipt.version) &&
       receipt.version !== initial.get(step.key).version && receipt.version !== step.expect.version &&
       receipt.sha256 === step.sha256, 'Unreconciled restore receipt');
     versions.set(step.key,receipt.version);
