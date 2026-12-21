@@ -1,7 +1,7 @@
 from copy import deepcopy
 import unittest
 
-from verify_production_source import REPO_ID, VERIFY_ID, VERIFY_PATH, verify
+from verify_production_source import REPO_ID, REQUIRED_STEPS, VERIFY_ID, VERIFY_PATH, verify
 
 
 class SourceCheckTests(unittest.TestCase):
@@ -14,7 +14,9 @@ class SourceCheckTests(unittest.TestCase):
                    status="completed", conclusion="success")
         self.event = dict(action="completed", repository=identity, workflow_run=deepcopy(run))
         self.job = dict(name="Local checks", run_id=151, head_sha=self.sha,
-                        status="completed", conclusion="success")
+                        run_attempt=2, status="completed", conclusion="success",
+                        steps=[dict(name=n, status="completed", conclusion="success")
+                               for n in REQUIRED_STEPS])
         self.data = {
             "": identity,
             "/actions/runs/151": run,
@@ -63,6 +65,29 @@ class SourceCheckTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 verify(self.event, self.data.__getitem__)
 
+
+    def test_rejects_inconsistent_job_attempt(self):
+        for attempt in (1, True, "2"):
+            with self.subTest(attempt=attempt):
+                self.job["run_attempt"] = attempt
+                with self.assertRaises(ValueError):
+                    verify(self.event, self.data.__getitem__)
+        del self.job["run_attempt"]
+        self.test_accepts_exact_run()
+        self.job["run_attempt"] = None
+        self.test_accepts_exact_run()
+
+    def test_rejects_missing_unfinished_or_duplicated_required_steps(self):
+        steps = self.job["steps"]
+        cases = [None, steps[1:], steps + [steps[0]],
+                 [None] + steps,
+                 [{**steps[0], "conclusion": "skipped"}] + steps[1:],
+                 [{**steps[0], "status": "in_progress"}] + steps[1:]]
+        for candidate in cases:
+            with self.subTest(candidate=candidate):
+                self.job["steps"] = candidate
+                with self.assertRaises(ValueError):
+                    verify(self.event, self.data.__getitem__)
 
 if __name__ == "__main__":
     unittest.main()
