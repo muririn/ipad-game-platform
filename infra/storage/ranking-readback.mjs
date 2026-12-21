@@ -26,8 +26,9 @@ export function rankingReadback(snapshot, expectedTable, versionedTemplate) {
       (Object.hasOwn(index,'Backfilling') && index.Backfilling !== false)) return hold('INDEX_NOT_ACTIVE');
   const projection = (p) => !Array.isArray(p?.NonKeyAttributes) ? null :
     {ProjectionType:p.ProjectionType,NonKeyAttributes:[...p.NonKeyAttributes].sort()};
+  const publicProjection={ProjectionType:'INCLUDE',NonKeyAttributes:['displayName','publicScore']};
   if (!isDeepStrictEqual(index.KeySchema,definition.KeySchema) ||
-      !projection(definition.Projection) || !isDeepStrictEqual(projection(index.Projection),projection(definition.Projection)))
+      !isDeepStrictEqual(projection(definition.Projection),publicProjection) || !isDeepStrictEqual(projection(index.Projection),publicProjection))
     return hold('INDEX_SHAPE');
   if (!definition.OnDemandThroughput || !isDeepStrictEqual(index.OnDemandThroughput,definition.OnDemandThroughput))
     return hold('INDEX_CEILINGS');
