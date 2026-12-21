@@ -178,10 +178,13 @@ describe('branch creation reconciliation', () => {
     assert.equal(f.writes, 0);
   });
 
-  it('does not expand workflow_run or merged PR matching to suffix branches', () => {
+  it('uses the validated full suffix branch for the #348 merge and review', () => {
     const run = {workflow_id: 456588732, event: 'pull_request', head_repository: repository, head_branch: slug};
-    assert.equal(classify('workflow_run', {repository, action: 'completed', workflow_run: run}), undefined);
-    assert.equal(statusFromFacts(117, [pr({head: {repo: repository, ref: slug}, state: 'closed', merged_at: 'x'})], false), 'Todo');
+    assert.equal(classify('workflow_run', {repository, action: 'completed', workflow_run: run}), 117);
+    const suffixMerge = pr({head: {repo: repository, ref: slug}, state: 'closed', merged_at: '2026-12-19T17:39:21Z'});
+    assert.equal(statusFromFacts(117, [suffixMerge], false), 'Todo');
+    assert.equal(statusFromFacts(117, [suffixMerge], false, slug), 'Done');
+    assert.throws(() => statusFromFacts(118, [suffixMerge], false, slug), /Incomplete repository facts/);
   });
 });
 
@@ -217,4 +220,21 @@ it('binds branch validation to CLI sync and reports missing Projects access as n
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }
+});
+
+it('routes the production #348 push using the exact GitHub-associated PR branch', async () => {
+  const after = '14e669cfffdf6122728cc6d316a5c61aa5dd7f1d';
+  const branch = 'issue-117-cli-board-receipt';
+  const push = {repository, ref: 'refs/heads/main', after, deleted: false};
+  const associated = pr({number: 348, head: {repo: repository, ref: branch}, state: 'closed',
+    merge_commit_sha: after, merged_at: '2026-12-19T17:39:21Z'});
+  let routed;
+  assert.equal(await routeEvent('push', push, false, async path => {
+    assert.equal(path, `/commits/${after}/pulls?per_page=100`);
+    return [associated];
+  }, value => { routed = value; }), 117);
+  assert.equal(routed, branch);
+  assert.equal(statusFromFacts(117, [associated], false, routed), 'Done');
+  const fork = {...associated, head: {...associated.head, repo: {...repository, id: 42}}};
+  assert.equal(await routeEvent('push', push, false, async () => [fork]), undefined);
 });

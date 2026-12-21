@@ -36,7 +36,7 @@ export function classify(event, payload, dispatchOnMain = false) {
   } else if (event === 'workflow_run' && ['requested', 'completed'].includes(payload.action)) {
     const run = payload.workflow_run;
     if (run?.workflow_id === verifyWorkflowId && run.event === 'pull_request' && sameRepo(run.head_repository)) {
-      n = branchNumber(run.head_branch);
+      n = createBranchNumber(run.head_branch);
     }
   } else if (event === 'workflow_dispatch' && dispatchOnMain) {
     n = issueNumber(payload.inputs?.issue_number);
@@ -45,7 +45,7 @@ export function classify(event, payload, dispatchOnMain = false) {
 }
 
 // Protected main push: resolve associations through GitHub, not commit messages.
-export async function routeEvent(event, payload, dispatchOnMain, read) {
+export async function routeEvent(event, payload, dispatchOnMain, read, recordBranch = () => {}) {
   if (event !== 'push') return classify(event, payload, dispatchOnMain);
   if (!sameRepo(payload?.repository) || payload.ref !== 'refs/heads/main' ||
       payload.deleted || typeof payload.after !== 'string' || !/^[a-f0-9]{40}$/.test(payload.after) ||
@@ -54,15 +54,19 @@ export async function routeEvent(event, payload, dispatchOnMain, read) {
   if (!Array.isArray(pulls) || pulls.length >= 100) throw new Error('Incomplete merge association data');
   const matches = pulls.filter(pr => pr.merge_commit_sha === payload.after &&
     pr.state === 'closed' && Boolean(pr.merged_at) && matchingPull(pr, pr.head?.ref) &&
-    validNumber(branchNumber(pr.head.ref)));
-  if (matches.length === 1) return branchNumber(matches[0].head.ref);
+    validNumber(createBranchNumber(pr.head.ref)));
+  if (matches.length === 1) {
+    const branch = matches[0].head.ref;
+    recordBranch(branch);
+    return createBranchNumber(branch);
+  }
 }
 
-export function statusFromFacts(n, pulls, branchExists) {
-  if (!validNumber(n) || !Array.isArray(pulls) || pulls.length >= 100 || typeof branchExists !== 'boolean') {
+export function statusFromFacts(n, pulls, branchExists, branch = `issue-${n}`) {
+  if (!validNumber(n) || createBranchNumber(branch) !== n || !Array.isArray(pulls) || pulls.length >= 100 || typeof branchExists !== 'boolean') {
     throw new Error('Incomplete repository facts');
   }
-  const relevant = pulls.filter(pr => matchingPull(pr, `issue-${n}`));
+  const relevant = pulls.filter(pr => matchingPull(pr, branch));
   if (relevant.some(pr => pr.state === 'closed' && typeof pr.merged_at === 'string' && pr.merged_at.length > 0)) return 'Done';
   if (relevant.some(pr => pr.state === 'open')) return 'In Review';
   return branchExists ? 'In Progress' : 'Todo';
@@ -79,7 +83,7 @@ export function transition(current, desired) {
 
 function nonEmpty(v) { return typeof v === 'string' && v.length > 0; }
 
-export async function synchronize({n, read, graphql, dryRun, createdBranch, openedIssue = false}) {
+export async function synchronize({n, read, graphql, dryRun, createdBranch, openedIssue = false, routedBranch}) {
   if (!validNumber(n)) throw new Error('Invalid issue');
   const issue = await read(`/issues/${n}`);
   if (issue?.number !== n || issue.pull_request || issue.repository_url !== `${api}/repos/${repo}` || !nonEmpty(issue.node_id)) {
@@ -97,11 +101,14 @@ export async function synchronize({n, read, graphql, dryRun, createdBranch, open
     if (pulls.some(pr => pr.state === 'open' && matchingPull(pr, createdBranch))) return {desired: null, changed: false};
     desired = 'In Progress';
   } else {
-    const branch = `issue-${n}`;
+    const branch = routedBranch ?? `issue-${n}`;
+    if (createBranchNumber(branch) !== n) throw new Error('Unexpected routed branch scope');
     const pulls = await read(`/pulls?state=all&base=main&head=${encodeURIComponent(`${owner}:${branch}`)}&per_page=100`);
     const ref = await read(`/git/ref/heads/${branch}`, true);
     if (ref !== null && ref?.ref !== `refs/heads/${branch}`) throw new Error('Unexpected branch response');
-    desired = statusFromFacts(n, pulls, ref !== null);
+    desired = statusFromFacts(n, pulls, ref !== null, branch);
+    // A stale event for a deleted/closed branch cannot downgrade parallel work.
+    if (routedBranch && desired === 'Todo') return {desired: null, changed: false};;
   }
 
   const cfg = await graphql(`query Board($owner: String!, $number: Int!) {
@@ -182,7 +189,10 @@ async function main() {
     if (!response.ok || /rel="next"/.test(response.headers.get('link') ?? '')) throw new Error('Repository read incomplete');
     return response.json();
   };
-  const n = await routeEvent(env.GITHUB_EVENT_NAME, payload, env.GITHUB_REF === 'refs/heads/main', read);
+  let routedBranch;
+  const n = await routeEvent(env.GITHUB_EVENT_NAME, payload, env.GITHUB_REF === 'refs/heads/main', read,
+    branch => { routedBranch = branch; });
+  if (n && env.GITHUB_EVENT_NAME === 'workflow_run') routedBranch = payload.workflow_run.head_branch;
   if (process.argv[2] === 'classify') {
     appendFileSync(env.GITHUB_OUTPUT, `issue=${n ?? ''}\n`);
     return;
@@ -204,7 +214,7 @@ async function main() {
   const dryRun = env.GITHUB_EVENT_NAME === 'workflow_dispatch' && String(payload.inputs?.dry_run) !== 'false';
   const createdBranch = env.GITHUB_EVENT_NAME === 'create' ? payload.ref : undefined;
   const openedIssue = env.GITHUB_EVENT_NAME === 'issues' && payload.action === 'opened';
-  const result = await synchronize({n, read, graphql, dryRun, createdBranch, openedIssue});
+  const result = await synchronize({n, read, graphql, dryRun, createdBranch, openedIssue, routedBranch});
   process.stdout.write(`#${n}: ${result.desired} (${dryRun ? 'dry run' : result.changed ? 'updated' : 'unchanged'})\n`);
 }
 
