@@ -8,5 +8,6 @@
   "stitch": "prototypes/story-rpg/stitch-3d/webgl_smoke.py",
   "snow_greenhouse": "prototypes/snow-greenhouse-3d/webgl_smoke.py",
   "repair_cart": "prototypes/story-rpg/repair-cart-3d/webgl_smoke.py",
-  "rain_shelter": "prototypes/rail-rain-shelter-3d/webgl_smoke.py"
+  "rain_shelter": "prototypes/rail-rain-shelter-3d/webgl_smoke.py",
+  "speaking_pipe": "prototypes/story-rpg/speaking-pipe-3d/webgl_smoke.py"
 }
