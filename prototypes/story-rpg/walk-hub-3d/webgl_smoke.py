@@ -1,0 +1,125 @@
+"""Real host/child navigation isolated by three ephemeral loopback origins."""
+from pathlib import Path
+import os
+import shutil
+import sys
+from urllib.error import HTTPError
+ROOT=Path(__file__).resolve().parent
+sys.path.insert(0,str(ROOT.parents[2]/'quality'/'browser-smoke'))
+from chromedriver_fixture import Browser,HTTP,version_line,next_port,rect,eventually
+from serve import servers
+ELEMENT='element-6066-11e4-a52e-4f735466cecf'
+SENTINEL='walk-hub-private-synthetic-marker'
+WAREHOUSE='ipad-game.station3d.warehouse-247.v1'
+def install(b):
+    b.js('''const p=WebGLRenderingContext.prototype,draw=p.drawArrays;window.hubDraws=0;window.hubColors=0;window.hubTouches=0;
+      Object.defineProperty(p,'drawArrays',{value:function(...args){const r=draw.apply(this,args);++window.hubDraws;
+       if(window.hubDraws===1||window.hubDraws===2||window.hubColors<4){const w=this.drawingBufferWidth,h=this.drawingBufferHeight,colors=new Set();if(w>0&&h>0&&w*h<=4000000){const pixels=new Uint8Array(w*h*4);this.readPixels(0,0,w,h,this.RGBA,this.UNSIGNED_BYTE,pixels);for(let i=0;i<pixels.length;i+=4)colors.add((pixels[i]<<16)|(pixels[i+1]<<8)|pixels[i+2]);}window.hubColors=colors.size;}return r;}});
+      document.addEventListener('pointerdown',e=>{if(e.isTrusted&&e.pointerType==='touch')++window.hubTouches;},true);''')
+def rendered(b):
+    return b.js('''const c=document.querySelector('canvas');const gl=c&&c.getContext('webgl');return window.hubDraws>0&&window.hubColors>=4&&gl&&!gl.isContextLost()&&gl.getError()===gl.NO_ERROR;''')
+def to_child(b):
+    e=b.api('/element',{'using':'css selector','value':'#sceneFrame'})
+    b.api('/frame',{'id':{ELEMENT:e[ELEMENT]}})
+def to_host(b):
+    b.api('/frame',{'id':None})
+def tap(b,target):
+    x,y,w,h=rect(b,target);b.touch(x+w/2,y+h/2)
+def tap_child(b,target):
+    rect(b,'#sceneFrame')
+    to_child(b)
+    try:x,y,w,h=rect(b,target)
+    finally:to_host(b)
+    fx,fy,ix,iy=b.js('''const f=document.querySelector('#sceneFrame'),r=f.getBoundingClientRect();return [r.left,r.top,f.clientLeft,f.clientTop];''')
+    b.touch(fx+ix+x+w/2,fy+iy+y+h/2)
+def walk(b,s,n):
+    for _ in range(n):tap(b,f'[data-step="{s}"]')
+def frame_ready(b,selector):
+    to_child(b)
+    try:eventually(lambda:b.js('return !!document.querySelector(arguments[0])',selector))
+    finally:to_host(b)
+def isolated(b,key,url):
+    proof=b.js('''const f=document.querySelector('#sceneFrame');let denied=false;try{void f.contentWindow.location.href;}catch(e){denied=e.name==='SecurityError';}return {count:document.querySelectorAll('iframe').length,src:f.src,sandbox:f.getAttribute('sandbox'),denied,document:f.contentDocument===null,title:f.title};''')
+    assert proof['count']==1 and proof['src']==url and proof['sandbox']=='allow-scripts allow-same-origin' and proof['denied'] and proof['document'],proof
+    assert proof['title']==('待合室' if key=='clock' else '荷物倉庫')
+def back(b,where):
+    tap(b,'#back')
+    eventually(lambda:b.js('return document.querySelectorAll("iframe").length===0&&!document.querySelector("#hub").hidden&&document.activeElement.id==="where"'))
+    assert where in b.js('return document.querySelector("#where").textContent')
+def browser_case(b,endpoint,urls,width,height,missing=False):
+    b.cdp('Emulation.setDeviceMetricsOverride',width=width,height=height,deviceScaleFactor=1,mobile=True)
+    b.cdp('Emulation.setTouchEmulationEnabled',enabled=True)
+    b.api('/url',{'url':endpoint})
+    eventually(lambda:b.js('return !!document.querySelector("#view").getContext("webgl") && !document.querySelector("#clock").disabled'))
+    b.js('localStorage.setItem(arguments[0],"host-only")',SENTINEL)
+    install(b)
+    tap(b,'#clock');assert b.js('return document.querySelectorAll("iframe").length')==0
+    walk(b,'-1,0',3);walk(b,'0,-1',3);eventually(lambda:rendered(b))
+    tap(b,'#clock')
+    eventually(lambda:b.js('return !!document.querySelector("#sceneFrame")'))
+    if missing:
+        to_child(b)
+        try:
+            eventually(lambda:b.js('return document.body.textContent.includes("404")'))
+        finally:to_host(b)
+        back(b,'待合室')
+    else:
+        frame_ready(b,'#paper');isolated(b,'clock',urls['clock'])
+        to_child(b)
+        try:
+            assert b.js('return localStorage.getItem(arguments[0])',SENTINEL) is None
+            install(b)
+        finally:to_host(b)
+        for _ in range(2):tap_child(b,'[data-move="0,-1"]')
+        for _ in range(2):tap_child(b,'[data-move="-1,0"]')
+        tap_child(b,'#paper')
+        to_child(b)
+        try:
+            eventually(lambda:rendered(b))
+            assert b.js('return !document.querySelector("#clue").hidden && window.hubTouches>=5')
+            b.js('localStorage.setItem(arguments[0],"clock-only")',SENTINEL)
+        finally:to_host(b)
+        back(b,'待合室')
+    walk(b,'1,0',6);tap(b,'#warehouse')
+    frame_ready(b,'canvas');isolated(b,'warehouse',urls['warehouse'])
+    to_child(b)
+    try:
+        assert b.js('return localStorage.getItem(arguments[0])',SENTINEL) is None
+        install(b)
+    finally:to_host(b)
+    tap_child(b,'button[data-d="0,-1"]')
+    to_child(b)
+    try:
+        eventually(lambda:rendered(b))
+        assert b.js('return JSON.parse(localStorage.getItem(arguments[0])).z===1 && window.hubTouches>=1',WAREHOUSE)
+    finally:to_host(b)
+    back(b,'荷物倉庫')
+    assert b.js('return localStorage.getItem(arguments[0])',SENTINEL)=='host-only'
+    assert b.js('return localStorage.getItem(arguments[0])',WAREHOUSE) is None
+    print(f'{width}x{height}: isolated real 3D foyer/child navigation; failed child={missing}; actual touch and return',flush=True)
+
+def headers_case(endpoint,urls):
+    with HTTP.open(endpoint,timeout=3) as r:
+        csp=r.headers['Content-Security-Policy']
+    origins=' '.join(u.rsplit('/',2)[0] for u in urls.values())
+    assert f'frame-src {origins};' in csp and 'frame-ancestors \'none\'' in csp
+    for url in urls.values():
+        try: HTTP.open(url+'not-allowed',timeout=3)
+        except HTTPError as e: assert e.code==404
+        else: raise AssertionError('Unexpected child file served')
+
+def main():
+    chrome=shutil.which('google-chrome') or shutil.which('google-chrome-stable')
+    driver=shutil.which('chromedriver')
+    if not driver and os.environ.get('CHROMEWEBDRIVER'):
+        driver=str(Path(os.environ['CHROMEWEBDRIVER'])/'chromedriver')
+    assert chrome and driver and Path(driver).is_file()
+    for exe in (chrome,driver): print(version_line(exe),flush=True)
+    for width,height,missing in ((390,844,False),(820,390,False),(390,844,True)):
+        with servers('clock' if missing else None) as (endpoint,urls):
+            headers_case(endpoint,urls)
+            b=Browser(driver,chrome,next_port())
+            try:browser_case(b,endpoint,urls,width,height,missing)
+            finally:b.close()
+if __name__=='__main__':
+    main()
