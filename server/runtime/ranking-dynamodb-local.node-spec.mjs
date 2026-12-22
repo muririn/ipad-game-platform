@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import process from 'node:process';
 import test from 'node:test';
 import { DynamoDBClient, CreateTableCommand, DeleteTableCommand } from '@aws-sdk/client-dynamodb';
-import { DynamoDBDocumentClient, UpdateCommand } from '@aws-sdk/lib-dynamodb';
+import { DynamoDBDocumentClient, GetCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { initialState, step } from '../../src/breakout-rules.ts';
 import { runKey } from '../../ipad-f06-dynamo/keys.ts';
 import { createProductionHandler, readProductionConfig } from './production.ts';
@@ -37,8 +37,8 @@ db.middlewareStack.add((next,context)=>args=>{
 },{step:'initialize',name:'recordFixtureOperations'});
 const cfg=readProductionConfig({APP_ORIGIN:'https://play.example.test',COGNITO_ISSUER:'https://cognito-idp.ap-northeast-1.amazonaws.com/ap-northeast-1_Aaa',COGNITO_CLIENT_ID:'AppClient',API_READ_SCOPE:'game/read',API_WRITE_SCOPE:'game/write',GAME_DATA_TABLE_NAME:table,SCORE_OWNER_KEY_HEX:'12'.repeat(32)});
 const route=createProductionHandler(cfg,db);
-const request=async(method,rawPath,owner,payload)=>{
-  const r=await route({version:'2.0',rawPath,headers:{origin:cfg.origin,...(payload===undefined?{}:{'content-type':'application/json'})},
+const request=async(method,rawPath,owner,payload,activeRoute=route)=>{
+  const r=await activeRoute({version:'2.0',rawPath,headers:{origin:cfg.origin,...(payload===undefined?{}:{'content-type':'application/json'})},
     body:payload===undefined?undefined:JSON.stringify(payload),requestContext:{http:{method},authorizer:{jwt:{claims:{iss:cfg.issuer,client_id:cfg.clientId,token_use:'access',sub:owner,exp:Math.floor(Date.now()/1000)+600},scopes:[cfg.readScope,cfg.writeScope]}}}});
   assert.equal(r.headers['Cache-Control'],'no-store');
   return {status:r.statusCode,body:JSON.parse(r.body)};
@@ -48,15 +48,20 @@ const finishData=displayName=>{
   while(s.status==='playing') step(s,0);
   return {score:s.score, body:{displayName,replay:{frames:s.frame,inputs:[]}}};
 };
-test('DynamoDB Local commits tied results, projects public rows, and replays without another transaction',async t=>{
-  t.mock.method(Date,'now',()=>1800000000000);
-  let created=false;
-  try {
+let created=false;
+test.before(async()=>{
     await client.send(new CreateTableCommand({TableName:table,BillingMode:'PAY_PER_REQUEST',
       AttributeDefinitions:['PK','SK','RankPK','RankSK'].map(AttributeName=>({AttributeName,AttributeType:'S'})),
       KeySchema:[{AttributeName:'PK',KeyType:'HASH'},{AttributeName:'SK',KeyType:'RANGE'}],
       GlobalSecondaryIndexes:[{IndexName:GSI,KeySchema:[{AttributeName:'RankPK',KeyType:'HASH'},{AttributeName:'RankSK',KeyType:'RANGE'}],Projection:{ProjectionType:'INCLUDE',NonKeyAttributes:['displayName','publicScore']}}]}));
-    created=true;
+  created=true;
+});
+test.after(async()=>{
+  try { if(created) await client.send(new DeleteTableCommand({TableName:table})); }
+  finally { client.destroy(); }
+});
+test('DynamoDB Local commits tied results, projects public rows, and replays without another transaction',async t=>{
+  t.mock.method(Date,'now',()=>1800000000000);
     const r1=await request('POST',game+'/runs',a),r2=await request('POST',game+'/runs',b);
     assert.equal(r1.status,201); assert.equal(r2.status,201);
     for(const run of [r1.body,r2.body]) await db.send(new UpdateCommand({TableName:table,Key:runKey(run.runId),ConditionExpression:'attribute_exists(PK)',UpdateExpression:'SET #seed = :seed',ExpressionAttributeNames:{'#seed':'seed'},ExpressionAttributeValues:{':seed':42}}));
@@ -76,8 +81,31 @@ test('DynamoDB Local commits tied results, projects public rows, and replays wit
     const queries=calls.filter(([name])=>name==='QueryCommand');
     assert.equal(queries.length,2);
     assert(queries.every(([,input])=>input.IndexName===GSI && input.ProjectionExpression==='displayName, publicScore' && input.Limit===20));
-  } finally {
-    try { if(created) await client.send(new DeleteTableCommand({TableName:table})); }
-    finally { client.destroy(); }
-  }
+});
+
+test('DynamoDB Local keeps private saves and receipts atomic across stale writes and replay',async()=>{
+  const save=game+'/save';
+  const one={expectedRevision:0,requestId:'local-save-0001',payload:{checkpoint:'first'}};
+  const two={expectedRevision:1,requestId:'local-save-0002',payload:{checkpoint:'latest'}};
+  const stale={expectedRevision:1,requestId:'local-stale-001',payload:{checkpoint:'must-not-win'}};
+  const other={...one,payload:{checkpoint:'second-user'}};
+  const success=(revision,payload)=>({status:200,body:{revision,payload}});
+  assert.deepEqual(await request('PUT',save,a,one),success(1,one.payload));
+  assert.deepEqual(await request('GET',save,b),{status:200,body:null});
+  assert.deepEqual(await request('PUT',save,b,other),success(1,other.payload));
+  assert.deepEqual(await request('PUT',save,a,two),success(2,two.payload));
+  const read=async(owner,SK)=>(await db.send(new GetCommand({TableName:table,Key:{PK:'SAVE#'+owner+'#GAME#breakout',SK},ConsistentRead:true}))).Item;
+  const originalAck=await read(a,'ACK#'+one.requestId);
+  assert.equal(originalAck?.revision,1);
+  assert.equal((await read(b,'ACK#'+one.requestId))?.revision,1);
+  assert.deepEqual(await request('PUT',save,a,stale),{status:409,body:{code:'CONFLICT'}});
+  assert.equal(await read(a,'ACK#'+stale.requestId),undefined);
+  const fresh=createProductionHandler(cfg,db);
+  assert.deepEqual(await request('PUT',save,a,one,fresh),success(1,one.payload));
+  assert.deepEqual(await request('PUT',save,a,{...one,payload:{checkpoint:'changed'}},fresh),{status:409,body:{code:'IDEMPOTENCY_MISMATCH'}});
+  assert.deepEqual(await read(a,'ACK#'+one.requestId),originalAck);
+  assert.deepEqual(await request('GET',save,a,undefined,fresh),success(2,two.payload));
+  assert.deepEqual(await request('GET',save,b,undefined,fresh),success(1,other.payload));
+  assert.equal((await read(a,'CURRENT'))?.revision,2);
+  assert.equal((await read(b,'CURRENT'))?.revision,1);
 });
