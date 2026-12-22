@@ -4,7 +4,7 @@ from base64 import b64decode
 ROOT=Path(__file__).resolve().parent
 sys.path.insert(0,str(ROOT.parents[1]/'quality'/'browser-smoke'))
 from chromedriver_fixture import eventually,rect,run_fixture
-PROBE='''(() => {const p=WebGLRenderingContext.prototype,draw=p.drawArrays;window.fireDraws=0;window.fireTouches=0;window.fireColors=0;Object.defineProperty(p,'drawArrays',{value:function(...args){let r=draw.apply(this,args);++window.fireDraws;if(window.fireDraws===2){const colors=new Set(),pixel=new Uint8Array(4);for(let i=1;i<8;i++)for(let j=1;j<6;j++){this.readPixels(Math.floor(this.drawingBufferWidth*i/8),Math.floor(this.drawingBufferHeight*j/6),1,1,this.RGBA,this.UNSIGNED_BYTE,pixel);colors.add(pixel[0]+','+pixel[1]+','+pixel[2]);}window.fireColors=colors.size;}return r;}});document.addEventListener('pointerdown',e=>{if(e.isTrusted&&e.isPrimary&&e.pointerType==='touch'&&e.target.id==='field')++window.fireTouches;},true);})()'''
+PROBE='''(() => {const p=WebGLRenderingContext.prototype,draw=p.drawArrays;window.fireDraws=0;window.fireTouches=0;window.fireColors=0;Object.defineProperty(p,'drawArrays',{value:function(...args){let r=draw.apply(this,args);++window.fireDraws;if(window.fireDraws===2){const w=this.drawingBufferWidth,h=this.drawingBufferHeight,colors=new Set();if(w>0&&h>0&&w*h<=4000000){const pixels=new Uint8Array(w*h*4);this.readPixels(0,0,w,h,this.RGBA,this.UNSIGNED_BYTE,pixels);for(let i=0;i<pixels.length;i+=4)colors.add((pixels[i]<<16)|(pixels[i+1]<<8)|pixels[i+2]);}window.fireColors=colors.size;}return r;}});document.addEventListener('pointerdown',e=>{if(e.isTrusted&&e.isPrimary&&e.pointerType==='touch'&&e.target.id==='field')++window.fireTouches;},true);})()'''
 def count(b):
     return b.js("return ['normal','stripe'].map(k=>Number(document.getElementById(k).value));")
 def tap(b,s):
@@ -36,7 +36,12 @@ def trial(b,url,width,height):
     b.cdp('Emulation.setDeviceMetricsOverride',width=width,height=height,deviceScaleFactor=1,mobile=True)
     b.cdp('Emulation.setTouchEmulationEnabled',enabled=True,maxTouchPoints=2)
     b.cdp('Page.addScriptToEvaluateOnNewDocument',source=PROBE)
-    b.api('/url',{'url':url});eventually(lambda:rendered(b))
+    b.api('/url',{'url':url})
+    try:
+        eventually(lambda:rendered(b))
+    except AssertionError:
+        proof=b.js('''return {draws:window.fireDraws,colors:window.fireColors,canvas:[document.querySelector('canvas').width,document.querySelector('canvas').height],status:document.querySelector('#status').textContent};''')
+        raise AssertionError(f'initial WebGL evidence: {width}x{height} {proof}') from None
     initial=screenshot(b);assert count(b)==[0,0]
     tap(b,'[data-bug="2"]');assert count(b)==[0,0]
     tap(b,'[data-bug="0"]');eventually(lambda:count(b)==[1,0])
