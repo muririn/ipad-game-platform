@@ -7,7 +7,7 @@ import {spawn,spawnSync} from 'node:child_process';
 import process from 'node:process';
 import {buildReport} from './continuity-report.mjs';
 
-const at=Date.UTC(2026,11,22,4,0), slots=Array(6).fill('idle');
+const at=Date.UTC(2026,11,22,4,0), slots=Array.from({length:6},(_,slot)=>({slot,at,state:'idle'}));
 const report=(more={})=>({at,event:{type:'fetched',observation:{at,slots}},events:[],previous:null,...more});
 test('current observation does not invent prior idle intervals',()=>{
   const x=buildReport(report());
@@ -29,7 +29,7 @@ test('real offline CLI: restart with stored checkpoint, invalid input, competing
     assert.equal(run(first).status,0);
     const firstBytes=readFileSync(first,'utf8');
     const saved=JSON.parse(firstBytes), later=at+60_000;
-    put(report({at:later,event:{type:'fetched',observation:{at:later,slots}},previous:saved.checkpoint}));
+    put(report({at:later,event:{type:'fetched',observation:{at:later,slots:slots.map(row=>({...row,at:later}))}},previous:saved.checkpoint}));
     const results=await Promise.all([0,1].map(()=>new Promise(resolve=>{
       const child=spawn(process.execPath,['dev/continuity-report.mjs',input,second],{stdio:'ignore'});
       child.on('exit',resolve);
@@ -59,4 +59,33 @@ test('only evidence from validated work intervals, not raw log identifiers, reac
   assert.equal(x.windows.hours24.total.active,10);
   for(const key of ['private-stream','private-actor','private-start','private-end'])
     assert.ok(!JSON.stringify(x).includes(key));
+});
+
+test('real CLI verifies six distinct slots at one snapshot before reporting zero',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'continuity-slots-'));
+  const input=join(dir,'in.json');
+  const run=(name,observations)=>{
+    const out=join(dir,name+'.json');
+    writeFileSync(input,JSON.stringify(report({event:{type:'fetched',observation:{at,slots:observations}}})));
+    const result=spawnSync(process.execPath,['dev/continuity-report.mjs',input,out],{encoding:'utf8'});
+    assert.equal(result.status,0,result.stderr);
+    return JSON.parse(readFileSync(out,'utf8'));
+  };
+  try {
+    const all=run('all',slots);
+    assert.deepEqual(all.health,{state:'observed',active:0});
+    assert.deepEqual(run('reverse',[...slots].reverse()),all);
+    assert.equal(all.windows.minutes30.total.idle,0);
+    for(const [name,rows] of [
+      ['duplicate',Array(6).fill(slots[0])],['missing',slots.slice(0,5)],
+      ['wrong-time',[...slots.slice(0,5),{...slots[5],at:at+1}]],
+      ['unknown',[...slots.slice(0,5),{...slots[5],state:'unknown'}]],
+      ['legacy',Array(6).fill('idle')],
+    ]){
+      const actual=run(name,rows);
+      assert.deepEqual(actual.health,{state:'unknown',reason:'missing_or_invalid_observation'});
+      assert.equal(actual.checkpoint.lastObservation,null);
+      assert.equal(actual.windows.minutes30.total.unknown,10800);
+    }
+  } finally {rmSync(dir,{recursive:true,force:true});}
 });
