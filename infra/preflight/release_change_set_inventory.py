@@ -14,20 +14,30 @@ ABSENT = (
 )
 
 
+def failure(stage, result):
+    if result.returncode == 252:
+        return f"HOLD_{stage}_CLI_ARGUMENT"
+    if re.search(r"\((?:AccessDenied|AccessDeniedException|UnauthorizedOperation)\)", result.stderr):
+        return f"HOLD_{stage}_DENIED"
+    return f"HOLD_{stage}_ERROR"
+
+
 def inventory(invoke, account):
     if not re.fullmatch(r"[0-9]{12}", account):
         return "HOLD"
+    stage = "IDENTITY"
     try:
         caller = invoke("sts", "get-caller-identity")
         if caller.returncode:
-            return "HOLD"
+            return failure(stage, caller)
         identity = json.loads(caller.stdout)
         if (identity["Account"] != account or
                 identity["Arn"] != f"arn:aws:sts::{account}:assumed-role/ipad-game-github-developer/{SESSION}"):
             return "HOLD"
+        stage = "DESCRIBE"
         found = invoke("cloudformation", "describe-stacks", "--stack-name", STACK)
         if found.returncode:
-            return "STACK_ABSENT" if found.stderr.strip() == ABSENT else "HOLD"
+            return "STACK_ABSENT" if found.stderr.strip() == ABSENT else failure(stage, found)
         response = json.loads(found.stdout)
         stacks = response["Stacks"]
         if response.get("NextToken") or len(stacks) != 1 or stacks[0]["StackName"] != STACK:
@@ -39,15 +49,16 @@ def inventory(invoke, account):
             return "HOLD"
         if stacks[0]["StackStatus"] == "DELETE_COMPLETE":
             return "HOLD"
+        stage = "LIST"
         seen = set()
         token = None
         ready = False
         for _ in range(8):
-            args = ("--next-token", token) if token else ()
+            args = ("--starting-token", token) if token else ()
             result = invoke("cloudformation", "list-change-sets",
-                            "--stack-name", stackid, *args)
+                            "--stack-name", stackid, "--max-items", "100", *args)
             if result.returncode:
-                return "HOLD"
+                return failure(stage, result)
             page = json.loads(result.stdout)
             if not isinstance(page["Summaries"], list):
                 return "HOLD"
@@ -62,22 +73,22 @@ def inventory(invoke, account):
                 return "HOLD"
             seen.add(token)
     except (KeyError, TypeError, ValueError, IndexError, AttributeError, OSError, subprocess.TimeoutExpired):
-        pass
-    return "HOLD"
+        return f"HOLD_{stage}_RESPONSE"
+    return "HOLD_LIST_PAGE_LIMIT"
 
 
 def run():
     def invoke(*args):
         proc = subprocess.run([
             "aws", "--no-cli-pager", "--no-cli-auto-prompt", "--region", REGION,
-            "--output", "json", "--no-paginate", *args],
+            "--output", "json", "--cli-error-format", "legacy", *args],
             capture_output=True, text=True, timeout=12,
             env={**os.environ, "AWS_MAX_ATTEMPTS": "1"})
         return proc
 
     result = inventory(invoke, os.getenv("EXPECTED_ACCOUNT", ""))
     print(result)
-    return int(result == "HOLD")
+    return int(result.startswith("HOLD"))
 
 
 if __name__ == "__main__":

@@ -26,7 +26,9 @@ class TestInventory(unittest.TestCase):
         self.assertEqual(self.evaluate(reply(status=254, error=ABSENT)), "STACK_ABSENT")
 
     def test_service_error_does_not_prove_absence(self):
-        self.assertEqual(self.evaluate(reply(status=254, error="AccessDenied")), "HOLD")
+        self.assertEqual(self.evaluate(reply(status=254, error="(AccessDenied) sensitive")), "HOLD_DESCRIBE_DENIED")
+        self.assertEqual(self.evaluate(reply(status=254, error="different response")), "HOLD_DESCRIBE_ERROR")
+        self.assertEqual(self.evaluate(reply(status=252, error="unrecognized option")), "HOLD_DESCRIBE_CLI_ARGUMENT")
 
     def test_empty_success(self):
         self.assertEqual(self.evaluate(pages=[reply({"Summaries": []})]), "NO_AVAILABLE_CHANGE_SET")
