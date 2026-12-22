@@ -145,6 +145,12 @@ def audit_binding(invoke, account, stack, ids, mark=lambda _stage: None, finding
             # CREATE-only workflow. Missing type here does not replace any of
             # that proof, or the exact event token and returned full IDs.
             types = [rq[k] for k in ("changeSetType", "ChangeSetType") if k in rq]
+            # The real audit responses include the full change-set ID but
+            # omit StackId. DescribeChangeSet independently binds that exact
+            # change-set ID to the same exact stack ID before this comparison;
+            # any explicit audited stack ID must still match it.
+            recorded_stacks = [result[k] for k in ("stackId", "StackId") if k in result]
+            recorded_candidates = [result[k] for k in ("id", "Id") if k in result]
             checks = [
                 ("SOURCE", e.get("eventSource") == "cloudformation.amazonaws.com"
                            and e.get("eventName") == "CreateChangeSet"),
@@ -156,8 +162,8 @@ def audit_binding(invoke, account, stack, ids, mark=lambda _stage: None, finding
                 ("TOKEN", rq.get("clientToken") == "stopped-" + digest[:32]),
                 ("ACTOR", (e.get("userIdentity") or {}).get("arn") == actor),
                 ("RESULT", not e.get("errorCode") and not e.get("errorMessage")),
-                ("RETURNED_STACK_ID", result.get("stackId", result.get("StackId")) == stack),
-                ("RETURNED_CANDIDATE_ID", result.get("id", result.get("Id")) == ids[name]),
+                ("RETURNED_STACK_ID", all(v == stack for v in recorded_stacks)),
+                ("RETURNED_CANDIDATE_ID", bool(recorded_candidates) and all(v == ids[name] for v in recorded_candidates)),
             ]
             if all(v for _, v in checks[:8]):
                 attempts += 1
