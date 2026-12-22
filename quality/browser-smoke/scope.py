@@ -11,6 +11,7 @@ SCRIPTS = {
     'balance': 'prototypes/story-rpg/balance-3d/webgl_smoke.py',
     'station_cover': 'prototypes/station-cartridge-art/web_smoke.py',
     'star_factory': 'prototypes/star-factory-3d/webgl_smoke.py',
+    'firefly': 'prototypes/firefly-3d/webgl_smoke.py',
 }
 SHARED = {
     '.github/workflows/verify.yml',
