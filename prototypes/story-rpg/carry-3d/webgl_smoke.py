@@ -1,0 +1,81 @@
+"""Carry-specific scenario; browser transport is shared."""
+from base64 import b64decode
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0,str(ROOT.parents[2]/'quality'/'browser-smoke'))
+from chromedriver_fixture import eventually, run_fixture
+KEY = 'ipad-game.station3d.carry-439.v1'
+SENTINEL = 'empty-seat-station3d:optional-ticket:v1'
+PROBE = '''(() => {
+  const p = WebGLRenderingContext.prototype;
+  const draw = p.drawArrays;
+  window.carryDraws = 0;
+  Object.defineProperty(p, 'drawArrays', {value:function(...args) {
+    const result = draw.apply(this, args); ++window.carryDraws; return result;
+  }});
+})()'''
+
+def state(browser):
+    return browser.js('return JSON.parse(localStorage.getItem(arguments[0]));', KEY)
+
+
+def rect(browser, selector):
+    return browser.js('const e=document.querySelector(arguments[0]);e.scrollIntoView({block:"center",inline:"center",behavior:"instant"}); const r=e.getBoundingClientRect(); return [r.left,r.top,r.width,r.height];', selector)
+
+
+def walk(browser, step, count=1):
+    for _ in range(count):
+        x, y, w, h = rect(browser, 'button[data-d="'+step+'"]')
+        browser.touch(x+w/2, y+h/2)
+
+
+def canvas_png(browser):
+    [element] = browser.api('/elements', {'using':'css selector','value':'canvas'})
+    element_id = element['element-6066-11e4-a52e-4f735466cecf']
+    png = b64decode(browser.api(f'/element/{element_id}/screenshot'), validate=True)
+    assert png[:8] == b'\x89PNG\r\n\x1a\n' and len(png)>200
+    return png
+
+
+def rendered(browser):
+    return browser.js('''const canvas=document.querySelector('canvas');
+      const gl=canvas.getContext('webgl'); return window.carryDraws>20 && !!gl && !gl.isContextLost() && gl.getError()===gl.NO_ERROR;''')
+
+
+def point(b,x,y,z):
+    left,top,w,h=rect(b,'canvas');u,v=x-2.5,z-2;m=min(w,h)
+    return round(left+(w+(u-v)*.866*.20*m)/2),round(top+(h-(y*.9-(u+v)*.42)*.25*m)/2)
+def current_handle(b):
+    s=state(b) or {'x':2,'z':3,'axis':'z','phase':'near'}
+    x,z=(s['x']-1.62,s['z']) if s['axis']=='x' else (s['x'],s['z']+1.62)
+    return point(b,x,.58 if s['phase']=='carry' else .48,z)
+def fingers(b,kind,points):
+    b.cdp('Input.dispatchTouchEvent',type=kind,touchPoints=[{'id':i,'x':x,'y':y} for i,x,y in points])
+def swing(b,finish):
+    x,y=current_handle(b);fingers(b,'touchStart',[(1,x,y)]);fingers(b,'touchMove',[(1,x+48,y)])
+    fingers(b,finish,[])
+def trial(b,endpoint,width,height):
+    b.cdp('Emulation.setDeviceMetricsOverride',width=width,height=height,deviceScaleFactor=1,mobile=True)
+    b.cdp('Emulation.setTouchEmulationEnabled',enabled=True)
+    b.cdp('Page.addScriptToEvaluateOnNewDocument',source=PROBE)
+    b.api('/url',{'url':endpoint});eventually(lambda:rendered(b))
+    b.js('localStorage.setItem(arguments[0],"1")',SENTINEL)
+    b.touch(*current_handle(b));assert state(b) is None
+    walk(b,'1,0',3);swing(b,'touchCancel');assert state(b)['phase']=='near'
+    b.touch(*current_handle(b));assert state(b)['phase']=='carry'
+    walk(b,'1,0',3);blocked=state(b);assert blocked['x']==3.5
+    walk(b,'1,0');assert state(b)==blocked and '角が当たる' in b.js('return document.querySelector("output").textContent')
+    swing(b,'touchEnd');assert state(b)==blocked
+    b.api('/refresh',{});eventually(lambda:rendered(b));assert state(b)==blocked
+    walk(b,'-1,0',3);before=state(b);image=canvas_png(b)
+    swing(b,'touchCancel');assert state(b)==before
+    swing(b,'touchEnd');eventually(lambda:state(b)['axis']=='x');assert canvas_png(b)!=image
+    walk(b,'1,0',8);assert state(b)['x']==6 and state(b)['z']==3
+    b.touch(*current_handle(b));done=state(b);assert done['phase']=='set' and rendered(b)
+    b.api('/refresh',{});eventually(lambda:rendered(b));b.touch(*current_handle(b));assert state(b)==done
+    assert b.js('return localStorage.getItem(arguments[0])',SENTINEL)=='1'
+    print(f'{width}x{height}: actual 3D box, collision, rotation, touch and placement',flush=True)
+if __name__=='__main__':
+    run_fixture(ROOT,('index.html','scene.mjs','model.mjs'),b'<canvas',((390,844),(820,615)),trial)
