@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       confirmation:
-        description: "Enter DIAGNOSE-STOPPED-51085913767 for read-only diagnostics, or APPLY-STOPPED-51085913767 for the approved apply only"
+        description: "Enter DIAGNOSE-STOPPED-51085913767 for read-only diagnostics, READBACK-STOPPED-51085913767 to check AWS state, or APPLY-STOPPED-51085913767 for approved apply"
         type: string
         required: true
 permissions: {}
@@ -18,7 +18,7 @@ jobs:
       github.triggering_actor == 'muririn' &&
       github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/main' &&
-      (inputs.confirmation == 'APPLY-STOPPED-51085913767' || inputs.confirmation == 'DIAGNOSE-STOPPED-51085913767')
+      (inputs.confirmation == 'APPLY-STOPPED-51085913767' || inputs.confirmation == 'DIAGNOSE-STOPPED-51085913767' || inputs.confirmation == 'READBACK-STOPPED-51085913767')
     runs-on: ubuntu-latest
     timeout-minutes: 9
     permissions:
@@ -61,6 +61,11 @@ jobs:
         env:
           EXPECTED_ACCOUNT: ${{ steps.inspect.outputs.account }}
         run: python3 -B infra/preflight/apply_stopped_release.py diagnose
+      - name: Read stack and IAM after the apply without any writes
+        if: inputs.confirmation == 'READBACK-STOPPED-51085913767'
+        env:
+          EXPECTED_ACCOUNT: ${{ steps.inspect.outputs.account }}
+        run: python3 -B infra/preflight/apply_stopped_release.py readback
       - name: Bind only the previously reviewed old and new candidate IDs
         if: inputs.confirmation == 'APPLY-STOPPED-51085913767'
         id: bind

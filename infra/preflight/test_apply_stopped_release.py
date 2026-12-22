@@ -184,6 +184,29 @@ class ApplyTests(unittest.TestCase):
         self.assertEqual(workflow.count("if: inputs.confirmation == 'APPLY-STOPPED-51085913767'"), 3)
         self.assertEqual(workflow.count("if: inputs.confirmation == 'DIAGNOSE-STOPPED-51085913767'"), 1)
 
+    def test_failed_apply_readback_is_read_only_and_redacts_aws_reasons(self):
+        identity = {"Account":ACCOUNT, "Arn":
+                    f"arn:aws:sts::{ACCOUNT}:assumed-role/ipad-game-github-developer/{a.INSPECT}"}
+        call = Mock(side_effect=[response(identity), response([[STACK,"ROLLBACK_COMPLETE"]]),
+                                 response({"StackEvents":[{"StackId":STACK,"LogicalResourceId":"ReleaseStop",
+                                    "ResourceType":"AWS::IAM::ManagedPolicy","ResourceStatus":"CREATE_FAILED",
+                                    "ResourceStatusReason":"not authorized to perform iam:CreatePolicy on private"}]}),
+                                 response(error="(NoSuchEntity)"),response(error="(NoSuchEntity)"),
+                                 response(error="(NoSuchEntity)")])
+        result = a.readback_after_failed_apply(call, ACCOUNT)
+        self.assertIn("READBACK_STACK_ROLLBACK_COMPLETE", result)
+        self.assertIn("READBACK_RELEASESTOP_CREATE_FAILED_DENIED_CREATE_POLICY", result)
+        self.assertIn("READBACK_RELEASESTOP_ABSENT", result)
+        self.assertIn("READBACK_STATICPUBLISHER_ABSENT", result)
+        self.assertNotIn("private", " ".join(result))
+        self.assertEqual([c.args[1] for c in call.call_args_list],
+                         ["get-caller-identity", "list-stacks", "describe-stack-events",
+                          "get-role", "get-role", "get-policy"])
+        from pathlib import Path
+        workflow = (a.p.SOURCE.parents[3] / ".github/workflows/aws-apply-reviewed-stopped-bootstrap.yml").read_text()
+        self.assertEqual(workflow.count("if: inputs.confirmation == 'APPLY-STOPPED-51085913767'"), 3)
+        self.assertEqual(workflow.count("if: inputs.confirmation == 'READBACK-STOPPED-51085913767'"), 1)
+
     def test_fails_closed_for_nested_or_substituted_stack(self):
         with self.assertRaises(ValueError):
             a.policy_for(ACCOUNT, STACK.replace(a.p.STACK, "unexpected"), a.template(), execute=True)
