@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       confirmation:
-        description: "Exact stopped bootstrap only; enter APPLY-STOPPED-51085913767"
+        description: "Enter DIAGNOSE-STOPPED-51085913767 for read-only diagnostics, or APPLY-STOPPED-51085913767 for the approved apply only"
         type: string
         required: true
 permissions: {}
@@ -18,7 +18,7 @@ jobs:
       github.triggering_actor == 'muririn' &&
       github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/main' &&
-      inputs.confirmation == 'APPLY-STOPPED-51085913767'
+      (inputs.confirmation == 'APPLY-STOPPED-51085913767' || inputs.confirmation == 'DIAGNOSE-STOPPED-51085913767')
     runs-on: ubuntu-latest
     timeout-minutes: 9
     permissions:
@@ -56,12 +56,19 @@ jobs:
           mask-aws-account-id: true
           allowed-account-ids: ${{ steps.inspect.outputs.account }}
           inline-session-policy: ${{ steps.inspect.outputs.policy }}
+      - name: Diagnose the approved candidate binding without any AWS writes
+        if: inputs.confirmation == 'DIAGNOSE-STOPPED-51085913767'
+        env:
+          EXPECTED_ACCOUNT: ${{ steps.inspect.outputs.account }}
+        run: python3 -B infra/preflight/apply_stopped_release.py diagnose
       - name: Bind only the previously reviewed old and new candidate IDs
+        if: inputs.confirmation == 'APPLY-STOPPED-51085913767'
         id: bind
         env:
           EXPECTED_ACCOUNT: ${{ steps.inspect.outputs.account }}
         run: python3 -B infra/preflight/apply_stopped_release.py bind
       - name: Authenticate for the exact stopped bootstrap
+        if: inputs.confirmation == 'APPLY-STOPPED-51085913767'
         uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e
         with:
           role-to-assume: ${{ steps.inspect.outputs.role }}
@@ -73,6 +80,7 @@ jobs:
           inline-session-policy: ${{ steps.bind.outputs.policy }}
           unset-current-credentials: true
       - name: Apply once and read back both stopped roles
+        if: inputs.confirmation == 'APPLY-STOPPED-51085913767'
         env:
           EXPECTED_ACCOUNT: ${{ steps.inspect.outputs.account }}
           BOUND_STACK: ${{ steps.bind.outputs.stack }}
