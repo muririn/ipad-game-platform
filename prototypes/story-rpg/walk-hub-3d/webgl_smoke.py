@@ -1,4 +1,4 @@
-"""Real host/child navigation isolated by three ephemeral loopback origins."""
+"""Real host/child navigation isolated by distinct ephemeral loopback origins."""
 from pathlib import Path
 import os
 import shutil
@@ -42,7 +42,7 @@ def frame_ready(b,selector):
 def isolated(b,key,url):
     proof=b.js('''const f=document.querySelector('#sceneFrame');let denied=false;try{void f.contentWindow.location.href;}catch(e){denied=e.name==='SecurityError';}return {count:document.querySelectorAll('iframe').length,src:f.src,sandbox:f.getAttribute('sandbox'),denied,document:f.contentDocument===null,title:f.title};''')
     assert proof['count']==1 and proof['src']==url and proof['sandbox']=='allow-scripts allow-same-origin' and proof['denied'] and proof['document'],proof
-    assert proof['title']==('待合室' if key=='clock' else '荷物倉庫')
+    assert proof['title']=={'clock':'待合室','warehouse':'荷物倉庫','tilt':'石庭'}[key]
 def back(b,where):
     tap(b,'#back')
     eventually(lambda:b.js('return document.querySelectorAll("iframe").length===0&&!document.querySelector("#hub").hidden&&document.activeElement.id==="where"'))
@@ -130,6 +130,44 @@ def dispatch_trial(b):
     warehouse_hit(b,5,1.05,1)
     assert b.js('return window.dispatchProbeCount')==3
 
+def tilt_trial(b,urls):
+    position=lambda:b.js('return document.querySelector("#view").dataset.position')
+    def open_tilt():
+        tap(b,'#tilt');frame_ready(b,'canvas');isolated(b,'tilt',urls['tilt'])
+    tap(b,'#tilt');assert b.js('return !document.querySelector("#sceneFrame")')
+    p=position();walk(b,'0,-1',3);before=position();assert before!=p
+    open_tilt()
+    rect(b,'#sceneFrame');to_child(b)
+    try:
+        assert b.js('return localStorage.getItem(arguments[0])===null',SENTINEL)
+        install(b);eventually(lambda:rendered(b))
+        assert b.js('return document.querySelector("canvas").dataset.ball==="-.62" || Number(document.querySelector("canvas").dataset.ball)===-.62')
+        x,y,w,h=rect(b,'canvas')
+        depth=3.3-.8*.91-.04*.414;q=(.04*.91-.8*.414)*2.12/depth
+    finally:to_host(b)
+    fx,fy,ix,iy=b.js('''const f=document.querySelector('#sceneFrame'),r=f.getBoundingClientRect();return [r.left,r.top,f.clientLeft,f.clientTop];''')
+    cx,cy=round(fx+ix+x+w/2),round(fy+iy+y+(1-q)*h/2)
+    def edge(x,duration):return {'type':'pointerMove','duration':duration,'origin':'viewport','x':x,'y':cy}
+    b.api('/actions',{'actions':[{'type':'pointer','id':'tilt-touch','parameters':{'pointerType':'touch'},'actions':[
+        edge(cx,0),{'type':'pointerDown','button':0},edge(cx+60,180),{'type':'pause','duration':550},{'type':'pointerUp','button':0}]}]})
+    to_child(b)
+    try:
+        eventually(lambda:b.js('const d=document.querySelector("canvas").dataset;return Number(d.ball)>-.61 && Number(d.angle)===0 && window.hubTouches>=1;'))
+    finally:to_host(b)
+    assert position()==before
+    tap(b,'#back')
+    eventually(lambda:b.js('return !document.querySelector("#sceneFrame") && document.activeElement.id==="tilt"'))
+    assert position()==before
+    open_tilt()
+    to_child(b)
+    try:
+        eventually(lambda:b.js('const d=document.querySelector("canvas").dataset;return Number(d.ball)===-.62 && Number(d.angle)===0 && d.phase==="play";'))
+    finally:to_host(b)
+    tap(b,'#back')
+    eventually(lambda:b.js('return !document.querySelector("#sceneFrame") && document.activeElement.id==="tilt"'))
+    assert position()==before
+    walk(b,'0,1',3)
+
 def browser_case(b,endpoint,urls,width,height,missing=False):
     b.cdp('Emulation.setDeviceMetricsOverride',width=width,height=height,deviceScaleFactor=1,mobile=True)
     b.cdp('Emulation.setTouchEmulationEnabled',enabled=True)
@@ -138,6 +176,7 @@ def browser_case(b,endpoint,urls,width,height,missing=False):
     b.js('localStorage.setItem(arguments[0],"host-only")',SENTINEL)
     install(b)
     watch_receipts(b)
+    if not missing: tilt_trial(b,urls)
     tap(b,'#clock');assert b.js('return document.querySelectorAll("iframe").length')==0
     if not missing:
         walk(b,'1,0',3);walk(b,'0,-1',3);tap(b,'#warehouse')

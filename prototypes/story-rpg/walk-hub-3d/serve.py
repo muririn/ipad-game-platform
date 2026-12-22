@@ -1,4 +1,4 @@
-"""Fixed loopback-only trial server. Three independent origins; no public assets/routes."""
+"""Fixed loopback-only trial server. Distinct ephemeral origins; no public assets/routes."""
 from contextlib import ExitStack,contextmanager
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 import json
@@ -13,6 +13,7 @@ HOST_FILES=('index.html','model.mjs','scene.mjs','play.mjs','receipt.mjs')
 CHILDREN={
  'clock':('clock-3d',('index.html','clock.mjs','play.mjs','room.mjs')),
  'warehouse':('warehouse-3d',('index.html','model.mjs','scene.mjs')),
+ 'tilt':('tilt-3d',('index.html','model.mjs','scene.mjs')),
 }
 
 @contextmanager
@@ -48,7 +49,7 @@ def servers(fail=None,probe=False):
         common="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; connect-src 'none'"
         for key,(folder,files) in CHILDREN.items():
             server,origin=bind(key);all_servers.append(server);prefix=f'/{key}/';urls[key]=origin+prefix
-            values=inventory(ROOT.parent/folder,files,prefix)
+            values=inventory((ROOT.parents[1] if key=='tilt' else ROOT.parent)/folder,files,prefix)
             if key in {'clock','warehouse'}:
                 bridge='clock-bridge.mjs' if key=='clock' else 'warehouse-bridge.mjs'
                 checked,_=fixture_paths(ROOT,('index.html',bridge,'receipt.mjs'))
