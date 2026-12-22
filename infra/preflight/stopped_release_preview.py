@@ -1,5 +1,6 @@
 """Prepare one fixed CloudFormation CREATE change set. Never execute it."""
 
+import copy
 import hashlib
 import json
 import os
@@ -13,6 +14,9 @@ import release_change_set_inventory as scan
 REGION = scan.REGION
 STACK = scan.STACK
 CHANGE = "stopped-bootstrap-v2"
+OLD = "stopped-bootstrap-v1"
+OLD_DIGEST = "3b49819abd4e60e6aa4f2fab5a222121e2b9c12d05cf0b68918eb785b23f45ba"
+UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 SESSION = "ipad-game-release-preview"
 SOURCE = Path(__file__).resolve().parents[1] / "bootstrap/release-isolation/release-roles.json"
 DIGEST = "0f04b60e9581889fc766a32049a649c51e0aac2c0a3788987ef4cc587405e0bf"
@@ -20,7 +24,7 @@ TYPES = {"StaticPublisher": "AWS::IAM::Role", "RuntimeIngest": "AWS::IAM::Role",
          "ReleaseStop": "AWS::IAM::ManagedPolicy"}
 PARAMETERS = {"CreateReleaseRoles": "true", "ReleaseLatch": "stopped"}
 OPERATIONS = {"get-caller-identity", "list-stacks", "list-change-sets",
-              "create-change-set", "describe-change-set", "get-template"}
+              "create-change-set", "describe-change-set", "get-template", "list-stack-resources"}
 
 
 def strict_json(text):
@@ -54,13 +58,103 @@ def parameters(rows):
             and {row["ParameterKey"]: row["ParameterValue"] for row in rows} == PARAMETERS)
 
 
-def prepare(invoke, account, sleep=time.sleep):
+def get_json(invoke, service, operation, *args):
+    result = invoke(service, operation, *args)
+    if result.returncode:
+        raise ValueError("Unexpected read result")
+    return strict_json(result.stdout)
+
+
+def arn_matches(arn, prefix):
+    return isinstance(arn, str) and bool(re.fullmatch(re.escape(prefix) + UUID, arn))
+
+
+def review_placeholder(invoke, account, expected_names):
+    """Return opaque IDs internally only, or reject any ambiguity."""
+    arn = f"arn:aws:cloudformation:{REGION}:{account}:"
+    identity = get_json(invoke, "sts", "get-caller-identity")
+    if (identity["Account"] != account
+            or identity["Arn"] != f"arn:aws:sts::{account}:assumed-role/ipad-game-github-developer/{SESSION}"):
+        raise ValueError("Unexpected caller")
+    query = f"StackSummaries[?StackName=='{STACK}' && StackStatus!='DELETE_COMPLETE']"
+    rows = get_json(invoke, "cloudformation", "list-stacks", "--query",
+                    query + ".[StackId,StackStatus,ParentId,RootId]")
+    if rows == []:
+        return None, {}
+    if (not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], list)
+            or len(rows[0]) != 4):
+        raise ValueError("Unexpected stack inventory")
+    stack_id, status, parent, root = rows[0]
+    if status != "REVIEW_IN_PROGRESS" or parent is not None or root not in (None, stack_id):
+        raise ValueError("Not an unstarted root")
+    if not arn_matches(stack_id, arn + "stack/" + STACK + "/"):
+        raise ValueError("Wrong stack identity")
+    resources = get_json(invoke, "cloudformation", "list-stack-resources", "--stack-name",
+                         stack_id, "--max-items", "1")
+    if resources["StackResourceSummaries"] != [] or resources.get("NextToken"):
+        raise ValueError("Existing or unobserved resources")
+    candidates = get_json(invoke, "cloudformation", "list-change-sets", "--stack-name",
+                          stack_id, "--max-items", "3")
+    rows = candidates["Summaries"]
+    if not isinstance(rows, list) or candidates.get("NextToken") or len(rows) != len(expected_names):
+        raise ValueError("Unexpected candidates or incomplete list")
+    found = {}
+    for row in rows:
+        name = row["ChangeSetName"]
+        change_id = row["ChangeSetId"]
+        if (name not in expected_names or name in found or row["StackId"] != stack_id
+                or row["StackName"] != STACK or row["Status"] != "CREATE_COMPLETE"
+                or row["ExecutionStatus"] != "AVAILABLE" or row.get("ParentChangeSetId")
+                or row.get("RootChangeSetId") not in (None, change_id)
+                or row.get("IncludeNestedStacks") or not arn_matches(change_id, arn + "changeSet/" + name + "/")):
+            raise ValueError("Ambiguous candidate")
+        found[name] = change_id
+    if len({change_id.rsplit("/", 1)[1] for change_id in found.values()}) != len(found):
+        raise ValueError("Duplicate candidate identity")
+    return stack_id, found
+
+
+def read_candidate(invoke, stack_id, change_id, name, expected_template, attempts, sleep):
+    for _ in range(attempts):
+        report = get_json(invoke, "cloudformation", "describe-change-set", "--stack-name", stack_id,
+                          "--change-set-name", change_id, "--max-items", "4")
+        if (report["StackId"] != stack_id or report["ChangeSetId"] != change_id
+                or report["StackName"] != STACK or report["ChangeSetName"] != name):
+            return False
+        if report["Status"] in ("CREATE_PENDING", "CREATE_IN_PROGRESS"):
+            if attempts > 1:
+                sleep(3)
+            continue
+        if (report["Status"] != "CREATE_COMPLETE" or report["ExecutionStatus"] != "AVAILABLE"
+                or report.get("NextToken") or report.get("IncludeNestedStacks", False)
+                or report.get("ParentChangeSetId") or report.get("RootChangeSetId") not in (None, change_id)
+                or report.get("RoleARN") or report.get("RoleArn") or report.get("ImportExistingResources")
+                or not parameters(report["Parameters"]) or not additions(report["Changes"])):
+            return False
+        body = get_json(invoke, "cloudformation", "get-template", "--stack-name", stack_id,
+                        "--change-set-name", change_id, "--template-stage", "Original")["TemplateBody"]
+        return (strict_json(body) if isinstance(body, str) else body) == expected_template
+    return False
+
+
+def prepare(invoke, account, sleep=time.sleep, *, replace=False):
     try:
         raw = SOURCE.read_bytes()
-        if hashlib.sha256(raw).hexdigest() != DIGEST:
-            return "HOLD_TEMPLATE"
+        if hashlib.sha256(raw).hexdigest() != DIGEST or not re.fullmatch(r"[0-9]{12}", account):
+            return "HOLD_TEMPLATE_OR_ACCOUNT"
         expected_template = strict_json(raw)
-        if scan.inventory(invoke, account, session=SESSION) != "STACK_ABSENT":
+        previous_stack, previous = None, {}
+        if replace:
+            old_template = copy.deepcopy(expected_template)
+            del old_template["Resources"]["ReleaseStop"]["Properties"]["ManagedPolicyName"]
+            pristine = (json.dumps(old_template, indent=2) + "\n").encode("utf-8")
+            if hashlib.sha256(pristine).hexdigest() != OLD_DIGEST:
+                return "HOLD_LEGACY_TEMPLATE"
+            previous_stack, previous = review_placeholder(invoke, account, {OLD})
+            if not previous_stack or not read_candidate(invoke, previous_stack, previous[OLD],
+                                                        OLD, old_template, 1, sleep):
+                return "HOLD_LEGACY_CANDIDATE"
+        elif scan.inventory(invoke, account, session=SESSION) != "STACK_ABSENT":
             return "HOLD_STACK_NOT_PROVEN_ABSENT"
         created = invoke(
             "cloudformation", "create-change-set",
@@ -75,36 +169,17 @@ def prepare(invoke, account, sleep=time.sleep):
         ids = strict_json(created.stdout)
         stack_id, change_id = ids["StackId"], ids["Id"]
         arn = f"arn:aws:cloudformation:{REGION}:{account}:"
-        uuid = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
-        if not (re.fullmatch(re.escape(arn + "stack/" + STACK + "/") + uuid, stack_id)
-                and re.fullmatch(re.escape(arn + "changeSet/" + CHANGE + "/") + uuid, change_id)):
+        if (not arn_matches(stack_id, arn + "stack/" + STACK + "/")
+                or not arn_matches(change_id, arn + "changeSet/" + CHANGE + "/")
+                or (replace and stack_id != previous_stack)):
             return "HOLD_CREATE_IDENTITY"
-        for _ in range(8):
-            result = invoke("cloudformation", "describe-change-set",
-                            "--stack-name", stack_id, "--change-set-name", change_id,
-                            "--max-items", "4")
-            if result.returncode:
-                return "HOLD_DESCRIBE_RESULT"
-            report = strict_json(result.stdout)
-            if (report["StackId"] != stack_id or report["ChangeSetId"] != change_id
-                    or report["StackName"] != STACK or report["ChangeSetName"] != CHANGE):
-                return "HOLD_DESCRIBE_IDENTITY"
-            if report["Status"] in ("CREATE_PENDING", "CREATE_IN_PROGRESS"):
-                sleep(3)
-                continue
-            if (report["Status"] != "CREATE_COMPLETE" or report["ExecutionStatus"] != "AVAILABLE"
-                    or report.get("NextToken") or report.get("IncludeNestedStacks", False)
-                    or not parameters(report["Parameters"]) or not additions(report["Changes"])):
-                return "HOLD_PREVIEW_SCOPE"
-            result = invoke("cloudformation", "get-template", "--stack-name", stack_id,
-                            "--change-set-name", change_id, "--template-stage", "Original")
-            if result.returncode:
-                return "HOLD_TEMPLATE_READBACK"
-            body = strict_json(result.stdout)["TemplateBody"]
-            if isinstance(body, str):
-                body = strict_json(body)
-            return "STOPPED_PREVIEW_VERIFIED_NOT_EXECUTED" if body == expected_template else "HOLD_TEMPLATE_READBACK"
-        return "HOLD_PREVIEW_PENDING"
+        if not read_candidate(invoke, stack_id, change_id, CHANGE, expected_template, 8, sleep):
+            return "HOLD_NEW_CANDIDATE"
+        if replace:
+            latest_stack, candidates = review_placeholder(invoke, account, {OLD, CHANGE})
+            if latest_stack != stack_id or candidates != {**previous, CHANGE: change_id}:
+                return "HOLD_CANDIDATES_CHANGED"
+        return "STOPPED_PREVIEW_VERIFIED_NOT_EXECUTED"
     except (KeyError, TypeError, ValueError, IndexError, AttributeError, OSError, subprocess.TimeoutExpired):
         return "HOLD_INVALID_RESPONSE"
 
@@ -119,7 +194,11 @@ def run():
             capture_output=True, text=True, timeout=12,
             env={**os.environ, "AWS_MAX_ATTEMPTS": "1"})
 
-    value = prepare(invoke, os.getenv("EXPECTED_ACCOUNT", ""))
+    mode = os.getenv("PREVIEW_MODE")
+    if mode not in ("empty-stack", "verified-v1-replacement"):
+        print("HOLD_MODE")
+        return 1
+    value = prepare(invoke, os.getenv("EXPECTED_ACCOUNT", ""), replace=mode == "verified-v1-replacement")
     print(value)
     return int(value.startswith("HOLD"))
 
