@@ -6,5 +6,6 @@
   "star_factory": "prototypes/star-factory-3d/webgl_smoke.py",
   "firefly": "prototypes/firefly-3d/webgl_smoke.py",
   "stitch": "prototypes/story-rpg/stitch-3d/webgl_smoke.py",
-  "snow_greenhouse": "prototypes/snow-greenhouse-3d/webgl_smoke.py"
+  "snow_greenhouse": "prototypes/snow-greenhouse-3d/webgl_smoke.py",
+  "repair_cart": "prototypes/story-rpg/repair-cart-3d/webgl_smoke.py"
 }
