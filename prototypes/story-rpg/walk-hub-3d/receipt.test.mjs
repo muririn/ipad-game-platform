@@ -10,3 +10,13 @@ test('exact active source, origin, version, visit and token match once',()=>{
  for(const changed of [{source:{}},{origin:'null'},{origin:origin+'1'},{data:null},{data:[]},{data:{...data,v:2}},{data:{...data,visit:2}},{data:{...data,token:'a253fd07-cb30-42ff-b31e-ac001a28b136'}},{data:{...data,token:42}},{data:{...data,extra:true}},{data:{...data,kind:'clock-init'}}])expect(receiptMatches(active,{...event,...changed},false)).toBe(false);
  expect(receiptShape({...data,kind:'clock-init'},'clock-init')).toBe(true);
 });
+
+test('warehouse adds no authority to the clock receipt and accepts exact dispatch once',()=>{
+ const dispatch={...event,data:{...data,kind:'dispatch-done'}};
+ expect(receiptMatches(active,dispatch,false,'dispatch-done')).toBe(true);
+ expect(receiptMatches(active,dispatch,false)).toBe(false);
+ expect(receiptMatches(active,dispatch,true,'dispatch-done')).toBe(false);
+ expect(receiptMatches(active,event,false,'dispatch-done')).toBe(false);
+ expect(receiptMatches(active,{...dispatch,source:{}},false,'dispatch-done')).toBe(false);
+ expect(receiptMatches(active,{...dispatch,data:{...dispatch.data,visit:2}},false,'dispatch-done')).toBe(false);
+});

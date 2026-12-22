@@ -49,18 +49,19 @@ def servers(fail=None,probe=False):
         for key,(folder,files) in CHILDREN.items():
             server,origin=bind(key);all_servers.append(server);prefix=f'/{key}/';urls[key]=origin+prefix
             values=inventory(ROOT.parent/folder,files,prefix)
-            if key=='clock':
-                checked,_=fixture_paths(ROOT,('index.html','clock-bridge.mjs','receipt.mjs'))
+            if key in {'clock','warehouse'}:
+                bridge='clock-bridge.mjs' if key=='clock' else 'warehouse-bridge.mjs'
+                checked,_=fixture_paths(ROOT,('index.html',bridge,'receipt.mjs'))
                 page,typ=values[prefix]
                 assert page.count(b'</html>')==1
                 changed=page.replace(b'</html>',b'<script type="module" src="./hub-bridge.mjs"></script></html>')
                 values[prefix]=values[prefix+'index.html']=(changed,typ)
                 js='text/javascript; charset=utf-8'
-                values[prefix+'hub-bridge.mjs']=((checked/'clock-bridge.mjs').read_bytes(),js)
+                values[prefix+'hub-bridge.mjs']=((checked/bridge).read_bytes(),js)
                 values[prefix+'receipt.mjs']=((checked/'receipt.mjs').read_bytes(),js)
                 parent='export default '+json.dumps(h)+';'
                 if probe:
-                    parent+='window.addEventListener("message",e=>{if(e.origin==='+json.dumps(h)+'&&e.source===window.parent&&e.data?.kind==="clock-init")window.__clockInit=e.data;});'
+                    parent+='window.addEventListener("message",e=>{if(e.origin==='+json.dumps(h)+'&&e.source===window.parent&&["clock-init","dispatch-init"].includes(e.data?.kind))window.__clockInit=e.data;});'
                 values[prefix+'hub-parent.mjs']=(parent.encode(),js)
             if fail==key: values.pop(prefix)
             live[key]=(origin,values,f"{common}; frame-ancestors {h}")
