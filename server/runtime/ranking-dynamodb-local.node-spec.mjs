@@ -4,7 +4,7 @@ import test from 'node:test';
 import { DynamoDBClient, CreateTableCommand, DeleteTableCommand } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient, GetCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { initialState, step } from '../../src/breakout-rules.ts';
-import { runKey } from '../../ipad-f06-dynamo/keys.ts';
+import { gameKey, nextSequence, ownerKey, runKey } from '../../ipad-f06-dynamo/keys.ts';
 import { createProductionHandler, readProductionConfig } from './production.ts';
 
 const a='00000000-0000-0000-0000-000000000001', b='00000000-0000-0000-0000-000000000002';
@@ -81,6 +81,40 @@ test('DynamoDB Local commits tied results, projects public rows, and replays wit
     const queries=calls.filter(([name])=>name==='QueryCommand');
     assert.equal(queries.length,2);
     assert(queries.every(([,input])=>input.IndexName===GSI && input.ProjectionExpression==='displayName, publicScore' && input.Limit===20));
+
+    // A separate run with the same points is not a replay or a new personal best.
+    const readScore=async Key=>(await db.send(new GetCommand({TableName:table,Key,ConsistentRead:true}))).Item;
+    const originalRun=await readScore(runKey(r2.body.runId));
+    const PK=gameKey(originalRun.gameId,originalRun.boardId);
+    const key={PK,SK:ownerKey(originalRun.ownerDigest)}, meta={PK,SK:'META'};
+    const originalOwner=await readScore(key), priorMeta=await readScore(meta);
+    assert.equal(originalOwner.displayName,'Beta');
+    assert.equal(originalOwner.bestScore,beta.score);
+    assert.equal(originalOwner.publicScore,beta.score);
+    const tied=await request('POST',game+'/runs',b);
+    assert.equal(tied.status,201);
+    assert.notEqual(tied.body.runId,r2.body.runId);
+    await db.send(new UpdateCommand({TableName:table,Key:runKey(tied.body.runId),
+      ConditionExpression:'attribute_exists(PK)',UpdateExpression:'SET #seed = :seed',
+      ExpressionAttributeNames:{'#seed':'seed'},ExpressionAttributeValues:{':seed':42}}));
+    const replacement=finishData('Replacement');
+    assert.equal(replacement.score,beta.score);
+    const beforeTie=tx();
+    assert.deepEqual(await finish(tied,b,replacement.body),score);
+    assert.equal(tx(),beforeTie+1);
+    const receipt=await readScore(runKey(tied.body.runId)), updatedMeta=await readScore(meta);
+    assert.equal(receipt.receiptScore,beta.score);
+    assert.match(receipt.receiptDigest,/^[a-f0-9]{64}$/);
+    assert.equal(updatedMeta.seqNum,nextSequence(priorMeta.seqNum));
+    assert.deepEqual(await readScore(key),originalOwner);
+    assert.deepEqual(await request('GET',game+'/ranking',a),ranks);
+
+    assert.deepEqual(await finish(tied,b,replacement.body),score);
+    assert.equal(tx(),beforeTie+1);
+    assert.deepEqual(await readScore(runKey(tied.body.runId)),receipt);
+    assert.deepEqual(await readScore(meta),updatedMeta);
+    assert.deepEqual(await readScore(key),originalOwner);
+    assert.deepEqual(await request('GET',game+'/ranking',a),ranks);
 });
 
 test('DynamoDB Local keeps private saves and receipts atomic across stale writes and replay',async()=>{
