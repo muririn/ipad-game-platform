@@ -72,7 +72,16 @@ def trial(b,endpoint,width,height):
     walk(b,'-1,0',3);before=state(b);image=canvas_png(b)
     swing(b,'touchCancel');assert state(b)==before
     swing(b,'touchEnd');eventually(lambda:state(b)['axis']=='x');assert canvas_png(b)!=image
-    walk(b,'1,0',8);assert state(b)['x']==6 and state(b)['z']==3
+    assert (state(b)['x'],state(b)['z'],state(b)['phase'])==(2,3,'carry'),state(b)
+    b.js("""window.carryNavTaps=0;document.querySelector('nav').addEventListener('click',e=>{if(e.isTrusted&&e.target.closest('button'))++window.carryNavTaps;});""")
+    for i in range(1,9):
+        walk(b,'1,0')
+        expected=2+i*.5
+        try:eventually(lambda:state(b)['x']==expected)
+        except AssertionError as error:raise AssertionError(('expected movement',expected,state(b),b.js('return window.carryNavTaps'),rendered(b))) from error
+        assert state(b)['z']==3 and state(b)['phase']=='carry'
+        assert b.js('return window.carryNavTaps')==i
+    assert state(b)['x']==6 and state(b)['z']==3
     b.touch(*current_handle(b));done=state(b);assert done['phase']=='set' and rendered(b)
     b.api('/refresh',{});eventually(lambda:rendered(b));b.touch(*current_handle(b));assert state(b)==done
     assert b.js('return localStorage.getItem(arguments[0])',SENTINEL)=='1'
