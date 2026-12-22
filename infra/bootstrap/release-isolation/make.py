@@ -1,6 +1,7 @@
 """Offline generator. Role creation is opt-in; newly created roles start blocked."""
 import json
 REGION="ap-northeast-1"
+STOP_POLICY_NAME="ipad-game-release-latch-tokyo-v1"
 SUB="repo:muririn@51231871/ipad-game-platform@1499292716:environment:"
 def sub(value): return {"Fn::Sub":value}
 def statement(actions,resources,condition=None):
@@ -15,6 +16,7 @@ def template():
     runtime=s3+"ipad-game-lambda-artifacts-"+suffix
     tags=[{"Key":"Project","Value":"ipad-game"}]
     stop={"Type":"AWS::IAM::ManagedPolicy","Properties":{"Path":"/ipad-game/budget/",
+        "ManagedPolicyName":STOP_POLICY_NAME,
         "Description":"Independent fail-closed latch for narrowly scoped GitHub release credentials.",
         "PolicyDocument":policy([{"Effect":"Deny","Action":["s3:PutObject"],"Resource":[sub(web+"/*"),sub(runtime+"/*")]}])}}
     conf={"AWSTemplateFormatVersion":"2010-09-09",

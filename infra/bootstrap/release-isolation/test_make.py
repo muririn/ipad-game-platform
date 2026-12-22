@@ -1,3 +1,5 @@
+import json
+from pathlib import Path
 import unittest
 from make import template,SUB
 class Test(unittest.TestCase):
@@ -8,6 +10,14 @@ class Test(unittest.TestCase):
         stop=t["Resources"]["ReleaseStop"]["Properties"]["PolicyDocument"]["Statement"]
         self.assertEqual(stop[0]["Action"],["s3:PutObject"])
         self.assertEqual(stop[0]["Effect"],"Deny")
+    def test_exact_stop_policy_identity_and_checked_in_template(self):
+        generated = template()
+        checked_in = json.loads(Path(__file__).with_name("release-roles.json").read_text())
+        self.assertEqual(checked_in, generated)
+        properties = generated["Resources"]["ReleaseStop"]["Properties"]
+        self.assertEqual(properties["ManagedPolicyName"], "ipad-game-release-latch-tokyo-v1")
+        self.assertEqual(properties["Path"], "/ipad-game/budget/")
+
     def test_exact_trust_and_narrow_permissions(self):
         t=template()
         for role,env in [("StaticPublisher","production-static-release"),("RuntimeIngest","production-runtime-ingest")]:

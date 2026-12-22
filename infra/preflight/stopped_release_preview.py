@@ -12,10 +12,10 @@ import release_change_set_inventory as scan
 
 REGION = scan.REGION
 STACK = scan.STACK
-CHANGE = "stopped-bootstrap-v1"
+CHANGE = "stopped-bootstrap-v2"
 SESSION = "ipad-game-release-preview"
 SOURCE = Path(__file__).resolve().parents[1] / "bootstrap/release-isolation/release-roles.json"
-DIGEST = "3b49819abd4e60e6aa4f2fab5a222121e2b9c12d05cf0b68918eb785b23f45ba"
+DIGEST = "0f04b60e9581889fc766a32049a649c51e0aac2c0a3788987ef4cc587405e0bf"
 TYPES = {"StaticPublisher": "AWS::IAM::Role", "RuntimeIngest": "AWS::IAM::Role",
          "ReleaseStop": "AWS::IAM::ManagedPolicy"}
 PARAMETERS = {"CreateReleaseRoles": "true", "ReleaseLatch": "stopped"}

@@ -56,6 +56,12 @@ class TestPreview(unittest.TestCase):
                 self.assertEqual(preview.prepare(invoke, ACCOUNT), "HOLD_STACK_NOT_PROVEN_ABSENT")
             invoke.assert_not_called()
 
+    def test_previous_preview_is_not_a_valid_replacement(self):
+        self.assertEqual(preview.CHANGE, "stopped-bootstrap-v2")
+        body = json.loads(preview.SOURCE.read_text())
+        del body["Resources"]["ReleaseStop"]["Properties"]["ManagedPolicyName"]
+        self.assertEqual(self.evaluate(body=body)[0], "HOLD_TEMPLATE_READBACK")
+
     def test_reject_unexpected_template(self):
         self.assertEqual(self.evaluate(body={})[0], "HOLD_TEMPLATE_READBACK")
 
