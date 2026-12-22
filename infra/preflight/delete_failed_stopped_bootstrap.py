@@ -50,16 +50,22 @@ def caller(invoke, account, session):
         raise ValueError
 
 
-def service_errors(result, op):
+def service_error(result):
     if result.returncode == 0:
-        return []
-    matches = re.findall(r"^(?:aws: \[ERROR\]: )?An error occurred \((\w+)\) when calling "
-                         r"the (\w+) operation:", result.stderr, re.M)
-    return [code for code, name in matches] if len(matches) == 1 and matches[0][1] == op else []
+        return None, None
+    try:
+        payload = p.strict_json(result.stderr)
+        code, message = payload["Code"], payload["Message"]
+        if isinstance(message, str) and isinstance(code, str) and re.fullmatch(r"[A-Za-z0-9]+", code):
+            return code, message
+    except (ValueError, KeyError, TypeError):
+        pass
+    return None, None
 
 
-def missing(result, code, op):
-    return service_errors(result, op) == [code]
+def missing(result, code):
+    observed, _ = service_error(result)
+    return observed == code
 
 
 def read_failed_stack(invoke, account, session, bound=None, mark=lambda _: None):
@@ -121,10 +127,9 @@ def check(invoke, account, session, bound=None, mark=lambda _: None):
     mark("ABSENT_ROLES")
     for arn in roles.values():
         result = invoke("iam", "get-role", "--role-name", arn.rsplit("/", 1)[-1])
-        if not missing(result, "NoSuchEntity", "GetRole"):
-            errors = service_errors(result, "GetRole")
-            signal = ("PRESENT" if result.returncode == 0 else "DENIED" if errors and
-                      errors[0] in {"AccessDenied", "AccessDeniedException", "UnauthorizedOperation"} else "UNPROVEN")
+        if not missing(result, "NoSuchEntity"):
+            error, _ = service_error(result)
+            signal = ("PRESENT" if result.returncode == 0 else "DENIED" if error in {"AccessDenied", "AccessDeniedException", "UnauthorizedOperation"} else "UNPROVEN")
             mark("ABSENT_ROLE_" + signal)
             raise ValueError
     mark("UNUSED_POLICY")
@@ -161,8 +166,9 @@ def diagnosis(invoke, account, mark=lambda _: None):
     def inspect(verb, *args):
         result = invoke("cloudformation", verb, "--stack-name", stack, *args)
         if result.returncode:
-            return ("DENIED" if re.search(r"\((?:AccessDenied|AccessDeniedException|UnauthorizedOperation)\)",
-                                           result.stderr) else "ERROR"), None
+            code, _ = service_error(result)
+            return ("DENIED" if code in {"AccessDenied", "AccessDeniedException", "UnauthorizedOperation"}
+                    else "ERROR"), None
         try:
             return "OK", p.strict_json(result.stdout)
         except (ValueError, TypeError):
@@ -224,7 +230,8 @@ def read_after(invoke, account, stack, sleep=time.sleep, mark=lambda _: None):
     roles, policy = a.iam_targets(account, a.template())
     for _ in range(25):
         result = invoke("cloudformation", "describe-stacks", "--stack-name", stack)
-        vanished = missing(result, "ValidationError", "DescribeStacks") and "does not exist" in result.stderr
+        code, message = service_error(result)
+        vanished = code == "ValidationError" and message.startswith("Stack with id ") and message.endswith(" does not exist")
         if not vanished:
             if result.returncode:
                 raise ValueError
@@ -238,8 +245,8 @@ def read_after(invoke, account, stack, sleep=time.sleep, mark=lambda _: None):
             if state != "DELETE_COMPLETE":
                 return "HOLD_STOPPED_CLEANUP_STACK_NOT_DELETED"
         mark("RESIDUAL_READBACK")
-        if missing(invoke("iam", "get-policy", "--policy-arn", policy), "NoSuchEntity", "GetPolicy") and all(
-                missing(invoke("iam", "get-role", "--role-name", arn.rsplit("/", 1)[-1]), "NoSuchEntity", "GetRole")
+        if missing(invoke("iam", "get-policy", "--policy-arn", policy), "NoSuchEntity") and all(
+                missing(invoke("iam", "get-role", "--role-name", arn.rsplit("/", 1)[-1]), "NoSuchEntity")
                 for arn in roles.values()):
             return "STOPPED_CLEANUP_CONFIRMED"
         sleep(4)
@@ -264,7 +271,7 @@ def main():
         if verb not in allowed.get(service, ()) or (verb == "delete-stack" and phase != "remove"):
             raise ValueError
         return subprocess.run(["aws", "--no-cli-pager", "--no-cli-auto-prompt", "--region", p.REGION,
-                               "--output", "json", service, verb, *args], capture_output=True, text=True,
+                               "--output", "json", "--cli-error-format", "json", service, verb, *args], capture_output=True, text=True,
                               timeout=12, env={**os.environ, "AWS_MAX_ATTEMPTS": "1"})
 
     def output(**values):
