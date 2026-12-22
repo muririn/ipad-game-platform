@@ -22,3 +22,7 @@ export function restore(v){
   (v.held!==null&&(!tags.includes(v.held)||v.placed.includes(v.held))))return initial();
   return {x:v.x,z:v.z,held:v.held,placed:[...v.placed]};
 }
+
+export const dispatchCard=Object.freeze({x:5,y:1.05,z:1});
+export function dispatchReady(s){return s.held===null&&s.placed.includes('tagA')&&s.placed.includes('tagB');}
+export function canReadDispatch(s){return dispatchReady(s)&&Math.abs(s.x-dispatchCard.x)+Math.abs(s.z-dispatchCard.z)<=1;}

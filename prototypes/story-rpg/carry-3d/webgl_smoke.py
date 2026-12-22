@@ -82,7 +82,13 @@ def trial(b,endpoint,width,height):
     b.api('/url',{'url':endpoint});eventually(lambda:rendered(b))
     b.js('localStorage.setItem(arguments[0],"1")',SENTINEL)
     tap(b,*current_handle(b));assert state(b) is None
-    walk(b,'1,0',3);swing(b,'touchCancel');assert state(b)['phase']=='near'
+    # Real WebDriver Space on a native button exercises the pointerless click fallback.
+    [button]=b.api('/elements',{'using':'css selector','value':'button[data-d="1,0"]'})
+    button_id=button['element-6066-11e4-a52e-4f735466cecf']
+    b.js("""window.carryKeyboard=0;document.querySelector('nav').addEventListener('click',e=>{if(e.isTrusted&&e.detail===0&&!e.pointerType)++window.carryKeyboard;});""")
+    b.api(f'/element/{button_id}/value',{'text':' ','value':[' ']})
+    assert state(b)['px']==.5 and state(b)['phase']=='near' and b.js('return window.carryKeyboard')==1
+    walk(b,'1,0',2);swing(b,'touchCancel');assert state(b)['phase']=='near'
     tap(b,*current_handle(b));assert state(b)['phase']=='carry'
     walk(b,'1,0',3);blocked=state(b);assert blocked['x']==3.5
     walk(b,'1,0');assert state(b)==blocked and '角が当たる' in b.js('return document.querySelector("output").textContent')
@@ -92,14 +98,14 @@ def trial(b,endpoint,width,height):
     swing(b,'touchCancel');assert state(b)==before
     swing(b,'touchEnd');eventually(lambda:state(b)['axis']=='x');eventually(lambda:frame_signature(b)['serial']>image['serial'] and frame_signature(b)['hash']!=image['hash'])
     assert (state(b)['x'],state(b)['z'],state(b)['phase'])==(2,3,'carry'),state(b)
-    b.js("""window.carryNavTaps=0;document.querySelector('nav').addEventListener('click',e=>{if(e.isTrusted&&e.target.closest('button'))++window.carryNavTaps;});""")
+    b.js("""window.carryNavReleases=0;document.querySelector('nav').addEventListener('pointerup',e=>{if(e.isTrusted&&e.isPrimary&&e.pointerType==='touch'&&e.target.closest('button')?.dataset.d==='1,0')++window.carryNavReleases;});""")
     for i in range(1,9):
         walk(b,'1,0')
         expected=2+i*.5
         try:eventually(lambda:state(b)['x']==expected)
-        except AssertionError as error:raise AssertionError(('expected movement',expected,state(b),b.js('return window.carryNavTaps'),rendered(b),b.js('return window.carryEvents'),b.js('return [visualViewport.offsetLeft,visualViewport.offsetTop,visualViewport.scale,visualViewport.width,visualViewport.height]'))) from error
+        except AssertionError as error:raise AssertionError(('expected movement',expected,state(b),b.js('return window.carryNavReleases'),rendered(b),b.js('return window.carryEvents'),b.js('return [visualViewport.offsetLeft,visualViewport.offsetTop,visualViewport.scale,visualViewport.width,visualViewport.height]'))) from error
         assert state(b)['z']==3 and state(b)['phase']=='carry'
-        assert b.js('return window.carryNavTaps')==i
+        assert b.js('return window.carryNavReleases')==i
     assert state(b)['x']==6 and state(b)['z']==3
     tap(b,*current_handle(b));done=state(b);assert done['phase']=='set' and rendered(b)
     b.api('/refresh',{});eventually(lambda:rendered(b));tap(b,*current_handle(b));assert state(b)==done

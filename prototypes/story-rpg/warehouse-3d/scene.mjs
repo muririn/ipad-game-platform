@@ -1,5 +1,5 @@
 /* global document */
-import {advance,initial,key,restore,tap,targets} from './model.mjs';
+import {advance,initial,key,restore,tap,targets,dispatchCard,dispatchReady,canReadDispatch} from './model.mjs';
 const canvas=document.querySelector('canvas'),out=document.querySelector('output');
 const gl=canvas.getContext('webgl',{alpha:false,antialias:true});
 let unavailable=false;
@@ -24,7 +24,7 @@ function start(gl){
   const point=gl.getAttribLocation(program,'point');gl.enableVertexAttribArray(point);gl.vertexAttribPointer(point,4,gl.FLOAT,false,0,0);
   const at=gl.getUniformLocation(program,'at'),size=gl.getUniformLocation(program,'size'),tint=gl.getUniformLocation(program,'tint'),scale=gl.getUniformLocation(program,'scale');
   gl.enable(gl.DEPTH_TEST);gl.clearColor(.14,.20,.24,1);
-  let s=initial(),canSave=true,sx,sy;
+  let s=initial(),canSave=true,sx,sy,dispatchEnabled=false,dispatchRead=false;
   try{s=restore(JSON.parse(globalThis.localStorage.getItem(key)));}catch{canSave=false;}
   const box=(x,y,z,w,h,d,color)=>{gl.uniform3f(at,x,y,z);gl.uniform3f(size,w,h,d);gl.uniform3fv(tint,color);gl.drawArrays(gl.TRIANGLES,0,36);};
   const cream=[.91,.84,.63],wood=[.53,.34,.19],wall=[.3,.43,.49],ink=[.12,.11,.10],green=[.43,.64,.44],red=[.69,.25,.21];
@@ -53,6 +53,7 @@ function start(gl){
         label(x,.68,z+.29,kind);if(done){box(x,.84,z+.29,.29,.07,.07,green);label(x,.16,z+.29,kind);}
       }
     }
+    if(dispatchEnabled&&!dispatchRead&&dispatchReady(s)){const {x,y,z}=dispatchCard;box(x,y-.48,z,.42,.94,.39,wood);box(x,y,z,.46,.33,.08,cream);box(x,y+.065,z+.043,.25,.043,.022,ink);box(x,y-.04,z+.043,.20,.043,.022,ink);}
     box(s.x,.29,s.z,.32,.58,.31,red);box(s.x,.69,s.z,.35,.27,.31,cream);box(s.x,.85,s.z,.44,.08,.38,red);
     if(s.held)label(s.x+.26,.49,s.z+.19,s.held.at(-1));
     if(gl.isContextLost()||gl.getError()!==gl.NO_ERROR){unavailable=true;out.textContent='3D表示を描画できません。';for(const button of document.querySelectorAll('nav button'))button.disabled=true;}
@@ -74,11 +75,24 @@ function start(gl){
       const shelf=id.startsWith('shelf'),u=x-2.5,v=z-2+(shelf ? .29 : .33),y=shelf ? .68 : .64;
       const screenX=(1+(u-v)*.866*sx)*rect.width/2,screenY=(1-(y*.9-(u+v)*.42)*sy)*rect.height/2;
       return {id,distance:Math.hypot(px-screenX,py-screenY)};
-    }).sort((a,b)=>a.distance-b.distance);
+    });
+    if(dispatchEnabled&&!dispatchRead&&dispatchReady(s)){
+      const {x,y,z}=dispatchCard,u=x-2.5,v=z-2;
+      hits.push({id:'dispatch',distance:Math.hypot(px-(1+(u-v)*.866*sx)*rect.width/2,py-(1-(y*.9-(u+v)*.42)*sy)*rect.height/2)});
+    }
+    hits.sort((a,b)=>a.distance-b.distance);
     if(!hits.length||hits[0].distance>Math.max(18,Math.min(rect.width,rect.height)*.06))return;
-    const id=hits[0].id,next=tap(s,id);
+    const id=hits[0].id;
+    if(id==='dispatch'){
+      if(!event.isTrusted||!canReadDispatch(s)){report('荷送札のすぐ隣まで寄ろう。');return;}
+      dispatchRead=true;render();if(unavailable)return;
+      report('荷送札に「16:40、渡し守ルゥ」と書いてある。');
+      document.dispatchEvent(new globalThis.Event('warehouse-dispatch-read'));return;
+    }
+    const next=tap(s,id);
     if(next===s){report('札や棚の隣まで歩き、模様が同じ棚を選ぼう。札は失われません。');return;}
     change(next,next.held?'札を持ち上げた。同じ模様の棚へ。':next.placed.length===2?'仕分け完了。駅員が明日の便に載せます。':'棚に札を戻した。持ち主もひと安心。');
   });
+  document.addEventListener('warehouse-dispatch-enabled',()=>{if(!dispatchEnabled&&!unavailable){dispatchEnabled=true;render();}});
   globalThis.addEventListener('resize',render);render();report(s.placed.length===2?'仕分け完了。':'木箱の札を見てみよう。');
 }

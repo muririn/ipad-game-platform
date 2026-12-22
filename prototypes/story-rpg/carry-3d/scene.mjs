@@ -69,7 +69,31 @@ function start(gl){
   function commit(next,text){if(unavailable)return;if(next!==s){s=next;try{globalThis.localStorage.setItem(key,JSON.stringify(s));}catch{canSave=false;}}render();report(text??hint());}
   function cancel(){drag=null;render();report(hint());}
   function move(dx,dz){if(unavailable||drag)return;const next=walk(s,dx,dz);commit(next,next===s&&s.phase==='carry'?'箱の角が当たる。少し引いて向きを変えよう。':undefined);}
-  document.querySelector('nav').addEventListener('click',e=>{const d=e.target.closest('button')?.dataset.d;if(d)move(...d.split(',').map(v=>Number(v)/2));});
+  const nav=document.querySelector('nav');
+  const navMove=button=>{const d=button?.dataset.d;if(d)move(...d.split(',').map(v=>Number(v)/2));};
+  let navPointer=null;
+  nav.addEventListener('pointerdown',e=>{
+    const button=e.target.closest('button[data-d]');
+    if(unavailable||drag||navPointer||!e.isPrimary||e.button!==0||!button||button.disabled)return;
+    navPointer={id:e.pointerId,button,x:e.clientX,y:e.clientY,travel:0};
+  });
+  document.addEventListener('pointermove',e=>{
+    if(navPointer?.id!==e.pointerId)return;
+    navPointer.travel=Math.max(navPointer.travel,Math.hypot(e.clientX-navPointer.x,e.clientY-navPointer.y));
+  });
+  document.addEventListener('pointerup',e=>{
+    if(navPointer?.id!==e.pointerId)return;
+    const {button,x,y,travel}=navPointer;navPointer=null;
+    if(!e.isPrimary||button.disabled||Math.max(travel,Math.hypot(e.clientX-x,e.clientY-y))>7)return;
+    if(document.elementFromPoint(e.clientX,e.clientY)?.closest('button[data-d]')===button)navMove(button);
+  });
+  for(const type of ['pointercancel','lostpointercapture'])document.addEventListener(type,e=>{if(navPointer?.id===e.pointerId)navPointer=null;});
+  globalThis.addEventListener('blur',()=>{navPointer=null;});
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)navPointer=null;});
+  nav.addEventListener('click',e=>{
+    // A touch release already moved, even on devices that omit the compatibility click.
+    if(e.detail===0&&!e.pointerType)navMove(e.target.closest('button[data-d]'));
+  });
   const keys={ArrowUp:[0,-.5],ArrowDown:[0,.5],ArrowLeft:[-.5,0],ArrowRight:[.5,0]};
   globalThis.addEventListener('keydown',e=>{if(Object.hasOwn(keys,e.key)){e.preventDefault();move(...keys[e.key]);}});
   canvas.addEventListener('pointerdown',e=>{

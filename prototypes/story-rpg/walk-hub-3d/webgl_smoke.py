@@ -49,9 +49,10 @@ def back(b,where):
     assert where in b.js('return document.querySelector("#where").textContent')
 
 def watch_receipts(b):
-    b.js('''window.clockProbeCount=0;window.clueChanges=0;
-      addEventListener('message',e=>{if(e.data?.kind==='clock-done')++window.clockProbeCount;});
-      new MutationObserver(entries=>window.clueChanges+=entries.length).observe(document.querySelector('#hubClue'),{attributes:true,attributeFilter:['hidden']});''')
+    b.js('''window.clockProbeCount=0;window.clueChanges=0;window.dispatchProbeCount=0;window.dispatchChanges=0;
+      addEventListener('message',e=>{if(e.data?.kind==='clock-done')++window.clockProbeCount;if(e.data?.kind==='dispatch-done')++window.dispatchProbeCount;});
+      new MutationObserver(entries=>window.clueChanges+=entries.length).observe(document.querySelector('#hubClue'),{attributes:true,attributeFilter:['hidden']});
+      new MutationObserver(entries=>window.dispatchChanges+=entries.length).observe(document.querySelector('#dispatchGoal'),{attributes:true,attributeFilter:['hidden']});''')
 
 def read_init(b):
     to_child(b)
@@ -60,8 +61,10 @@ def read_init(b):
         return b.js('return window.__clockInit')
     finally:to_host(b)
 
-def sent_fake(b,data,endpoint,other_url=None):
-    before=b.js('return window.clockProbeCount')
+def sent_fake(b,data,endpoint,other_url=None,dispatch=False):
+    probe='dispatchProbeCount' if dispatch else 'clockProbeCount'
+    target='#dispatchGoal' if dispatch else '#hubClue'
+    before=b.js('return window[arguments[0]]',probe)
     origin=urlsplit(endpoint)
     host=origin.scheme+'://'+origin.netloc
     if other_url:
@@ -72,14 +75,14 @@ def sent_fake(b,data,endpoint,other_url=None):
             eventually(lambda:b.js('return document.readyState==="complete"&&location.href===arguments[0]',other_url))
             b.js('window.parent.postMessage(arguments[0],arguments[1])',data,host)
         finally:to_host(b)
-        eventually(lambda:b.js('return window.clockProbeCount')==before+1)
+        eventually(lambda:b.js('return window[arguments[0]]',probe)==before+1)
         b.js("document.querySelector('#rogue').remove()")
     else:
         to_child(b)
         try:b.js('window.parent.postMessage(arguments[0],arguments[1])',data,host)
         finally:to_host(b)
-        eventually(lambda:b.js('return window.clockProbeCount')==before+1)
-    assert b.js('return document.querySelector("#hubClue").hidden')
+        eventually(lambda:b.js('return window[arguments[0]]',probe)==before+1)
+    assert b.js('return document.querySelector(arguments[0]).hidden',target)
 
 def drag_clock(b,end,start=(0,-51)):
     rect(b,'#sceneFrame')
@@ -91,6 +94,42 @@ def drag_clock(b,end,start=(0,-51)):
     def mv(dx,dy):return {'type':'pointerMove','duration':150,'origin':'viewport','x':round(cx+dx),'y':round(cy+dy)}
     b.api('/actions',{'actions':[{'type':'pointer','id':'clocktouch','parameters':{'pointerType':'touch'},'actions':[mv(*start),{'type':'pointerDown','button':0},mv(*end),{'type':'pointerUp','button':0}]}]})
 
+def warehouse_hit(b,x,y,z):
+    rect(b,'#sceneFrame');to_child(b)
+    try:cx,cy,w,h=rect(b,'canvas')
+    finally:to_host(b)
+    fx,fy,ix,iy=b.js("const f=document.querySelector('#sceneFrame'),r=f.getBoundingClientRect();return [r.left,r.top,f.clientLeft,f.clientTop];")
+    u=x-2.5;v=z-2;p=min(w,h)
+    b.touch(fx+ix+cx+(w+(u-v)*.866*.23*p)/2,fy+iy+cy+(h-(y*.9-(u+v)*.42)*.28*p)/2)
+
+def warehouse_walk(b,step,n=1):
+    for _ in range(n):tap_child(b,f'button[data-d="{step}"]')
+
+def warehouse_status(b):
+    to_child(b)
+    try:return b.js("return document.querySelector('output').textContent")
+    finally:to_host(b)
+
+def dispatch_trial(b):
+    # The initial warehouse entry has already moved one step up to (0,1).
+    warehouse_hit(b,1,.64,1.33)
+    assert '持ち上げた' in warehouse_status(b)
+    warehouse_walk(b,'0,1');warehouse_walk(b,'1,0',3);warehouse_walk(b,'0,1')
+    warehouse_hit(b,4,.68,3.29)
+    assert '失われません' in warehouse_status(b)
+    assert b.js('return document.querySelector("#dispatchGoal").hidden')
+    warehouse_walk(b,'0,-1',2);warehouse_hit(b,4,.68,1.29)
+    warehouse_walk(b,'0,1');warehouse_walk(b,'-1,0',2);warehouse_hit(b,1,.64,3.33)
+    warehouse_walk(b,'1,0',2);warehouse_walk(b,'0,1');warehouse_hit(b,4,.68,3.29)
+    assert '仕分け完了' in warehouse_status(b)
+    warehouse_hit(b,5,1.05,1)
+    assert '隣' in warehouse_status(b) and b.js('return document.querySelector("#dispatchGoal").hidden')
+    warehouse_walk(b,'0,-1');warehouse_walk(b,'1,0',2);warehouse_hit(b,5,1.05,1)
+    eventually(lambda:b.js('return window.dispatchChanges===1 && !document.querySelector("#dispatchGoal").hidden'))
+    assert '渡し守ルゥ' in warehouse_status(b)
+    warehouse_hit(b,5,1.05,1)
+    assert b.js('return window.dispatchProbeCount')==3
+
 def browser_case(b,endpoint,urls,width,height,missing=False):
     b.cdp('Emulation.setDeviceMetricsOverride',width=width,height=height,deviceScaleFactor=1,mobile=True)
     b.cdp('Emulation.setTouchEmulationEnabled',enabled=True)
@@ -100,7 +139,17 @@ def browser_case(b,endpoint,urls,width,height,missing=False):
     install(b)
     watch_receipts(b)
     tap(b,'#clock');assert b.js('return document.querySelectorAll("iframe").length')==0
-    walk(b,'-1,0',3);walk(b,'0,-1',3);eventually(lambda:rendered(b))
+    if not missing:
+        walk(b,'1,0',3);walk(b,'0,-1',3);tap(b,'#warehouse')
+        frame_ready(b,'canvas')
+        to_child(b)
+        try:assert b.js('return document.readyState==="complete" && !window.__clockInit')
+        finally:to_host(b)
+        assert b.js('return document.querySelector("#dispatchGoal").hidden')
+        back(b,'荷物倉庫');walk(b,'-1,0',6)
+    else:
+        walk(b,'-1,0',3);walk(b,'0,-1',3)
+    eventually(lambda:rendered(b))
     tap(b,'#clock')
     eventually(lambda:b.js('return !!document.querySelector("#sceneFrame")'))
     if missing:
@@ -153,6 +202,14 @@ def browser_case(b,endpoint,urls,width,height,missing=False):
         assert b.js('return !document.querySelector("#hubClue").hidden && window.clueChanges===1')
     walk(b,'1,0',6);tap(b,'#warehouse')
     frame_ready(b,'canvas');isolated(b,'warehouse',urls['warehouse'])
+    if not missing:
+        old_dispatch=read_init(b)
+        assert old_dispatch['kind']=='dispatch-init'
+        back(b,'荷物倉庫');tap(b,'#warehouse');frame_ready(b,'canvas')
+        current_dispatch=read_init(b)
+        assert current_dispatch['visit']>old_dispatch['visit'] and current_dispatch['token']!=old_dispatch['token']
+        sent_fake(b,{**old_dispatch,'kind':'dispatch-done'},endpoint,dispatch=True)
+        sent_fake(b,{**current_dispatch,'kind':'dispatch-done'},endpoint,urls['warehouse'],dispatch=True)
     to_child(b)
     try:
         assert b.js('return localStorage.getItem(arguments[0])',SENTINEL) is None
@@ -164,7 +221,15 @@ def browser_case(b,endpoint,urls,width,height,missing=False):
         eventually(lambda:rendered(b))
         assert b.js('return JSON.parse(localStorage.getItem(arguments[0])).z===1 && window.hubTouches>=1',WAREHOUSE)
     finally:to_host(b)
+    if not missing:
+        dispatch_trial(b)
     back(b,'荷物倉庫')
+    if not missing:
+        assert b.js('return document.querySelector("#dispatchGoal").textContent.includes("ルゥ") && window.dispatchChanges===1')
+        tap(b,'#warehouse');frame_ready(b,'canvas')
+        warehouse_hit(b,5,1.05,1)
+        assert b.js('return window.dispatchProbeCount===3 && window.dispatchChanges===1')
+        back(b,'荷物倉庫')
     assert b.js('return localStorage.getItem(arguments[0])',SENTINEL)=='host-only'
     assert b.js('return localStorage.getItem(arguments[0])',WAREHOUSE) is None
     print(f'{width}x{height}: isolated real 3D foyer/child navigation; failed child={missing}; actual touch and return',flush=True)
