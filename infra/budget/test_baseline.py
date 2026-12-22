@@ -55,8 +55,18 @@ class Baseline(unittest.TestCase):
         self.assertEqual(role["Condition"], "EnableIsolatedReleaseFreeze")
         stmt, = role["Properties"]["Policies"][0]["PolicyDocument"]["Statement"]
         self.assertEqual(stmt["Action"], ["iam:AttachRolePolicy", "iam:DetachRolePolicy"])
+        release = json.loads((Path(__file__).resolve().parents[1] / "bootstrap" /
+                              "release-isolation" / "release-roles.json").read_text())
+        deployment_roles = [
+            release["Resources"][key]["Properties"]
+            for key in ("StaticPublisher", "RuntimeIngest")
+        ]
+        self.assertEqual([role["RoleName"] for role in deployment_roles], targets)
         self.assertEqual(stmt["Resource"], [
-            {"Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/" + n} for n in targets])
+            {"Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role"
+                        + role["Path"] + role["RoleName"]}
+            for role in deployment_roles
+        ])
         self.assertEqual(stmt["Condition"], {"ArnEquals": {"iam:PolicyARN": {"Ref": "FreezeReleasePolicy"}}})
 
     def invoke(self, event=EVENT, budget=BUDGET, zero=0, error=None):

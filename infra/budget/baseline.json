@@ -535,10 +535,10 @@
                   ],
                   "Resource": [
                     {
-                      "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/ipad-game-static-publisher"
+                      "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/ipad-game/release/ipad-game-static-publisher"
                     },
                     {
-                      "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/ipad-game-runtime-ingest"
+                      "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/ipad-game/release/ipad-game-runtime-ingest"
                     }
                   ],
                   "Condition": {
