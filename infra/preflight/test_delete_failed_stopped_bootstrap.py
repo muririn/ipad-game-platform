@@ -13,7 +13,7 @@ ROLES, POLICY = c.a.iam_targets(ACCOUNT, BODY)
 
 
 def err(code, op="GetRole", msg="missing"):
-    return SimpleNamespace(returncode=255, stdout="", stderr=f"An error occurred ({code}) when calling the {op} operation: {msg}")
+    return SimpleNamespace(returncode=255, stdout="", stderr=json.dumps({"Code": code, "Message": msg}))
 
 
 class AWS:
@@ -41,7 +41,7 @@ class AWS:
         if op == "get-role":
             return err(self.missing_role)
         if self.deleted and op == "describe-stacks":
-            return err("ValidationError", "DescribeStacks", "stack does not exist")
+            return err("ValidationError", "DescribeStacks", "Stack with id example does not exist")
         if self.deleted and op == "get-policy":
             return err("NoSuchEntity", "GetPolicy")
         if op == "delete-stack":
@@ -129,15 +129,15 @@ class TestCleanup(unittest.TestCase):
     def test_replacement_with_same_name(self):
         self.denies(lambda aws: aws.policy.update(PolicyId="new-object"))
 
-    def test_modern_aws_cli_error_format_and_operation_scope(self):
-        reply = err("NoSuchEntity", "GetRole")
-        reply.stderr = "aws: [ERROR]: " + reply.stderr
-        self.assertTrue(c.missing(reply, "NoSuchEntity", "GetRole"))
-        self.assertFalse(c.missing(reply, "NoSuchEntity", "GetPolicy"))
-        reply.stderr += "\n" + reply.stderr
-        self.assertFalse(c.missing(reply, "NoSuchEntity", "GetRole"))
-        reply = err("AccessDenied", "GetRole", "NoSuchEntity is not an error code here")
-        self.assertFalse(c.missing(reply, "NoSuchEntity", "GetRole"))
+    def test_only_structured_aws_codes_count(self):
+        reply = err("NoSuchEntity")
+        self.assertTrue(c.missing(reply, "NoSuchEntity"))
+        reply.stderr = 'aws: [ERROR]: An error occurred (NoSuchEntity)'
+        self.assertFalse(c.missing(reply, "NoSuchEntity"))
+        reply.stderr = '{"Code":"AccessDenied","Message":"This is not NoSuchEntity"}'
+        self.assertFalse(c.missing(reply, "NoSuchEntity"))
+        reply.stderr = '{"Code":"AccessDenied","Code":"NoSuchEntity","Message":"ambiguous"}'
+        self.assertFalse(c.missing(reply, "NoSuchEntity"))
 
     def test_role_denial_not_absence(self):
         self.denies(lambda aws: setattr(aws, "missing_role", "AccessDenied"))
