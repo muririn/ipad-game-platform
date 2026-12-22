@@ -7,11 +7,14 @@ sys.path.insert(0,str(ROOT.parents[2]/'quality'/'browser-smoke'))
 from chromedriver_fixture import eventually, rect, run_fixture
 
 PROBE='''(() => {
- window.clockProbe={draws:0,touches:0};
+ window.clockProbe={draws:0,touches:0,events:[]};
  const p=WebGLRenderingContext.prototype, draw=p.drawArrays;
  Object.defineProperty(p,'drawArrays',{value:function(...args){
    const out=draw.apply(this,args);++window.clockProbe.draws;return out;
  }});
+ for(const type of ['pointerdown','pointerup','pointercancel','lostpointercapture'])document.addEventListener(type,e=>{
+  if(e.target.closest('#face')){window.clockProbe.events.push([type,e.pointerId,e.isTrusted,e.isPrimary,Math.round(e.clientX),Math.round(e.clientY)]);if(window.clockProbe.events.length>24)window.clockProbe.events.shift();}
+ },true);
  document.addEventListener('pointerdown',e=>{
   if(e.isTrusted&&e.isPrimary&&e.pointerType==='touch'&&e.target.closest('#face'))++window.clockProbe.touches;
  },true);
@@ -46,12 +49,21 @@ UP={'type':'pointerUp','button':0}
 def hand_move(b,start,end,between=None):
     x,y,w,h=rect(b,'#face'); center=(x+w/2,y+h/2)
     start_move=moved(center,start); end_move=moved(center,end)
-    if between is None:
-        action(b,start_move,DOWN,end_move,UP)
-    else:
-        action(b,start_move,DOWN,end_move)
-        between(b)
-        action(b,UP)
+    if between is not None:
+        b.js('''const face=document.getElementById('face'), [dx,dy,kind]=arguments;
+          window.clockInjected=0;
+          function inject(e){
+            const r=face.getBoundingClientRect(),x=e.clientX-r.left-r.width/2,y=e.clientY-r.top-r.height/2;
+            if(!e.isTrusted||!e.isPrimary||e.pointerType!=='touch'||Math.hypot(x-dx,y-dy)>8)return;
+            face.removeEventListener('pointermove',inject);
+            window.clockInjected++;
+            if(kind==='foreign')face.dispatchEvent(new PointerEvent('pointercancel',{pointerId:e.pointerId+10000}));
+            else window.dispatchEvent(new Event('resize'));
+          }
+          face.addEventListener('pointermove',inject);''',end[0],end[1],between)
+    action(b,start_move,DOWN,end_move,UP)
+    if between is not None:
+        assert b.js('return window.clockInjected;')==1,('expected interruption',between,b.js('return window.clockProbe.events;'))
 
 def start(b,endpoint):
     b.api('/url',{'url':endpoint})
@@ -83,8 +95,9 @@ def trial(b,endpoint,width,height):
     get_paper_and_open_clock(b)
     hand_move(b,UPPER,QUARTER)
     assert hidden(b,'owner') and angle(b)=='rotate(90 90 90)'
-    hand_move(b,QUARTER,FORTY,lambda browser:browser.js("document.getElementById('face').dispatchEvent(new PointerEvent('pointercancel',{pointerId:99999}));"))
-    assert not hidden(b,'owner') and hidden(b,'closeup') and angle(b)=='rotate(240 90 90)'
+    hand_move(b,QUARTER,FORTY,"foreign")
+    actual=(hidden(b,'owner'),hidden(b,'closeup'),angle(b))
+    assert actual==(False,True,'rotate(240 90 90)'),(actual,b.js('return window.clockProbe.events;'),b.js('return document.querySelector("#status").textContent;'))
     assert b.js('return window.clockProbe.touches>=2;')
     click(b,'#clock')
     hand_move(b,FORTY,UPPER)
@@ -92,7 +105,7 @@ def trial(b,endpoint,width,height):
     assert start(b,endpoint)==[width,height]
     assert hidden(b,'owner') and hidden(b,'clue')
     get_paper_and_open_clock(b)
-    hand_move(b,UPPER,FORTY,lambda browser:browser.js("dispatchEvent(new Event('resize'));"))
+    hand_move(b,UPPER,FORTY,"resize")
     assert hidden(b,'owner') and hidden(b,'closeup') and angle(b)=='rotate(0 90 90)'
     click(b,'#clock'); hand_move(b,UPPER,FORTY)
     assert not hidden(b,'owner') and b.js('return window.clockProbe.touches>=2;')
