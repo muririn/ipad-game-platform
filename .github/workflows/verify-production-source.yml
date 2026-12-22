@@ -13,9 +13,10 @@ jobs:
       github.event.workflow_run.workflow_id == 456588732 &&
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.head_repository.id == 1499292716
+      github.event.workflow_run.head_repository.id == 1499292716 &&
+      github.event.workflow_run.head_sha == github.sha
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 10
     permissions:
       actions: read
       contents: read
@@ -30,3 +31,88 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -B quality/release-artifact/verify_production_source.py
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: '.nvmrc'
+          package-manager-cache: false
+      - run: npm ci
+      - name: Package and verify Lambda release candidate
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/ipad-release"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          npm run package:lambda -- "$dir"
+          unzip -t "$dir/lambda.zip"
+          node --input-type=module - "$dir" <<'JS'
+          import {createHash} from 'node:crypto';
+          import {readFileSync} from 'node:fs';
+          import {join} from 'node:path';
+          const dir = process.argv[2];
+          const zip = readFileSync(join(dir, 'lambda.zip'));
+          const manifest = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
+          const digest = createHash('sha256').update(zip).digest('hex');
+          if (manifest.zip?.name !== 'lambda.zip' || manifest.zip?.bytes !== zip.length ||
+              manifest.zip?.sha256 !== digest) throw new Error('Lambda ZIP digest mismatch');
+          JS
+          printf '%s\n' "$GITHUB_SHA" > "$dir/source-sha.txt"
+      - name: Verify synthetic release pair on main (no upload)
+        env:
+          VITE_GAME_APP_ORIGIN: https://fixture.example.com
+          VITE_COGNITO_DOMAIN: https://fixture-auth.auth.ap-northeast-1.amazoncognito.com
+          VITE_COGNITO_ISSUER: https://cognito-idp.ap-northeast-1.amazonaws.com/ap-northeast-1_Synthetic
+          VITE_COGNITO_CLIENT_ID: '12345678901234567890123456'
+          SOURCE_VERIFY_RUN: ${{ github.event.workflow_run.id }}
+          SOURCE_VERIFY_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$SOURCE_VERIFY_RUN" =~ ^[1-9][0-9]{0,18}$ && "$SOURCE_VERIFY_ATTEMPT" =~ ^[1-9][0-9]{0,8}$ ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$VITE_GAME_APP_ORIGIN" = 'https://fixture.example.com'
+          npm run build:release-like
+          stage="$(python3 quality/release-artifact/stage_frontend.py dist "$RUNNER_TEMP" "$GITHUB_SHA")"
+          trap 'rm -rf -- "$stage"' EXIT
+          manifest="$stage/artifact-manifest.json"
+          node quality/release-artifact/artifact.mjs verify dist . "$GITHUB_SHA" "$manifest"
+          python3 - dist "$stage" <<'PYTHON'
+          import hashlib, json, pathlib, sys
+          source, target = map(pathlib.Path, sys.argv[1:])
+          receipt = json.loads((target / "artifact-manifest.json").read_bytes())
+          entries = {x["path"]: x for x in receipt["files"]}
+          found = {p.relative_to(target).as_posix() for p in target.rglob("*") if p.is_file()}
+          if found != set(entries) | {"artifact-manifest.json"}:
+              raise SystemExit("Staged inventory mismatch")
+          for name, expected in entries.items():
+              a, b = (source / name).read_bytes(), (target / name).read_bytes()
+              if a != b or hashlib.sha256(b).hexdigest() != expected["sha256"]:
+                  raise SystemExit("Staged bytes mismatch")
+          PYTHON
+          digest="$(sha256sum "$manifest" | cut -d ' ' -f 1)"
+          [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+          runtime="$RUNNER_TEMP/ipad-release"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node --input-type=module - "$runtime" <<'JS'
+          import {createHash} from 'node:crypto';
+          import {readFileSync} from 'node:fs';
+          import {join} from 'node:path';
+          const dir = process.argv[2];
+          const zip = readFileSync(join(dir, 'lambda.zip'));
+          const manifest = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
+          const digest = createHash('sha256').update(zip).digest('hex');
+          if (readFileSync(join(dir, 'source-sha.txt'), 'utf8') !== process.env.GITHUB_SHA + '\n' ||
+              manifest.zip?.name !== 'lambda.zip' || manifest.zip?.bytes !== zip.length ||
+              manifest.zip?.sha256 !== digest) throw new Error('Lambda candidate binding mismatch');
+          JS
+          runtime_digest="$(sha256sum "$runtime/lambda.zip" | cut -d ' ' -f 1)"
+          [[ "$runtime_digest" =~ ^[0-9a-f]{64}$ ]]
+          printf 'Synthetic release pair only (not uploaded/deployed). Commit %s, source Verify run %s attempt %s, frontend manifest SHA-256 %s, Lambda ZIP SHA-256 %s.\n' "$GITHUB_SHA" "$SOURCE_VERIFY_RUN" "$SOURCE_VERIFY_ATTEMPT" "$digest" "$runtime_digest" > "$RUNNER_TEMP/synthetic-pair-summary.txt"
+
+      - name: Recheck current main and Verify attempt after packaging
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -B quality/release-artifact/verify_production_source.py
+          cat "$RUNNER_TEMP/synthetic-pair-summary.txt" >> "$GITHUB_STEP_SUMMARY"
