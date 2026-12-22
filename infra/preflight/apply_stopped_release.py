@@ -65,7 +65,7 @@ def policy_for(account, stack_id, body, *, execute):
                 **({"Condition": cond} if cond else {})}
     out = [allow(READ, stack_id), allow(ROLE_READ + POLICY_READ, role_arns + [stop])]
     if not execute:
-        out.append(allow("cloudformation:ListStacks", "*",
+        out.append(allow(["cloudformation:ListStacks", "cloudtrail:LookupEvents"], "*",
                          {"StringEquals": {"aws:RequestedRegion": p.REGION}}))
     if execute:
         out += [
@@ -109,6 +109,37 @@ def absence(invoke, arn_map, stop):
             return False
     return True
 
+def audit_binding(invoke, account, stack, ids):
+    """Use AWS audit history to bind exact IDs created by the approved preview runs."""
+    actor = f"arn:aws:sts::{account}:assumed-role/ipad-game-github-developer/{p.SESSION}"
+    for name, digest in ((p.OLD, p.OLD_DIGEST), (p.CHANGE, p.DIGEST)):
+        data = p.get_json(invoke, "cloudtrail", "lookup-events", "--lookup-attributes",
+                          "AttributeKey=EventName,AttributeValue=CreateChangeSet",
+                          "--start-time", WINDOWS[name][0], "--end-time", WINDOWS[name][1],
+                          "--max-items", "25")
+        if data.get("NextToken") or not isinstance(data["Events"], list):
+            return False
+        matches = []
+        for row in data["Events"]:
+            e = p.strict_json(row["CloudTrailEvent"])
+            rq = e.get("requestParameters") or {}
+            if (e.get("eventSource") != "cloudformation.amazonaws.com"
+                    or e.get("eventName") != "CreateChangeSet" or e.get("awsRegion") != p.REGION
+                    or e.get("recipientAccountId") != account
+                    or e.get("userIdentity", {}).get("arn") != actor
+                    or not window_ok(name, e.get("eventTime"))
+                    or rq.get("changeSetName") != name or rq.get("stackName") != p.STACK
+                    or rq.get("changeSetType") != "CREATE" or rq.get("clientToken") != "stopped-" + digest[:32]):
+                continue
+            if e.get("errorCode") or e.get("errorMessage"):
+                return False
+            result = e.get("responseElements") or {}
+            matches.append((result.get("stackId", result.get("StackId")),
+                            result.get("id", result.get("Id"))))
+        if matches != [(stack, ids[name])]:
+            return False
+    return True
+
 def discover(invoke, account):
     body = template()
     previous = copy.deepcopy(body)
@@ -117,7 +148,7 @@ def discover(invoke, account):
         raise ValueError
     stack, candidates = candidate(invoke, account, body, previous, INSPECT)
     roles, stop = iam_targets(account, body)
-    if not absence(invoke, roles, stop):
+    if not absence(invoke, roles, stop) or not audit_binding(invoke, account, stack, candidates):
         raise ValueError
     return stack, candidates, policy_for(account, stack, body, execute=True)
 
@@ -176,6 +207,14 @@ def stopped_readback(invoke, account, body, stack_id):
             return False
     return True
 
+def old_preview_retired(invoke, stack_id, new_id):
+    reply = p.get_json(invoke, "cloudformation", "list-change-sets", "--stack-name", stack_id,
+                       "--max-items", "2")
+    rows = reply["Summaries"]
+    return (not reply.get("NextToken") and isinstance(rows, list) and len(rows) <= 1
+            and all(v["ChangeSetId"] == new_id and v["StackId"] == stack_id
+                    and v["ChangeSetName"] == p.CHANGE for v in rows))
+
 def apply(invoke, account, expected_stack, expected_old, expected_new, sleep=time.sleep):
     body = template()
     previous = copy.deepcopy(body)
@@ -202,13 +241,13 @@ def apply(invoke, account, expected_stack, expected_old, expected_new, sleep=tim
         if status != "CREATE_COMPLETE":
             return "HOLD_APPLY_NOT_COMPLETE"
         for _ in range(4):
-            if stopped_readback(invoke, account, body, stack):
+            if stopped_readback(invoke, account, body, stack) and old_preview_retired(invoke, stack, ids[p.CHANGE]):
                 return "STOPPED_BOOTSTRAP_CREATED_AND_VERIFIED"
             sleep(4)
         return "HOLD_APPLIED_READBACK"
     return "HOLD_APPLY_PENDING"
 
-SAFE = {"sts": {"get-caller-identity"},
+SAFE = {"sts": {"get-caller-identity"}, "cloudtrail": {"lookup-events"},
         "cloudformation": {"list-stacks", "list-change-sets", "list-stack-resources", "describe-change-set",
                            "get-template", "describe-stacks", "execute-change-set"},
         "iam": {"get-role", "get-policy", "get-policy-version", "list-role-policies",

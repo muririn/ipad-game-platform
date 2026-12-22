@@ -62,7 +62,8 @@ class ApplyTests(unittest.TestCase):
         call = Mock(side_effect=invoked)
         with (patch.object(a, "candidate", return_value=(STACK, IDS)),
               patch.object(a, "absence", return_value=True),
-              patch.object(a, "stopped_readback", return_value=stopped)):
+              patch.object(a, "stopped_readback", return_value=stopped),
+              patch.object(a, "old_preview_retired", return_value=True)):
             result = a.apply(call, ACCOUNT, STACK, OLD, NEW, sleep=Mock())
         return result, [c.args for c in call.call_args_list]
 
@@ -78,6 +79,30 @@ class ApplyTests(unittest.TestCase):
         ok = response({"Stacks":[{"StackId": STACK, "StackStatus":"CREATE_COMPLETE"}]})
         self.assertEqual(self.attempt([response({}), ok], False)[0], "HOLD_APPLIED_READBACK")
         self.assertEqual(self.attempt([response({}), ok], True)[0], "STOPPED_BOOTSTRAP_CREATED_AND_VERIFIED")
+
+    def test_audit_binds_reviewed_run_ids_and_rejects_ambiguity(self):
+        def event(name, digest, cid):
+            return {"CloudTrailEvent":json.dumps({
+                "eventSource":"cloudformation.amazonaws.com","eventName":"CreateChangeSet",
+                "awsRegion":a.p.REGION,"recipientAccountId":ACCOUNT,
+                "eventTime":"2026-12-22T14:20:40Z" if name == a.p.OLD else "2026-12-22T14:44:24Z",
+                "userIdentity":{"arn":f"arn:aws:sts::{ACCOUNT}:assumed-role/ipad-game-github-developer/{a.p.SESSION}"},
+                "requestParameters":{"changeSetName":name,"stackName":a.p.STACK,"changeSetType":"CREATE",
+                                     "clientToken":"stopped-"+digest[:32]},
+                "responseElements":{"id":cid,"stackId":STACK}})}
+        first = event(a.p.OLD, a.p.OLD_DIGEST, OLD)
+        for second, expected in (([event(a.p.CHANGE,a.p.DIGEST,NEW)], True),
+                                 ([event(a.p.CHANGE,a.p.DIGEST,OLD)], False),
+                                 ([event(a.p.CHANGE,a.p.DIGEST,NEW)] * 2, False), ([],False)):
+            call = Mock(side_effect=[response({"Events":[first]}), response({"Events":second})])
+            self.assertEqual(a.audit_binding(call, ACCOUNT, STACK, IDS), expected)
+
+    def test_old_preview_removal_requires_complete_inventory(self):
+        new = {"ChangeSetId":NEW,"ChangeSetName":a.p.CHANGE,"StackId":STACK}
+        old = {"ChangeSetId":OLD,"ChangeSetName":a.p.OLD,"StackId":STACK}
+        for result, expected in (({"Summaries":[new]}, True), ({"Summaries":[]}, True),
+                                 ({"Summaries":[new,old]}, False), ({"Summaries":[],"NextToken":"x"},False)):
+            self.assertEqual(a.old_preview_retired(Mock(return_value=response(result)), STACK, NEW), expected)
 
     def test_actual_readback_contract_checks_both_latches_and_trust(self):
         body = a.template()
