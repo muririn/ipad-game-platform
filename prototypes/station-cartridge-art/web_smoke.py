@@ -15,13 +15,15 @@ def trial(browser, endpoint, width, height):
             titles:[...document.querySelectorAll('figure h3')].map(e=>e.textContent),
             controls:document.querySelectorAll('a,button,iframe,form,script').length,
             width:document.documentElement.scrollWidth,
+            clientWidth:document.documentElement.clientWidth,
+            styled:getComputedStyle(document.querySelector('figure img')).position==='absolute',
             visible:[...document.querySelectorAll('figure h3')].every(e=>{
                 const r=e.getBoundingClientRect(),p=e.closest('figure').getBoundingClientRect();
                 return r.left>=p.left&&r.right<=p.right&&r.top>=p.top&&r.bottom<=p.bottom&&r.width>0&&r.height>0&&getComputedStyle(e).color!=='rgba(0, 0, 0, 0)';
             }),
             sources:[...document.querySelectorAll('figure img')].map(e=>e.getAttribute('src'))
         };''')
-        assert proof['titles']==['空席の券','空席の券'] and proof['controls']==0 and proof['visible'] and proof['width']==width,proof
+        assert proof['titles']==['空席の券','空席の券'] and proof['controls']==0 and proof['visible'] and proof['width']==width and proof['clientWidth']==width and proof['styled'],proof
         assert len(set(proof['sources']))==1,proof
     verify()
     focal=browser.js("""return [...document.querySelectorAll('figure')].every(fig=>{
@@ -44,4 +46,4 @@ def trial(browser, endpoint, width, height):
     print(f'{width}x{height}: both DOM titles fit, same cover, no play action, missing-image layout passed',flush=True)
 
 if __name__=='__main__':
-    run_fixture(ROOT,('index.html','style.css','station-cover.webp'),b'<figure',((320,700),(390,844),(820,1180),(820,390)),trial)
+    run_fixture(ROOT,('index.html','station-cover.webp'),b'<figure',((320,700),(390,844),(820,1180),(820,390)),trial)
