@@ -13,7 +13,7 @@ const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const fail = reason => { throw new Error(reason); };
 const maxFile = 8 * 1024 * 1024;
 
-async function safeFile(path) {
+export async function safeFile(path) {
   const stat = await lstat(path);
   if (!stat.isFile() || stat.nlink !== 1 || stat.size === 0 || stat.size > maxFile) fail('Not an allowed regular file: ' + path);
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
