@@ -43,6 +43,7 @@
       "Type": "AWS::IAM::ManagedPolicy",
       "Properties": {
         "Path": "/ipad-game/budget/",
+        "ManagedPolicyName": "ipad-game-release-latch-tokyo-v1",
         "Description": "Independent fail-closed latch for narrowly scoped GitHub release credentials.",
         "PolicyDocument": {
           "Version": "2012-10-17",

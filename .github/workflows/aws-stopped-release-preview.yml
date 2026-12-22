@@ -24,7 +24,9 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - name: Test stopped bootstrap preview contract
-        run: python3 -B infra/preflight/test_stopped_release_preview.py
+        run: |
+          python3 -B -m unittest discover -s infra/bootstrap/release-isolation
+          python3 -B infra/preflight/test_stopped_release_preview.py
       - name: Resolve fixed role and change-set-only session policy
         id: scope
         env:
@@ -37,7 +39,7 @@ jobs:
           echo "::add-mask::$account"
           echo "::add-mask::$role"
           policy="$(jq -c -n --arg r "arn:aws:cloudformation:ap-northeast-1:$account:stack/ipad-game-release-isolation/*" '
-            {Version:"2012-10-17",Statement:[{Effect:"Allow",Action:"cloudformation:ListStacks",Resource:"*",Condition:{StringEquals:{"aws:RequestedRegion":"ap-northeast-1"}}},{Effect:"Allow",Action:["cloudformation:ListChangeSets","cloudformation:DescribeChangeSet","cloudformation:GetTemplate"],Resource:$r},{Effect:"Allow",Action:"cloudformation:CreateChangeSet",Resource:$r,Condition:{StringEquals:{"cloudformation:ChangeSetName":"stopped-bootstrap-v1"},Null:{"cloudformation:RoleArn":"true"}}}]}')"
+            {Version:"2012-10-17",Statement:[{Effect:"Allow",Action:"cloudformation:ListStacks",Resource:"*",Condition:{StringEquals:{"aws:RequestedRegion":"ap-northeast-1"}}},{Effect:"Allow",Action:["cloudformation:ListChangeSets","cloudformation:DescribeChangeSet","cloudformation:GetTemplate"],Resource:$r},{Effect:"Allow",Action:"cloudformation:CreateChangeSet",Resource:$r,Condition:{StringEquals:{"cloudformation:ChangeSetName":"stopped-bootstrap-v2"},Null:{"cloudformation:RoleArn":"true"}}}]}')"
           printf 'role=%s\naccount=%s\npolicy=%s\n' "$role" "$account" "$policy" >> "$GITHUB_OUTPUT"
       - name: Request a 15-minute change-set-only session
         uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e
