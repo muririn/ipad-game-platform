@@ -65,3 +65,15 @@ test('3D instructions are explicit and nonstation input cannot reuse issue state
     appId:'breakout',symptom:fail.symptom,device:fail.device,revision:fail.revision,disposition:'cancelled',
   }]),TypeError);
 });
+
+test('rejects the all-zero revision in observations and both prior dispositions',()=>{
+  const zero = '0'.repeat(40);
+  const approved = collectPlaytestCandidates([fail]);
+  assert.equal(approved[0].evidence[0].revision,fail.revision);
+  assert.throws(()=>collectPlaytestCandidates([{...fail,revision:zero}]),TypeError);
+  for (const disposition of ['cancelled','obsolete']) {
+    const row = {appId,symptom:fail.symptom,device:fail.device,revision:fail.revision,disposition};
+    assert.deepEqual(collectPlaytestCandidates([fail],[],[row]),[]);
+    assert.throws(()=>collectPlaytestCandidates([fail],[],[{...row,revision:zero}]),TypeError);
+  }
+});

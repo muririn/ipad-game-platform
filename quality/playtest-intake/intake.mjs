@@ -8,7 +8,7 @@ const catalog = {
 };
 const deviceKinds = new Set(['physical-ipad-safari','local-chromium-touch']);
 const outcomeKinds = new Set(['failed','passed','not-tested']);
-const revision = /^[0-9a-f]{40}$/;
+const revision = /^(?!0{40}$)[0-9a-f]{40}$/;
 const shape = (v, keys) => v !== null && typeof v === 'object' && !Array.isArray(v)
   && Object.keys(v).length === keys.length && keys.every(k => Object.hasOwn(v,k));
 export function collectPlaytestCandidates(appId, observations, openIssues = [], dispositions = []) {
