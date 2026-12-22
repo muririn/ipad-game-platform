@@ -82,7 +82,10 @@ def check(invoke, account, session, bound=None, mark=lambda _: None):
     mark("TEMPLATE")
     body = a.template()
     original = get("cloudformation", "get-template", "--stack-name", stack, "--template-stage", "Original")
-    if p.strict_json(original["TemplateBody"]) != body:
+    observed = original["TemplateBody"]
+    if isinstance(observed, str):
+        observed = p.strict_json(observed)
+    if not isinstance(observed, dict) or observed != body:
         raise ValueError
     changes = get("cloudformation", "list-change-sets", "--stack-name", stack, "--no-paginate")
     if changes["Summaries"] != [] or changes.get("NextToken"):

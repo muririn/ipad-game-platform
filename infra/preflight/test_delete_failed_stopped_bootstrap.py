@@ -33,6 +33,7 @@ class AWS:
         self.version = {"IsDefaultVersion": True, "VersionId": "v1"}
         self.document = c.a.resolve(BODY["Resources"]["ReleaseStop"]["Properties"]["PolicyDocument"], ACCOUNT)
         self.missing_role = "NoSuchEntity"
+        self.template_as_object = False
         self.template = copy.deepcopy(BODY)
         self.deleted = False
 
@@ -49,7 +50,7 @@ class AWS:
         d = {"get-caller-identity": {"Account": ACCOUNT,
              "Arn": f"arn:aws:sts::{ACCOUNT}:assumed-role/ipad-game-github-developer/{self.session}"},
              "describe-stacks": {"Stacks": [self.stack]},
-             "get-template": {"TemplateBody": json.dumps(self.template)},
+             "get-template": {"TemplateBody": self.template if self.template_as_object else json.dumps(self.template)},
              "list-change-sets": {"Summaries": []},
              "list-stack-resources": {"StackResourceSummaries": self.inventory},
              "get-policy": {"Policy": self.policy},
@@ -78,6 +79,15 @@ class TestCleanup(unittest.TestCase):
                           ("--stack-name", STACK, "--deletion-mode", "STANDARD", "--client-request-token", c.TOKEN))])
         aws.session = c.CHECK
         self.assertEqual(c.read_after(aws, ACCOUNT, STACK, sleep=lambda _: None), "STOPPED_CLEANUP_CONFIRMED")
+
+    def test_exact_aws_json_object_is_accepted_but_other_objects_are_denied(self):
+        aws = AWS(c.CHECK)
+        aws.template_as_object = True
+        self.assertEqual(c.check(aws, ACCOUNT, c.CHECK), (STACK, POLICY, "exact-policy"))
+        aws.template["Resources"] = {}
+        with self.assertRaises(ValueError):
+            c.check(aws, ACCOUNT, c.CHECK)
+        self.assertEqual(aws.writes, [])
 
     def test_diagnosis_compares_without_any_write(self):
         aws = AWS(c.CHECK)
