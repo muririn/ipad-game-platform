@@ -12,7 +12,13 @@ PROBE = '''(() => {
   const p = WebGLRenderingContext.prototype;
   const draw = p.drawArrays;
   window.carryDraws = 0;window.carryFrame=null;window.carrySerial=0;
-  const pending=new WeakSet();
+  const pending=new WeakSet();window.carryEvents=[];
+  for(const type of ['pointerdown','pointerup','pointercancel','click','gotpointercapture','lostpointercapture']){
+    document.addEventListener(type,e=>{const target=e.target.closest('button')?.dataset.d||e.target.tagName;
+      window.carryEvents.push([e.type,e.isTrusted,e.pointerType||'',e.pointerId??-1,e.isPrimary??false,e.clientX,e.clientY,target]);
+      if(window.carryEvents.length>24)window.carryEvents.shift();
+    },true);
+  }
   Object.defineProperty(p, 'drawArrays', {value:function(...args) {
     const result = draw.apply(this, args); ++window.carryDraws;
     if(!pending.has(this)){pending.add(this);queueMicrotask(()=>{
@@ -32,7 +38,9 @@ def state(browser):
 
 
 def rect(browser, selector):
-    return browser.js('const e=document.querySelector(arguments[0]);e.scrollIntoView({block:"center",inline:"center",behavior:"instant"}); const r=e.getBoundingClientRect(); return [r.left,r.top,r.width,r.height];', selector)
+    result=browser.js('const e=document.querySelector(arguments[0]),r=e.getBoundingClientRect(),v=visualViewport;return {rect:[r.left,r.top,r.width,r.height],visible:r.left>=v.offsetLeft&&r.top>=v.offsetTop&&r.right<=v.offsetLeft+v.width&&r.bottom<=v.offsetTop+v.height,viewport:[v.offsetLeft,v.offsetTop,v.scale,v.width,v.height]};',selector)
+    assert result['visible'],('fixture controls must remain inside visual viewport',selector,result)
+    return result['rect']
 
 
 def walk(browser, step, count=1):
@@ -89,7 +97,7 @@ def trial(b,endpoint,width,height):
         walk(b,'1,0')
         expected=2+i*.5
         try:eventually(lambda:state(b)['x']==expected)
-        except AssertionError as error:raise AssertionError(('expected movement',expected,state(b),b.js('return window.carryNavTaps'),rendered(b))) from error
+        except AssertionError as error:raise AssertionError(('expected movement',expected,state(b),b.js('return window.carryNavTaps'),rendered(b),b.js('return window.carryEvents'),b.js('return [visualViewport.offsetLeft,visualViewport.offsetTop,visualViewport.scale,visualViewport.width,visualViewport.height]'))) from error
         assert state(b)['z']==3 and state(b)['phase']=='carry'
         assert b.js('return window.carryNavTaps')==i
     assert state(b)['x']==6 and state(b)['z']==3

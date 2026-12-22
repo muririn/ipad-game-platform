@@ -4,6 +4,7 @@ import os
 import shutil
 import sys
 from urllib.error import HTTPError
+from urllib.parse import urlsplit
 ROOT=Path(__file__).resolve().parent
 sys.path.insert(0,str(ROOT.parents[2]/'quality'/'browser-smoke'))
 from chromedriver_fixture import Browser,HTTP,version_line,next_port,rect,eventually
@@ -46,6 +47,50 @@ def back(b,where):
     tap(b,'#back')
     eventually(lambda:b.js('return document.querySelectorAll("iframe").length===0&&!document.querySelector("#hub").hidden&&document.activeElement.id==="where"'))
     assert where in b.js('return document.querySelector("#where").textContent')
+
+def watch_receipts(b):
+    b.js('''window.clockProbeCount=0;window.clueChanges=0;
+      addEventListener('message',e=>{if(e.data?.kind==='clock-done')++window.clockProbeCount;});
+      new MutationObserver(entries=>window.clueChanges+=entries.length).observe(document.querySelector('#hubClue'),{attributes:true,attributeFilter:['hidden']});''')
+
+def read_init(b):
+    to_child(b)
+    try:
+        eventually(lambda:b.js('return window.__clockInit?.visit>0'))
+        return b.js('return window.__clockInit')
+    finally:to_host(b)
+
+def sent_fake(b,data,endpoint,other_url=None):
+    before=b.js('return window.clockProbeCount')
+    origin=urlsplit(endpoint)
+    host=origin.scheme+'://'+origin.netloc
+    if other_url:
+        b.js('''const f=document.createElement('iframe');f.id='rogue';f.src=arguments[0];f.setAttribute('sandbox','allow-scripts allow-same-origin');document.body.append(f);''',other_url)
+        e=b.api('/element',{'using':'css selector','value':'#rogue'})
+        b.api('/frame',{'id':{ELEMENT:e[ELEMENT]}})
+        try:
+            eventually(lambda:b.js('return document.readyState==="complete"&&location.href===arguments[0]',other_url))
+            b.js('window.parent.postMessage(arguments[0],arguments[1])',data,host)
+        finally:to_host(b)
+        eventually(lambda:b.js('return window.clockProbeCount')==before+1)
+        b.js("document.querySelector('#rogue').remove()")
+    else:
+        to_child(b)
+        try:b.js('window.parent.postMessage(arguments[0],arguments[1])',data,host)
+        finally:to_host(b)
+        eventually(lambda:b.js('return window.clockProbeCount')==before+1)
+    assert b.js('return document.querySelector("#hubClue").hidden')
+
+def drag_clock(b,end,start=(0,-51)):
+    rect(b,'#sceneFrame')
+    to_child(b)
+    try:x,y,w,h=rect(b,'#face')
+    finally:to_host(b)
+    fx,fy,ix,iy=b.js('''const f=document.querySelector('#sceneFrame'),r=f.getBoundingClientRect();return [r.left,r.top,f.clientLeft,f.clientTop];''')
+    cx,cy=fx+ix+x+w/2,fy+iy+y+h/2
+    def mv(dx,dy):return {'type':'pointerMove','duration':150,'origin':'viewport','x':round(cx+dx),'y':round(cy+dy)}
+    b.api('/actions',{'actions':[{'type':'pointer','id':'clocktouch','parameters':{'pointerType':'touch'},'actions':[mv(*start),{'type':'pointerDown','button':0},mv(*end),{'type':'pointerUp','button':0}]}]})
+
 def browser_case(b,endpoint,urls,width,height,missing=False):
     b.cdp('Emulation.setDeviceMetricsOverride',width=width,height=height,deviceScaleFactor=1,mobile=True)
     b.cdp('Emulation.setTouchEmulationEnabled',enabled=True)
@@ -53,6 +98,7 @@ def browser_case(b,endpoint,urls,width,height,missing=False):
     eventually(lambda:b.js('return !!document.querySelector("#view").getContext("webgl") && !document.querySelector("#clock").disabled'))
     b.js('localStorage.setItem(arguments[0],"host-only")',SENTINEL)
     install(b)
+    watch_receipts(b)
     tap(b,'#clock');assert b.js('return document.querySelectorAll("iframe").length')==0
     walk(b,'-1,0',3);walk(b,'0,-1',3);eventually(lambda:rendered(b))
     tap(b,'#clock')
@@ -65,6 +111,15 @@ def browser_case(b,endpoint,urls,width,height,missing=False):
         back(b,'待合室')
     else:
         frame_ready(b,'#paper');isolated(b,'clock',urls['clock'])
+        prev=read_init(b)
+        back(b,'待合室');tap(b,'#clock');frame_ready(b,'#paper')
+        current=read_init(b)
+        assert current['visit']>prev['visit'] and current['token']!=prev['token']
+        done={**current,'kind':'clock-done'}
+        sent_fake(b,{**prev,'kind':'clock-done'},endpoint)
+        sent_fake(b,{**done,'extra':True},endpoint)
+        sent_fake(b,done,endpoint,urls['clock'])
+        sent_fake(b,done,endpoint,urls['warehouse'])
         to_child(b)
         try:
             assert b.js('return localStorage.getItem(arguments[0])',SENTINEL) is None
@@ -79,7 +134,23 @@ def browser_case(b,endpoint,urls,width,height,missing=False):
             assert b.js('return !document.querySelector("#clue").hidden && window.hubTouches>=5')
             b.js('localStorage.setItem(arguments[0],"clock-only")',SENTINEL)
         finally:to_host(b)
+        for _ in range(4):tap_child(b,'[data-move="1,0"]')
+        for _ in range(2):tap_child(b,'[data-move="0,-1"]')
+        tap_child(b,'#clock')
+        to_child(b)
+        try:assert b.js('return !document.querySelector("#closeup").hidden')
+        finally:to_host(b)
+        drag_clock(b,(51,0))
+        assert b.js('return document.querySelector("#hubClue").hidden')
+        drag_clock(b,(-43,25),(51,0))
+        to_child(b)
+        try:
+            eventually(lambda:b.js('return !document.querySelector("#owner").hidden && window.hubTouches>=2'))
+            assert b.js('return document.querySelector("#status").textContent.includes("持ち主")')
+        finally:to_host(b)
+        eventually(lambda:b.js('return !document.querySelector("#hubClue").hidden && window.clueChanges===1'))
         back(b,'待合室')
+        assert b.js('return !document.querySelector("#hubClue").hidden && window.clueChanges===1')
     walk(b,'1,0',6);tap(b,'#warehouse')
     frame_ready(b,'canvas');isolated(b,'warehouse',urls['warehouse'])
     to_child(b)
@@ -116,7 +187,7 @@ def main():
     assert chrome and driver and Path(driver).is_file()
     for exe in (chrome,driver): print(version_line(exe),flush=True)
     for width,height,missing in ((390,844,False),(820,390,False),(390,844,True)):
-        with servers('clock' if missing else None) as (endpoint,urls):
+        with servers('clock' if missing else None,probe=True) as (endpoint,urls):
             headers_case(endpoint,urls)
             b=Browser(driver,chrome,next_port())
             try:browser_case(b,endpoint,urls,width,height,missing)

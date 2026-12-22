@@ -9,14 +9,14 @@ from urllib.parse import urlsplit
 ROOT=Path(__file__).resolve().parent
 sys.path.insert(0,str(ROOT.parents[2]/'quality'/'browser-smoke'))
 from chromedriver_fixture import fixture_paths
-HOST_FILES=('index.html','model.mjs','scene.mjs','play.mjs')
+HOST_FILES=('index.html','model.mjs','scene.mjs','play.mjs','receipt.mjs')
 CHILDREN={
  'clock':('clock-3d',('index.html','clock.mjs','play.mjs','room.mjs')),
  'warehouse':('warehouse-3d',('index.html','model.mjs','scene.mjs')),
 }
 
 @contextmanager
-def servers(fail=None):
+def servers(fail=None,probe=False):
     if fail is not None and fail not in CHILDREN:
         raise ValueError('Invalid fixture failure selector')
     with ExitStack() as stack:
@@ -49,6 +49,19 @@ def servers(fail=None):
         for key,(folder,files) in CHILDREN.items():
             server,origin=bind(key);all_servers.append(server);prefix=f'/{key}/';urls[key]=origin+prefix
             values=inventory(ROOT.parent/folder,files,prefix)
+            if key=='clock':
+                checked,_=fixture_paths(ROOT,('index.html','clock-bridge.mjs','receipt.mjs'))
+                page,typ=values[prefix]
+                assert page.count(b'</html>')==1
+                changed=page.replace(b'</html>',b'<script type="module" src="./hub-bridge.mjs"></script></html>')
+                values[prefix]=values[prefix+'index.html']=(changed,typ)
+                js='text/javascript; charset=utf-8'
+                values[prefix+'hub-bridge.mjs']=((checked/'clock-bridge.mjs').read_bytes(),js)
+                values[prefix+'receipt.mjs']=((checked/'receipt.mjs').read_bytes(),js)
+                parent='export default '+json.dumps(h)+';'
+                if probe:
+                    parent+='window.addEventListener("message",e=>{if(e.origin==='+json.dumps(h)+'&&e.source===window.parent&&e.data?.kind==="clock-init")window.__clockInit=e.data;});'
+                values[prefix+'hub-parent.mjs']=(parent.encode(),js)
             if fail==key: values.pop(prefix)
             live[key]=(origin,values,f"{common}; frame-ancestors {h}")
         allow=' '.join(f'{u.scheme}://{u.netloc}' for u in map(urlsplit,urls.values()))

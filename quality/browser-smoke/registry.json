@@ -12,5 +12,7 @@
   "speaking_pipe": "prototypes/story-rpg/speaking-pipe-3d/webgl_smoke.py",
   "water_mirror": "prototypes/story-rpg/water-mirror-3d/webgl_smoke.py",
   "walk_hub": "prototypes/story-rpg/walk-hub-3d/webgl_smoke.py",
+  "tilt_board": "prototypes/tilt-3d/webgl_smoke.py",
+  "bench_wedge": "prototypes/bench-wedge-3d/webgl_smoke.py",
   "carry": "prototypes/story-rpg/carry-3d/webgl_smoke.py"
 }

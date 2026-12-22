@@ -85,6 +85,7 @@ function start(gl){
   canvas.addEventListener('pointerup',e=>{
     if(unavailable||drag?.id!==e.pointerId)return;
     const {x,y,travel}=drag,delta=e.clientX-x,dy=e.clientY-y;drag=null;
+    try{if(canvas.hasPointerCapture(e.pointerId))canvas.releasePointerCapture(e.pointerId);}catch{/* The native pointer has already ended. */}
     if(Math.abs(delta)>=32&&Math.abs(delta)>=Math.abs(dy)*1.5){const next=rotate(s,delta);commit(next,next===s?'ここでは箱を回せない。':undefined);}
     else if(Math.max(travel,Math.hypot(delta,dy))<=7)commit(touchHandle(s));
     else commit(s);
