@@ -9,6 +9,7 @@ SCRIPTS = {
     'warehouse': 'prototypes/story-rpg/warehouse-3d/webgl_smoke.py',
     'clock': 'prototypes/story-rpg/clock-3d/webgl_smoke.py',
     'balance': 'prototypes/story-rpg/balance-3d/webgl_smoke.py',
+    'station_cover': 'prototypes/station-cartridge-art/web_smoke.py',
 }
 SHARED = {
     '.github/workflows/verify.yml',
