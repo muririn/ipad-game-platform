@@ -76,6 +76,11 @@ class TestPreview(unittest.TestCase):
         self.assertEqual(self.evaluate(changed)[0], "HOLD_PREVIEW_SCOPE")
         self.assertEqual(self.evaluate({**report(), "StackId": "foreign"})[0], "HOLD_DESCRIBE_IDENTITY")
 
+    def test_reject_wrapper_hook(self):
+        changed = report()
+        changed["Changes"][0]["HookInvocationCount"] = 1
+        self.assertEqual(self.evaluate(changed)[0], "HOLD_PREVIEW_SCOPE")
+
     def test_creation_failure_never_retries(self):
         invoke = Mock(return_value=reply({}, code=254))
         with patch.object(preview.scan, "inventory", return_value="STACK_ABSENT"):

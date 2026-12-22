@@ -41,7 +41,8 @@ def additions(rows):
         key = item["LogicalResourceId"]
         if (row["Type"] != "Resource" or item["Action"] != "Add"
                 or key in found or item.get("Replacement", "False") != "False"
-                or item.get("ChangeSetId") or item.get("HookInvocationCount")):
+                or item.get("ChangeSetId") or item.get("HookInvocationCount")
+                or row.get("HookInvocationCount")):
             return False
         found[key] = item["ResourceType"]
     return found == TYPES
