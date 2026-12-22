@@ -1,0 +1,81 @@
+name: Apply reviewed stopped bootstrap once
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: "Exact stopped bootstrap only; enter APPLY-STOPPED-51085913767"
+        type: string
+        required: true
+permissions: {}
+concurrency:
+  group: stopped-release-bootstrap-change-set
+  cancel-in-progress: false
+jobs:
+  apply:
+    if: >-
+      github.repository_id == '1499292716' &&
+      github.actor_id == '51231871' &&
+      github.triggering_actor == 'muririn' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      inputs.confirmation == 'APPLY-STOPPED-51085913767'
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check the one-time bootstrap apply contract offline
+        run: |
+          python3 -B infra/preflight/test_stopped_release_preview.py
+          python3 -B infra/preflight/test_apply_stopped_release.py
+      - name: Define the scoped inspection session
+        id: inspect
+        env:
+          SMOKE_ROLE_ARN: ${{ secrets.AWS_OIDC_SMOKE_ROLE_ARN }}
+        run: |
+          set -euo pipefail
+          [[ "$SMOKE_ROLE_ARN" =~ ^arn:aws:iam::([0-9]{12}):role/[A-Za-z0-9_+=,.@/-]+$ ]] || { echo 'HOLD: account source unavailable'; exit 1; }
+          account="${BASH_REMATCH[1]}"
+          role="arn:aws:iam::$account:role/ipad-game-github-developer"
+          echo "::add-mask::$account"
+          echo "::add-mask::$role"
+          printf 'role=%s\naccount=%s\n' "$role" "$account" >> "$GITHUB_OUTPUT"
+          EXPECTED_ACCOUNT="$account" python3 -B infra/preflight/apply_stopped_release.py inspect-policy
+      - name: Authenticate for inspection only
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e
+        with:
+          role-to-assume: ${{ steps.inspect.outputs.role }}
+          aws-region: ap-northeast-1
+          role-duration-seconds: 900
+          role-session-name: ipad-game-stopped-inspect
+          mask-aws-account-id: true
+          allowed-account-ids: ${{ steps.inspect.outputs.account }}
+          inline-session-policy: ${{ steps.inspect.outputs.policy }}
+      - name: Bind only the previously reviewed old and new candidate IDs
+        id: bind
+        env:
+          EXPECTED_ACCOUNT: ${{ steps.inspect.outputs.account }}
+        run: python3 -B infra/preflight/apply_stopped_release.py bind
+      - name: Authenticate for the exact stopped bootstrap
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e
+        with:
+          role-to-assume: ${{ steps.inspect.outputs.role }}
+          aws-region: ap-northeast-1
+          role-duration-seconds: 900
+          role-session-name: ipad-game-stopped-apply
+          mask-aws-account-id: true
+          allowed-account-ids: ${{ steps.inspect.outputs.account }}
+          inline-session-policy: ${{ steps.bind.outputs.policy }}
+          unset-current-credentials: true
+      - name: Apply once and read back both stopped roles
+        env:
+          EXPECTED_ACCOUNT: ${{ steps.inspect.outputs.account }}
+          BOUND_STACK: ${{ steps.bind.outputs.stack }}
+          BOUND_OLD: ${{ steps.bind.outputs.old }}
+          BOUND_NEW: ${{ steps.bind.outputs.new }}
+        run: python3 -B infra/preflight/apply_stopped_release.py apply
