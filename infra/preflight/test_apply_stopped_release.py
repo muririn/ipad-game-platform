@@ -104,7 +104,15 @@ class ApplyTests(unittest.TestCase):
             else:
                 item["requestParameters"]["changeSetType"] = type_value
             return {"CloudTrailEvent": json.dumps(item)}
+        def altered_response(**response_body):
+            item = json.loads(event(a.p.CHANGE, a.p.DIGEST, NEW)["CloudTrailEvent"])
+            item["responseElements"] = response_body
+            return {"CloudTrailEvent": json.dumps(item)}
         for second, expected in (([event(a.p.CHANGE,a.p.DIGEST,NEW)], True),
+                                 ([altered_response(id=NEW)], True),
+                                 ([altered_response(id=NEW, stackId=OLD)], False),
+                                 ([altered_response(id=NEW, Id=OLD)], False),
+                                 ([altered_response(stackId=STACK)], False),
                                  ([changed_type(None, omit=True)], True),
                                  ([changed_type("UPDATE")], False),
                                  ([changed_type(None, omit=True, id_value=OLD)], False),
@@ -124,7 +132,6 @@ class ApplyTests(unittest.TestCase):
                                  response({"Events":[]})])
         self.assertFalse(a.audit_binding(call, ACCOUNT, STACK, IDS, findings=outcomes))
         self.assertEqual(outcomes, ["AUDIT_V1_FIELD_TOKEN_DIFFERENT", "AUDIT_V1_ADDITIONAL_ACTOR_MISSING",
-                                    "AUDIT_V1_ADDITIONAL_RETURNED_STACK_ID_MISSING",
                                     "AUDIT_V1_ADDITIONAL_RETURNED_CANDIDATE_ID_MISSING", "AUDIT_V2_NO_EVENT"])
         self.assertNotIn("REDACT-BOGUS", " ".join(outcomes))
 
