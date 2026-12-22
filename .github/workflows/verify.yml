@@ -32,6 +32,8 @@ jobs:
         run: node --test quality/merge-gate/pr-verify-receipt.node-spec.mjs
       - name: Verify browser scope and fixture contract offline
         run: python3 -B -m unittest discover -s quality/browser-smoke -p 'test_*.py'
+      - name: Verify startup evidence contract offline
+        run: python3 -B -m unittest discover -s quality/startup-gate -p 'test_*.py'
       - name: Required real Chrome smoke for changed prototypes
         if: github.repository == 'muririn/ipad-game-platform'
         run: python3 -B quality/browser-smoke/scope.py
