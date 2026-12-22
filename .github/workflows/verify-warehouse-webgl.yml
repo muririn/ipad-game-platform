@@ -6,6 +6,7 @@ on:
     paths:
       - 'prototypes/story-rpg/warehouse-3d/**'
       - '.github/workflows/verify-warehouse-webgl.yml'
+      - 'quality/browser-smoke/**'
 permissions:
   contents: read
 jobs:
@@ -17,4 +18,6 @@ jobs:
         with:
           persist-credentials: false
       - name: Actual Chrome rendering and touch (isolated prototype)
-        run: python3 prototypes/story-rpg/warehouse-3d/webgl_smoke.py
+        run: |
+          python3 -B -m unittest discover -s quality/browser-smoke -p test_fixture.py
+          python3 -B prototypes/story-rpg/warehouse-3d/webgl_smoke.py
