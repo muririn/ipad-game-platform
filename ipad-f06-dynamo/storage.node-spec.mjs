@@ -255,3 +255,15 @@ test('one deadline covers a stalled transaction and prevents another write attem
   assert(signal.aborted);
   assert.equal(fake.transactions.length, 0);
 });
+
+test('malformed projected rank withholds the entire result', async () => {
+  const valid={displayName:'Player',publicScore:0};
+  for (const bad of [{displayName:'Other'}, {publicScore:0},
+    {displayName:'   ',publicScore:0}, {displayName:'Other',publicScore:-1},
+    {displayName:'Other',publicScore:'0'}, {displayName:'Other',publicScore:0.5}]) {
+    const storage=new DynamoScoreStorage({query:async()=>({Items:[valid,bad]})},'GameData');
+    await assert.rejects(storage.top20('breakout','s1'), code('RANKING_UNAVAILABLE'));
+  }
+  const storage=new DynamoScoreStorage({query:async()=>({Items:[valid]})},'GameData');
+  assert.deepEqual(await storage.top20('breakout','s1'),[{rank:1,displayName:'Player',score:0}]);
+});
