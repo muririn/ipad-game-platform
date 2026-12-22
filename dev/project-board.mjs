@@ -46,6 +46,15 @@ export function classify(event, payload, dispatchOnMain = false) {
 
 // Protected main push: resolve associations through GitHub, not commit messages.
 export async function routeEvent(event, payload, dispatchOnMain, read, recordBranch = () => {}) {
+  if (event === 'workflow_dispatch') {
+    const n = classify(event, payload, dispatchOnMain);
+    if (n === undefined) return;
+    const branch = payload.inputs?.branch_name;
+    if (branch === undefined || branch === '') return n;
+    if (createBranchNumber(branch) !== n) throw new Error('Manual branch must match the selected issue');
+    recordBranch(branch);
+    return n;
+  }
   if (event !== 'push') return classify(event, payload, dispatchOnMain);
   if (!sameRepo(payload?.repository) || payload.ref !== 'refs/heads/main' ||
       payload.deleted || typeof payload.after !== 'string' || !/^[a-f0-9]{40}$/.test(payload.after) ||
@@ -85,7 +94,7 @@ export function transition(current, desired) {
 
 function nonEmpty(v) { return typeof v === 'string' && v.length > 0; }
 
-export async function synchronize({n, read, graphql, dryRun, createdBranch, openedIssue = false, routedBranch}) {
+export async function synchronize({n, read, graphql, dryRun, createdBranch, openedIssue = false, routedBranch, manual = false}) {
   if (!validNumber(n)) throw new Error('Invalid issue');
   const issue = await read(`/issues/${n}`);
   if (issue?.number !== n || issue.pull_request || issue.repository_url !== `${api}/repos/${repo}` || !nonEmpty(issue.node_id)) {
@@ -108,6 +117,7 @@ export async function synchronize({n, read, graphql, dryRun, createdBranch, open
     const pulls = await read(`/pulls?state=all&base=main&head=${encodeURIComponent(`${owner}:${branch}`)}&per_page=100`);
     const ref = await read(`/git/ref/heads/${branch}`, true);
     if (ref !== null && ref?.ref !== `refs/heads/${branch}`) throw new Error('Unexpected branch response');
+    if (manual && routedBranch && ref === null) throw new Error('Manual branch does not exist');
     desired = statusFromFacts(n, pulls, ref !== null, branch);
     // A stale event for a deleted/closed branch cannot downgrade parallel work.
     if (routedBranch && desired === 'Todo') return {desired: null, changed: false};
@@ -216,10 +226,18 @@ async function main() {
   const dryRun = manual && String(payload.inputs?.dry_run) !== 'false';
   const createdBranch = env.GITHUB_EVENT_NAME === 'create' ? payload.ref : undefined;
   const openedIssue = env.GITHUB_EVENT_NAME === 'issues' && payload.action === 'opened';
-  const result = await synchronize({n, read, graphql, dryRun, createdBranch, openedIssue, routedBranch});
+  const result = await synchronize({n, read, graphql, dryRun, createdBranch, openedIssue, routedBranch, manual});
   process.stdout.write(`#${n}: ${result.desired} (${dryRun ? 'dry run' : result.changed ? 'updated' : 'unchanged'})\n`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main().catch(() => { process.stderr.write('Project board sync stopped; check target, workflow inputs, credentials and Status options.\n'); process.exitCode = 1; });
+  main().catch(error => {
+    if (['Manual branch must match the selected issue', 'Manual branch does not exist'].includes(error?.message)) {
+      process.stderr.write(error.message + '\n');
+      process.exitCode = 1;
+      return;
+    }
+    process.stderr.write('Project board sync stopped; check target, workflow inputs, credentials and Status options.\n');
+    process.exitCode = 1;
+  });
 }

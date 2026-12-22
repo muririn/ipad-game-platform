@@ -295,3 +295,36 @@ it('keeps progress when a lagging event sees no branch, but permits a verified m
   const newer = fixture({status: 'In Review', pulls: [merged], branch: false});
   assert.deepEqual(await newer.run(), {desired: 'Done', changed: true});
 });
+
+describe('manual branch reconciliation', () => {
+  const branch = 'issue-117-board-repair';
+  const event = branch_name => ({repository, inputs: {issue_number: '117', branch_name}});
+  it.each([[undefined, undefined], ['', undefined], ['issue-117', 'issue-117'], [branch, branch]])('routes %s only on main', async (value, expected) => {
+    const record = vi.fn();
+    expect(await routeEvent('workflow_dispatch', event(value), false, undefined, record)).toBeUndefined();
+    expect(record).not.toHaveBeenCalled();
+    expect(await routeEvent('workflow_dispatch', event(value), true, undefined, record)).toBe(117);
+    expect(record.mock.calls).toEqual(expected ? [[expected]] : []);
+  });
+  it.each(['issue-118-board-repair', 'refs/heads/issue-117', 'issue-117-Bad', null, 117])('rejects out-of-scope input %s before recording', async value => {
+    const record = vi.fn();
+    await expect(routeEvent('workflow_dispatch', event(value), true, undefined, record)).rejects.toThrow('Manual branch must match the selected issue');
+    expect(record).not.toHaveBeenCalled();
+  });
+  it.each([['In Progress', []], ['In Review', [{state: 'open'}]], ['Done', [{state: 'closed', merged_at: '2026-12-22T03:00:00Z'}]], [null, []]])('derives %s from the selected ref and PR facts', async (desired, pulls) => {
+    const f = fixture();
+    const read = vi.fn(async path => {
+      if (path === '/git/ref/heads/' + branch) return desired ? {ref: 'refs/heads/' + branch} : null;
+      if (path === '/pulls?state=all&base=main&head=muririn%3A' + branch + '&per_page=100') return pulls.map(p => pr({...p, head: {repo: repository, ref: branch}}));
+      return f.reads(path);
+    });
+    const run = synchronize({n: 117, read, graphql: f.calls, dryRun: true, manual: true, routedBranch: branch});
+    if (desired === null) {
+      await expect(run).rejects.toThrow('Manual branch does not exist');
+      expect(f.calls).not.toHaveBeenCalled();
+    } else {
+      await expect(run).resolves.toEqual({desired, changed: false});
+      expect(f.calls).toHaveBeenCalledTimes(1);
+    }
+  });
+});
