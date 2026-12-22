@@ -69,22 +69,32 @@ def arn_matches(arn, prefix):
     return isinstance(arn, str) and bool(re.fullmatch(re.escape(prefix) + UUID, arn))
 
 
-def review_placeholder(invoke, account, expected_names):
+def review_placeholder(invoke, account, expected_names, *, session=SESSION, bound_stack=None):
     """Return opaque IDs internally only, or reject any ambiguity."""
     arn = f"arn:aws:cloudformation:{REGION}:{account}:"
     identity = get_json(invoke, "sts", "get-caller-identity")
     if (identity["Account"] != account
-            or identity["Arn"] != f"arn:aws:sts::{account}:assumed-role/ipad-game-github-developer/{SESSION}"):
+            or identity["Arn"] != f"arn:aws:sts::{account}:assumed-role/ipad-game-github-developer/{session}"):
         raise ValueError("Unexpected caller")
-    query = f"StackSummaries[?StackName=='{STACK}' && StackStatus!='DELETE_COMPLETE']"
-    rows = get_json(invoke, "cloudformation", "list-stacks", "--query",
-                    query + ".[StackId,StackStatus,ParentId,RootId]")
-    if rows == []:
-        return None, {}
-    if (not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], list)
-            or len(rows[0]) != 4):
-        raise ValueError("Unexpected stack inventory")
-    stack_id, status, parent, root = rows[0]
+    if bound_stack is not None:
+        if not arn_matches(bound_stack, arn + "stack/" + STACK + "/"):
+            raise ValueError("Wrong stack identity")
+        stacks = get_json(invoke, "cloudformation", "describe-stacks", "--stack-name", bound_stack)["Stacks"]
+        if (not isinstance(stacks, list) or len(stacks) != 1 or stacks[0]["StackId"] != bound_stack
+                or stacks[0]["StackName"] != STACK or stacks[0].get("RoleARN")):
+            raise ValueError("No exact stack")
+        v = stacks[0]
+        stack_id, status, parent, root = v["StackId"], v["StackStatus"], v.get("ParentId"), v.get("RootId")
+    else:
+        query = f"StackSummaries[?StackName=='{STACK}' && StackStatus!='DELETE_COMPLETE']"
+        rows = get_json(invoke, "cloudformation", "list-stacks", "--query",
+                        query + ".[StackId,StackStatus,ParentId,RootId]")
+        if rows == []:
+            return None, {}
+        if (not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], list)
+                or len(rows[0]) != 4):
+            raise ValueError("Unexpected stack inventory")
+        stack_id, status, parent, root = rows[0]
     if status != "REVIEW_IN_PROGRESS" or parent is not None or root not in (None, stack_id):
         raise ValueError("Not an unstarted root")
     if not arn_matches(stack_id, arn + "stack/" + STACK + "/"):
@@ -114,12 +124,13 @@ def review_placeholder(invoke, account, expected_names):
     return stack_id, found
 
 
-def read_candidate(invoke, stack_id, change_id, name, expected_template, attempts, sleep):
+def read_candidate(invoke, stack_id, change_id, name, expected_template, attempts, sleep, *, in_window=None):
     for _ in range(attempts):
         report = get_json(invoke, "cloudformation", "describe-change-set", "--stack-name", stack_id,
                           "--change-set-name", change_id, "--max-items", "4")
         if (report["StackId"] != stack_id or report["ChangeSetId"] != change_id
-                or report["StackName"] != STACK or report["ChangeSetName"] != name):
+                or report["StackName"] != STACK or report["ChangeSetName"] != name
+                or (in_window is not None and not in_window(report.get("CreationTime")))):
             return False
         if report["Status"] in ("CREATE_PENDING", "CREATE_IN_PROGRESS"):
             if attempts > 1:

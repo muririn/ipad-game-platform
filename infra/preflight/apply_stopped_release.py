@@ -1,0 +1,253 @@
+"""Apply only the owner-reviewed stopped v2 change set, once, after a fresh recheck."""
+from datetime import datetime
+import copy
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+import stopped_release_preview as p
+
+INSPECT = "ipad-game-stopped-inspect"
+APPLY = "ipad-game-stopped-apply"
+WINDOWS = {p.OLD: ("2026-12-22T14:20:30Z", "2026-12-22T14:20:51Z"),  # run 51080614038
+           p.CHANGE: ("2026-12-22T14:44:12Z", "2026-12-22T14:44:36Z")}  # run 51085913767
+READ = ["cloudformation:" + op for op in ("ListChangeSets", "DescribeChangeSet", "GetTemplate",
+                                          "ListStackResources", "DescribeStacks")]
+ROLE_READ = ["iam:" + op for op in ("GetRole", "ListAttachedRolePolicies", "ListRolePolicies", "GetRolePolicy")]
+POLICY_READ = ["iam:" + op for op in ("GetPolicy", "GetPolicyVersion", "ListEntitiesForPolicy")]
+FAS = {"StringEquals": {"aws:CalledViaLast": "cloudformation.amazonaws.com"}}
+
+def cf_arn(account):
+    if not re.fullmatch(r"[0-9]{12}", account):
+        raise ValueError
+    return f"arn:aws:cloudformation:{p.REGION}:{account}:"
+
+def template():
+    data = p.SOURCE.read_bytes()
+    if hashlib.sha256(data).hexdigest() != p.DIGEST:
+        raise ValueError
+    body = p.strict_json(data)
+    if body["Parameters"]["ReleaseLatch"]["Default"] != "stopped":
+        raise ValueError
+    return body
+
+def iam_targets(account, body):
+    cf_arn(account)
+    resources = body["Resources"]
+    role_path = "/ipad-game/release/"
+    roles = {"StaticPublisher": "ipad-game-static-publisher", "RuntimeIngest": "ipad-game-runtime-ingest"}
+    policy_name = "ipad-game-release-latch-tokyo-v1"
+    prefix = f"arn:aws:iam::{account}:"
+    for key, name in roles.items():
+        item = resources[key]["Properties"]
+        if item["Path"] != role_path or item["RoleName"] != name:
+            raise ValueError
+    stop = resources["ReleaseStop"]["Properties"]
+    if stop["Path"] != "/ipad-game/budget/" or stop["ManagedPolicyName"] != policy_name:
+        raise ValueError
+    return {key: prefix + "role" + role_path + name for key, name in roles.items()}, (
+        prefix + "policy/ipad-game/budget/" + policy_name)
+
+def policy_for(account, stack_id, body, *, execute):
+    prefix = cf_arn(account) + "stack/" + p.STACK + "/"
+    if execute and not p.arn_matches(stack_id, prefix):
+        raise ValueError
+    if not execute and stack_id != prefix + "*":
+        raise ValueError
+    roles, stop = iam_targets(account, body)
+    role_arns = list(roles.values())
+    def allow(actions, resources, cond=None):
+        return {"Effect": "Allow", "Action": actions, "Resource": resources,
+                **({"Condition": cond} if cond else {})}
+    out = [allow(READ, stack_id), allow(ROLE_READ + POLICY_READ, role_arns + [stop])]
+    if not execute:
+        out.append(allow("cloudformation:ListStacks", "*",
+                         {"StringEquals": {"aws:RequestedRegion": p.REGION}}))
+    if execute:
+        out += [
+            allow("cloudformation:ExecuteChangeSet", stack_id,
+                  {"StringEquals": {"cloudformation:ChangeSetName": p.CHANGE}}),
+            allow(["iam:CreateRole", "iam:PutRolePolicy", "iam:TagRole",
+                   "iam:DeleteRole", "iam:DeleteRolePolicy", "iam:CreatePolicy",
+                   "iam:DeletePolicy", "iam:ListPolicyVersions"], role_arns + [stop], FAS),
+            allow(["iam:AttachRolePolicy", "iam:DetachRolePolicy"], role_arns,
+                  {**FAS, "ArnEquals": {"iam:PolicyARN": stop}}),
+        ]
+    result = json.dumps({"Version": "2012-10-17", "Statement": out}, separators=(",", ":"))
+    if len(result) > 2048:
+        raise ValueError
+    return result
+
+def window_ok(name, ts):
+    try:
+        value = datetime.fromisoformat(ts)
+        low, high = map(datetime.fromisoformat, WINDOWS[name])
+        return low <= value <= high
+    except (TypeError, ValueError):
+        return False
+
+def candidate(invoke, account, current, old, session, bound_stack=None):
+    stack, candidates = p.review_placeholder(invoke, account, {p.OLD, p.CHANGE}, session=session, bound_stack=bound_stack)
+    if not stack:
+        raise ValueError
+    for name, body in ((p.OLD, old), (p.CHANGE, current)):
+        if not p.read_candidate(invoke, stack, candidates[name], name, body, 1, time.sleep,
+                                in_window=lambda ts: window_ok(name, ts)):
+            raise ValueError
+    return stack, candidates
+
+def absence(invoke, arn_map, stop):
+    reads = [("get-role", "--role-name", arn.rsplit("/", 1)[1]) for arn in arn_map.values()]
+    reads += [("get-policy", "--policy-arn", stop)]
+    for args in reads:
+        response = invoke("iam", *args)
+        if response.returncode == 0 or not re.search(r"\(NoSuchEntity\)", response.stderr):
+            return False
+    return True
+
+def discover(invoke, account):
+    body = template()
+    previous = copy.deepcopy(body)
+    del previous["Resources"]["ReleaseStop"]["Properties"]["ManagedPolicyName"]
+    if hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest() != p.OLD_DIGEST:
+        raise ValueError
+    stack, candidates = candidate(invoke, account, body, previous, INSPECT)
+    roles, stop = iam_targets(account, body)
+    if not absence(invoke, roles, stop):
+        raise ValueError
+    return stack, candidates, policy_for(account, stack, body, execute=True)
+
+def resolve(value, account):
+    if isinstance(value, dict):
+        if set(value) == {"Ref"} and value["Ref"] == "AWS::AccountId":
+            return account
+        if set(value) == {"Fn::Sub"}:
+            return value["Fn::Sub"].replace("${AWS::Partition}", "aws").replace("${AWS::AccountId}", account)
+        return {k: resolve(v, account) for k, v in value.items()}
+    return [resolve(v, account) for v in value] if isinstance(value, list) else value
+
+def equivalent(actual, expected):
+    """IAM can represent one-element actions and resources as scalars."""
+    if isinstance(expected, list) and len(expected) == 1 and not isinstance(actual, list):
+        return equivalent(actual, expected[0])
+    if isinstance(expected, list) and isinstance(actual, list):
+        return len(actual) == len(expected) and all(equivalent(a, b) for a, b in zip(actual, expected))
+    if isinstance(expected, dict) and isinstance(actual, dict):
+        return actual.keys() == expected.keys() and all(equivalent(actual[k], v) for k, v in expected.items())
+    return actual == expected
+
+def stopped_readback(invoke, account, body, stack_id):
+    roles, stop = iam_targets(account, body)
+    resources = p.get_json(invoke, "cloudformation", "list-stack-resources", "--stack-name", stack_id,
+                           "--max-items", "4")
+    rows = resources["StackResourceSummaries"]
+    if (resources.get("NextToken") or len(rows) != 3 or
+        {r["LogicalResourceId"]: (r["ResourceType"], r["ResourceStatus"]) for r in rows}
+            != {k: (t, "CREATE_COMPLETE") for k, t in p.TYPES.items()}):
+        return False
+    meta = p.get_json(invoke, "iam", "get-policy", "--policy-arn", stop)["Policy"]
+    if meta["Arn"] != stop or meta["AttachmentCount"] != 2:
+        return False
+    version = p.get_json(invoke, "iam", "get-policy-version", "--policy-arn", stop,
+                         "--version-id", meta["DefaultVersionId"])["PolicyVersion"]
+    stop_doc = resolve(body["Resources"]["ReleaseStop"]["Properties"]["PolicyDocument"], account)
+    if not version["IsDefaultVersion"] or not equivalent(version["Document"], stop_doc):
+        return False
+    for key, arn in roles.items():
+        expected = body["Resources"][key]["Properties"]
+        name = expected["RoleName"]
+        role = p.get_json(invoke, "iam", "get-role", "--role-name", name)["Role"]
+        if (role["Arn"] != arn or role["MaxSessionDuration"] != 3600
+                or not equivalent(role["AssumeRolePolicyDocument"], resolve(expected["AssumeRolePolicyDocument"], account))):
+            return False
+        attached = p.get_json(invoke, "iam", "list-attached-role-policies", "--role-name", name, "--max-items", "2")
+        names = p.get_json(invoke, "iam", "list-role-policies", "--role-name", name, "--max-items", "2")
+        policy_name = expected["Policies"][0]["PolicyName"]
+        if (attached.get("NextToken") or names.get("NextToken")
+                or [q["PolicyArn"] for q in attached["AttachedPolicies"]] != [stop]
+                or names["PolicyNames"] != [policy_name]):
+            return False
+        inline = p.get_json(invoke, "iam", "get-role-policy", "--role-name", name, "--policy-name", policy_name)
+        if not equivalent(inline["PolicyDocument"], resolve(expected["Policies"][0]["PolicyDocument"], account)):
+            return False
+    return True
+
+def apply(invoke, account, expected_stack, expected_old, expected_new, sleep=time.sleep):
+    body = template()
+    previous = copy.deepcopy(body)
+    del previous["Resources"]["ReleaseStop"]["Properties"]["ManagedPolicyName"]
+    stack, ids = candidate(invoke, account, body, previous, APPLY, expected_stack)
+    if (stack, ids[p.OLD], ids[p.CHANGE]) != (expected_stack, expected_old, expected_new):
+        return "HOLD_BINDING_CHANGED"
+    roles, stop = iam_targets(account, body)
+    if not absence(invoke, roles, stop):
+        return "HOLD_EXISTING_IAM"
+    result = invoke("cloudformation", "execute-change-set", "--stack-name", stack,
+                    "--change-set-name", ids[p.CHANGE], "--client-request-token",
+                    "stopped-apply-" + hashlib.sha256(ids[p.CHANGE].encode()).hexdigest()[:32])
+    if result.returncode:
+        return "HOLD_APPLY_RESULT_UNKNOWN"
+    for _ in range(40):
+        state = p.get_json(invoke, "cloudformation", "describe-stacks", "--stack-name", stack)["Stacks"]
+        if len(state) != 1 or state[0]["StackId"] != stack or state[0].get("RoleARN"):
+            return "HOLD_APPLIED_READBACK"
+        status = state[0]["StackStatus"]
+        if status in ("CREATE_IN_PROGRESS", "REVIEW_IN_PROGRESS"):
+            sleep(6)
+            continue
+        if status != "CREATE_COMPLETE":
+            return "HOLD_APPLY_NOT_COMPLETE"
+        for _ in range(4):
+            if stopped_readback(invoke, account, body, stack):
+                return "STOPPED_BOOTSTRAP_CREATED_AND_VERIFIED"
+            sleep(4)
+        return "HOLD_APPLIED_READBACK"
+    return "HOLD_APPLY_PENDING"
+
+SAFE = {"sts": {"get-caller-identity"},
+        "cloudformation": {"list-stacks", "list-change-sets", "list-stack-resources", "describe-change-set",
+                           "get-template", "describe-stacks", "execute-change-set"},
+        "iam": {"get-role", "get-policy", "get-policy-version", "list-role-policies",
+                "list-attached-role-policies", "get-role-policy"}}
+
+def run():
+    phase, = sys.argv[1:]
+    account = os.getenv("EXPECTED_ACCOUNT", "")
+    def invoke(service, operation, *args):
+        if operation not in SAFE.get(service, ()) or operation == "execute-change-set" and phase != "apply":
+            raise ValueError
+        return subprocess.run(["aws", "--no-cli-pager", "--no-cli-auto-prompt", "--region", p.REGION,
+                               "--output", "json", service, operation, *args], capture_output=True, text=True,
+                              timeout=12, env={**os.environ, "AWS_MAX_ATTEMPTS": "1"})
+    try:
+        output = os.getenv("GITHUB_OUTPUT", "")
+        if phase == "inspect-policy":
+            value = policy_for(account, cf_arn(account) + "stack/" + p.STACK + "/*", template(), execute=False)
+            with open(output, "a") as stream:
+                stream.write("policy=" + value + "\n")
+        elif phase == "bind":
+            stack, ids, policy = discover(invoke, account)
+            bindings = {"stack": stack, "old": ids[p.OLD], "new": ids[p.CHANGE], "policy": policy}
+            with open(output, "a") as stream:
+                for k, v in bindings.items():
+                    if k != "policy":
+                        print("::add-mask::" + v)
+                    stream.write(f"{k}={v}\n")
+            print("STOPPED_BOOTSTRAP_SCOPE_VERIFIED")
+        elif phase == "apply":
+            value = apply(invoke, account, *(os.getenv("BOUND_" + k, "") for k in ("STACK", "OLD", "NEW")))
+            print(value)
+            return int(value.startswith("HOLD"))
+        else:
+            raise ValueError
+        return 0
+    except (KeyError, OSError, subprocess.TimeoutExpired, TypeError, ValueError, IndexError, AttributeError):
+        print("HOLD_APPLY_PREFLIGHT_OR_READBACK")
+        return 1
+
+if __name__ == "__main__":
+    raise SystemExit(run())

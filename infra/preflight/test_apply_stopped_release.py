@@ -1,0 +1,110 @@
+import json
+import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+import apply_stopped_release as a
+
+ACCOUNT = "000000000000"
+STACK = a.cf_arn(ACCOUNT) + "stack/" + a.p.STACK + "/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+OLD = a.cf_arn(ACCOUNT) + "changeSet/" + a.p.OLD + "/bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+NEW = a.cf_arn(ACCOUNT) + "changeSet/" + a.p.CHANGE + "/cccccccc-cccc-cccc-cccc-cccccccccccc"
+IDS = {a.p.OLD: OLD, a.p.CHANGE: NEW}
+
+def response(body=None, error=None):
+    return SimpleNamespace(returncode=0 if error is None else 254,
+                           stdout=json.dumps(body), stderr="" if error is None else error)
+
+class ApplyTests(unittest.TestCase):
+    def test_bootstrap_scope_is_exact_and_small_enough_for_sts(self):
+        text = a.policy_for(ACCOUNT, STACK, a.template(), execute=True)
+        self.assertLessEqual(len(text), 2048)
+        scopes = json.loads(text)["Statement"]
+        self.assertTrue(all("*" not in str(s["Resource"]) for s in scopes))
+        self.assertNotIn("iam:PassRole", text)
+        self.assertNotIn("s3:", text)
+        self.assertNotIn("cloudformation:CreateChangeSet", text)
+        execute, = [s for s in scopes if s["Action"] == "cloudformation:ExecuteChangeSet"]
+        self.assertEqual(execute["Resource"], STACK)
+        self.assertEqual(execute["Condition"], {"StringEquals": {"cloudformation:ChangeSetName": a.p.CHANGE}})
+        writes = [s for s in scopes if "iam:CreateRole" in s["Action"] or "iam:AttachRolePolicy" in s["Action"]]
+        self.assertEqual(len(writes), 2)
+        for s in writes:
+            self.assertEqual(s["Condition"]["StringEquals"]["aws:CalledViaLast"], "cloudformation.amazonaws.com")
+        inspect = a.policy_for(ACCOUNT, STACK.rsplit("/", 1)[0] + "/*", a.template(), execute=False)
+        self.assertNotIn("ExecuteChangeSet", inspect)
+        self.assertNotIn("iam:CreateRole", inspect)
+        with self.assertRaises(ValueError):
+            a.policy_for(ACCOUNT, STACK.rsplit("/", 1)[0] + "/*", a.template(), execute=True)
+
+    def test_matching_historical_preview_windows_only(self):
+        self.assertTrue(a.window_ok(a.p.CHANGE, "2026-12-22T14:44:28+00:00"))
+        self.assertFalse(a.window_ok(a.p.CHANGE, "2026-12-22T14:20:45+00:00"))
+        self.assertFalse(a.window_ok(a.p.OLD, "2026-12-22T14:20:45"))
+        self.assertFalse(a.window_ok(a.p.OLD, None))
+
+    def test_absence_requires_iam_nosuchentity_not_generic_denial(self):
+        roles, stop = a.iam_targets(ACCOUNT, a.template())
+        for denied in ("(AccessDenied)", "not found", "(ExpiredToken)"):
+            self.assertFalse(a.absence(Mock(return_value=response(error=denied)), roles, stop))
+        self.assertTrue(a.absence(Mock(return_value=response(error="(NoSuchEntity)")), roles, stop))
+
+    def test_changed_target_and_existing_roles_block_before_any_write(self):
+        invoke = Mock()
+        with patch.object(a, "candidate", return_value=(STACK, IDS)):
+            self.assertEqual(a.apply(invoke, ACCOUNT, STACK, OLD, OLD), "HOLD_BINDING_CHANGED")
+            invoke.assert_not_called()
+            with patch.object(a, "absence", return_value=False):
+                self.assertEqual(a.apply(invoke, ACCOUNT, STACK, OLD, NEW), "HOLD_EXISTING_IAM")
+            invoke.assert_not_called()
+
+    def attempt(self, invoked, stopped):
+        call = Mock(side_effect=invoked)
+        with (patch.object(a, "candidate", return_value=(STACK, IDS)),
+              patch.object(a, "absence", return_value=True),
+              patch.object(a, "stopped_readback", return_value=stopped)):
+            result = a.apply(call, ACCOUNT, STACK, OLD, NEW, sleep=Mock())
+        return result, [c.args for c in call.call_args_list]
+
+    def test_failure_does_not_execute_again_or_create_delete_anything(self):
+        result, calls = self.attempt([response(error="(AccessDenied)")], False)
+        self.assertEqual(result, "HOLD_APPLY_RESULT_UNKNOWN")
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][:2], ("cloudformation", "execute-change-set"))
+        self.assertIn(NEW, calls[0])
+        self.assertNotIn(OLD, calls[0])
+
+    def test_completion_without_both_stop_readbacks_does_not_pass(self):
+        ok = response({"Stacks":[{"StackId": STACK, "StackStatus":"CREATE_COMPLETE"}]})
+        self.assertEqual(self.attempt([response({}), ok], False)[0], "HOLD_APPLIED_READBACK")
+        self.assertEqual(self.attempt([response({}), ok], True)[0], "STOPPED_BOOTSTRAP_CREATED_AND_VERIFIED")
+
+    def test_actual_readback_contract_checks_both_latches_and_trust(self):
+        body = a.template()
+        roles, stop = a.iam_targets(ACCOUNT, body)
+        def fixtures(other_policy=False, drift_trust=False):
+            yield response({"StackResourceSummaries":[{"LogicalResourceId": k,
+                            "ResourceType": t,"ResourceStatus":"CREATE_COMPLETE"} for k,t in a.p.TYPES.items()]})
+            yield response({"Policy":{"Arn":stop,"AttachmentCount":2,"DefaultVersionId":"v1"}})
+            yield response({"PolicyVersion":{"IsDefaultVersion":True,"Document":
+                a.resolve(body["Resources"]["ReleaseStop"]["Properties"]["PolicyDocument"], ACCOUNT)}})
+            for key, arn in roles.items():
+                props = body["Resources"][key]["Properties"]
+                trust = a.resolve(props["AssumeRolePolicyDocument"], ACCOUNT)
+                if drift_trust and key == "RuntimeIngest":
+                    trust = {}
+                yield response({"Role":{"Arn":arn,"MaxSessionDuration":3600,"AssumeRolePolicyDocument":trust}})
+                yield response({"AttachedPolicies":[{"PolicyArn":"unexpected" if other_policy
+                                                    and key == "RuntimeIngest" else stop}]})
+                yield response({"PolicyNames":[props["Policies"][0]["PolicyName"]]})
+                yield response({"PolicyDocument": a.resolve(props["Policies"][0]["PolicyDocument"], ACCOUNT)})
+        for flags, expected in (({}, True), ({"other_policy": True}, False), ({"drift_trust": True}, False)):
+            with self.subTest(flags=flags):
+                self.assertEqual(a.stopped_readback(Mock(side_effect=fixtures(**flags)), ACCOUNT, body, STACK), expected)
+
+    def test_fails_closed_for_nested_or_substituted_stack(self):
+        with self.assertRaises(ValueError):
+            a.policy_for(ACCOUNT, STACK.replace(a.p.STACK, "unexpected"), a.template(), execute=True)
+
+if __name__ == "__main__":
+    unittest.main()
