@@ -22,6 +22,15 @@
       ],
       "Default": "false",
       "Description": "Enable only once the dedicated role and API exist and recovery was checked."
+    },
+    "IsolatedReleaseFreezeEnabled": {
+      "Type": "String",
+      "AllowedValues": [
+        "true",
+        "false"
+      ],
+      "Default": "false",
+      "Description": "Enable only after both isolated roles, budget coverage, exact policy and owner-controlled recovery have been verified."
     }
   },
   "Conditions": {
@@ -54,6 +63,21 @@
           "Fn::Equals": [
             {
               "Ref": "FreezeEnabled"
+            },
+            "true"
+          ]
+        }
+      ]
+    },
+    "EnableIsolatedReleaseFreeze": {
+      "Fn::And": [
+        {
+          "Condition": "EnableFreeze"
+        },
+        {
+          "Fn::Equals": [
+            {
+              "Ref": "IsolatedReleaseFreezeEnabled"
             },
             "true"
           ]
@@ -467,6 +491,110 @@
         "TopicArn": {
           "Ref": "ThresholdTopic"
         }
+      }
+    },
+    "IsolatedBudgetExecutionRole": {
+      "Type": "AWS::IAM::Role",
+      "Condition": "EnableIsolatedReleaseFreeze",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "budgets.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole",
+              "Condition": {
+                "StringEquals": {
+                  "aws:SourceAccount": {
+                    "Ref": "AWS::AccountId"
+                  }
+                },
+                "ArnLike": {
+                  "aws:SourceArn": {
+                    "Fn::Sub": "arn:${AWS::Partition}:budgets::${AWS::AccountId}:budget/ipad-game-monthly-cost-guard"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "ManageOnlyFreezePolicyForIsolatedRelease",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "iam:AttachRolePolicy",
+                    "iam:DetachRolePolicy"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/ipad-game/release/ipad-game-static-publisher"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/ipad-game/release/ipad-game-runtime-ingest"
+                    }
+                  ],
+                  "Condition": {
+                    "ArnEquals": {
+                      "iam:PolicyARN": {
+                        "Ref": "FreezeReleasePolicy"
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "FreezeIsolatedRelease": {
+      "Type": "AWS::Budgets::BudgetsAction",
+      "Condition": "EnableIsolatedReleaseFreeze",
+      "DependsOn": "FreezeSubscription",
+      "Properties": {
+        "BudgetName": {
+          "Ref": "MonthlyBudget"
+        },
+        "ActionType": "APPLY_IAM_POLICY",
+        "ActionThreshold": {
+          "Type": "PERCENTAGE",
+          "Value": 100
+        },
+        "ApprovalModel": "AUTOMATIC",
+        "NotificationType": "ACTUAL",
+        "ExecutionRoleArn": {
+          "Fn::GetAtt": [
+            "IsolatedBudgetExecutionRole",
+            "Arn"
+          ]
+        },
+        "Definition": {
+          "IamActionDefinition": {
+            "PolicyArn": {
+              "Ref": "FreezeReleasePolicy"
+            },
+            "Roles": [
+              "ipad-game-static-publisher",
+              "ipad-game-runtime-ingest"
+            ]
+          }
+        },
+        "Subscribers": [
+          {
+            "Type": "EMAIL",
+            "Address": {
+              "Ref": "AlertEmail"
+            }
+          }
+        ]
       }
     }
   }

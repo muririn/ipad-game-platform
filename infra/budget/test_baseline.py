@@ -39,6 +39,36 @@ class Baseline(unittest.TestCase):
         self.assertEqual(topic_policy["Condition"]["StringEquals"]["aws:SourceAccount"], {"Ref": "AWS::AccountId"})
         self.assertEqual(RESOURCES["InvokeFromBudgetTopic"]["Properties"]["SourceArn"], {"Ref": "ThresholdTopic"})
 
+    def test_isolated_freeze_is_opt_in_and_scopes_attach_and_detach(self):
+        self.assertEqual(TEMPLATE["Parameters"]["IsolatedReleaseFreezeEnabled"]["Default"], "false")
+        self.assertEqual(TEMPLATE["Conditions"]["EnableIsolatedReleaseFreeze"], {
+            "Fn::And": [{"Condition": "EnableFreeze"},
+                       {"Fn::Equals": [{"Ref": "IsolatedReleaseFreezeEnabled"}, "true"]}]})
+        targets = ["ipad-game-static-publisher", "ipad-game-runtime-ingest"]
+        action = RESOURCES["FreezeIsolatedRelease"]
+        self.assertEqual(action["Condition"], "EnableIsolatedReleaseFreeze")
+        self.assertEqual(action["Properties"]["ExecutionRoleArn"],
+                         {"Fn::GetAtt": ["IsolatedBudgetExecutionRole", "Arn"]})
+        self.assertEqual(action["Properties"]["Definition"]["IamActionDefinition"], {
+            "PolicyArn": {"Ref": "FreezeReleasePolicy"}, "Roles": targets})
+        role = RESOURCES["IsolatedBudgetExecutionRole"]
+        self.assertEqual(role["Condition"], "EnableIsolatedReleaseFreeze")
+        stmt, = role["Properties"]["Policies"][0]["PolicyDocument"]["Statement"]
+        self.assertEqual(stmt["Action"], ["iam:AttachRolePolicy", "iam:DetachRolePolicy"])
+        release = json.loads((Path(__file__).resolve().parents[1] / "bootstrap" /
+                              "release-isolation" / "release-roles.json").read_text())
+        deployment_roles = [
+            release["Resources"][key]["Properties"]
+            for key in ("StaticPublisher", "RuntimeIngest")
+        ]
+        self.assertEqual([role["RoleName"] for role in deployment_roles], targets)
+        self.assertEqual(stmt["Resource"], [
+            {"Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role"
+                        + role["Path"] + role["RoleName"]}
+            for role in deployment_roles
+        ])
+        self.assertEqual(stmt["Condition"], {"ArnEquals": {"iam:PolicyARN": {"Ref": "FreezeReleasePolicy"}}})
+
     def invoke(self, event=EVENT, budget=BUDGET, zero=0, error=None):
         runtime = Mock()
         runtime.get_function_concurrency.return_value = (
