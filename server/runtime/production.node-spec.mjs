@@ -289,3 +289,31 @@ test('fresh runtime restores the latest save after replaying an old receipt', as
   assert.deepEqual(await fresh.call('GET', save, bob), {status: 200, body: null});
   assert.deepEqual(fresh.calls.slice(beforeRead).map(({op}) => op), ['GetItem', 'GetItem']);
 });
+
+test('equal scores at the same time rank by confirmed finish order and replay does not reorder', async t => {
+  t.mock.method(Date, 'now', () => 1800000000000);
+  const {call,store} = fixture();
+  const a = await call('POST',game+'/runs',alice);
+  const b = await call('POST',game+'/runs',bob);
+  assert.equal(a.status,201);
+  assert.equal(b.status,201);
+  const runs = [...store.values()].filter(row => row.SK.S === 'RUN');
+  assert.equal(runs.length,2);
+  // Pin only the mock store's generated seed; do not alter score or ranking rows.
+  for (const run of runs) run.seed = {N:'42'};
+  const first = finishBody(42,'Beta');
+  const second = finishBody(42,'Alpha');
+  const finish = (run,owner,body) => call('POST','/api/runs/'+run.body.runId+'/finish',owner,body);
+  const expectedFinish = {status:200,body:{score:first.score}};
+  assert.deepEqual(await finish(b,bob,first.body),expectedFinish);
+  assert.deepEqual(await finish(a,alice,second.body),expectedFinish);
+  const read = () => call('GET',game+'/ranking',alice);
+  const expected = {status:200,body:[
+    {rank:1,displayName:'Beta',score:first.score},
+    {rank:2,displayName:'Alpha',score:first.score},
+  ]};
+  assert.deepEqual(await read(),expected);
+  assert.deepEqual(await finish(a,alice,second.body),expectedFinish);
+  assert.deepEqual(await finish(b,bob,first.body),expectedFinish);
+  assert.deepEqual(await read(),expected);
+});
