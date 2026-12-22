@@ -1,5 +1,4 @@
 """Carry-specific scenario; browser transport is shared."""
-from base64 import b64decode
 from pathlib import Path
 import sys
 from time import sleep
@@ -12,9 +11,19 @@ SENTINEL = 'empty-seat-station3d:optional-ticket:v1'
 PROBE = '''(() => {
   const p = WebGLRenderingContext.prototype;
   const draw = p.drawArrays;
-  window.carryDraws = 0;
+  window.carryDraws = 0;window.carryFrame=null;window.carrySerial=0;
+  const pending=new WeakSet();
   Object.defineProperty(p, 'drawArrays', {value:function(...args) {
-    const result = draw.apply(this, args); ++window.carryDraws; return result;
+    const result = draw.apply(this, args); ++window.carryDraws;
+    if(!pending.has(this)){pending.add(this);queueMicrotask(()=>{
+      pending.delete(this);const w=this.drawingBufferWidth,h=this.drawingBufferHeight;
+      if(!w||!h||w*h>2000000||this.isContextLost())return;
+      const pixels=new Uint8Array(w*h*4);this.readPixels(0,0,w,h,this.RGBA,this.UNSIGNED_BYTE,pixels);
+      let hash=2166136261;const colors=new Set();
+      for(let i=0;i<pixels.length;i+=16){hash=Math.imul(hash^pixels[i],16777619);hash=Math.imul(hash^pixels[i+1],16777619);hash=Math.imul(hash^pixels[i+2],16777619);colors.add((pixels[i]<<16)|(pixels[i+1]<<8)|pixels[i+2]);}
+      window.carryFrame={hash:hash>>>0,colors:colors.size,serial:++window.carrySerial};
+    });}
+    return result;
   }});
 })()'''
 
@@ -34,13 +43,10 @@ def walk(browser, step, count=1):
         tap(browser,x+w/2,y+h/2)
 
 
-def canvas_png(browser):
-    [element] = browser.api('/elements', {'using':'css selector','value':'canvas'})
-    element_id = element['element-6066-11e4-a52e-4f735466cecf']
-    png = b64decode(browser.api(f'/element/{element_id}/screenshot'), validate=True)
-    assert png[:8] == b'\x89PNG\r\n\x1a\n' and len(png)>200
-    return png
-
+def frame_signature(browser):
+    result=browser.js('return window.carryFrame')
+    assert result and result['colors']>3,result
+    return result
 
 def rendered(browser):
     return browser.js('''const canvas=document.querySelector('canvas');
@@ -74,9 +80,9 @@ def trial(b,endpoint,width,height):
     walk(b,'1,0');assert state(b)==blocked and '角が当たる' in b.js('return document.querySelector("output").textContent')
     swing(b,'touchEnd');assert state(b)==blocked
     b.api('/refresh',{});eventually(lambda:rendered(b));assert state(b)==blocked
-    walk(b,'-1,0',3);before=state(b);image=canvas_png(b)
+    walk(b,'-1,0',3);before=state(b);image=frame_signature(b)
     swing(b,'touchCancel');assert state(b)==before
-    swing(b,'touchEnd');eventually(lambda:state(b)['axis']=='x');assert canvas_png(b)!=image
+    swing(b,'touchEnd');eventually(lambda:state(b)['axis']=='x');eventually(lambda:frame_signature(b)['serial']>image['serial'] and frame_signature(b)['hash']!=image['hash'])
     assert (state(b)['x'],state(b)['z'],state(b)['phase'])==(2,3,'carry'),state(b)
     b.js("""window.carryNavTaps=0;document.querySelector('nav').addEventListener('click',e=>{if(e.isTrusted&&e.target.closest('button'))++window.carryNavTaps;});""")
     for i in range(1,9):

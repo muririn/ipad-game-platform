@@ -34,3 +34,16 @@ events は既存の稼働記録形式、previous は初回のみ null、以降�
 30分と24時間の集計、現在の鮮度、次回チェックポイントを一つのJSONとして保存する。
 このコマンドは認証・記録の取得・本番ストア・通知を行わない。
 入力も出力もコミットせず、作業者が証拠の出所を独立照合してから使用する。
+
+### Diagnosing a stopped Verify attempt (offline)
+
+Run `node dev/ci-failure.mjs < verified-attempt.json` with a normalized envelope
+containing `expected` and `run` (repositoryId, workflowId, runId, attempt, head,
+base; run also has status and conclusion), and `jobPage` (runId, attempt, complete,
+jobs). Obtain the entire attempt-specific jobs page from the official attempt
+endpoint or independently equivalent evidence; attest the candidate head and base
+from a trusted receipt. A latest-only jobs response does not establish which
+attempt was inspected. The diagnostic does not authenticate the envelope.
+It outputs fixed labels and the public run number only; an empty failed job
+cannot identify a billing or runner cause. Unknown or contradictory evidence is
+held. PASSED is informational and is never a merge authorization.
