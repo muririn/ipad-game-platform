@@ -32,7 +32,7 @@ test('complete destination- and app-bound scan matches exact reserved marker onl
     row({ issueNumber: 403, body: 'prefix Correlation: ' + correlation }),
   ]));
   assert.deepEqual(observed, { complete: true, matches: [{ number: 400, correlation, managed: true }] });
-  assert.deepEqual(matchIssue(destination, correlation, scan([row({})], [row({})])).matches, observed.matches);
+  assert.deepEqual(matchIssue(destination, correlation, scan([row({})], [row({ issueNumber: 405, pullRequest: true })])), observed);
   assert.equal(matchIssue(destination, correlation, scan([row({}), row({ issueNumber: 404 })])).matches.length, 2);
 });
 
@@ -75,4 +75,13 @@ test('directory reconciliation requires independently observed private visibilit
       { complete: false, matches: [] });
   }
   assert.equal(matchIssue(destination, correlation, snapshot).matches.length, 1);
+});
+
+test('overlapping repository pages cannot establish a complete scan', () => {
+  for (const first of [row({}), row({ authorId: 304 }), row({ pullRequest: true })]) {
+    for (const second of [first, { ...first, body: 'changed' }]) {
+      assert.deepEqual(matchIssue(destination, correlation, scan([first], [second])),
+        { complete: false, matches: [] });
+    }
+  }
 });
