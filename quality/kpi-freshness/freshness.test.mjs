@@ -127,3 +127,32 @@ test('rejects invalid restored fetch state before a new response can mask it',()
   assert.equal(JSON.stringify(malformed),before);
  }
 });
+
+test('restored outage and recovery chronology is validated without rewriting the checkpoint',()=>{
+ const fetched=at=>({type:'fetched',at,observation:{at,slots:idle}});
+ const initial=initialFreshness();
+ assert.equal(reduceFreshness(initial,fetched(100)).accepted,true);
+ const prior=reduceFreshness(initial,{type:'fetch_failed',at:100}).state;
+ for(const overrides of [{outageSince:1000},{outageSince:'100'},{outageSince:-1},
+  {lastRecovery:{at:101,durationMs:1}},{lastRecovery:{at:50,durationMs:51}},
+  {lastRecovery:{at:100,durationMs:1},outageSince:99}]){
+  const saved={...prior,...overrides}, before=JSON.stringify(saved);
+  const result=reduceFreshness(saved,fetched(110));
+  assert.equal(result.accepted,false);
+  assert.equal(result.state,saved);
+  assert.deepEqual(result.display,{state:'unknown',reason:'invalid_persisted_observation'});
+  assert.equal(JSON.stringify(saved),before);
+ }
+ const persisted=JSON.parse(JSON.stringify(prior));
+ const normal=reduceFreshness(persisted,fetched(110));
+ assert.equal(normal.accepted,true);
+ assert.deepEqual(normal.state.notice,{kind:'recovered',at:110,durationMs:10});
+ const instant=reduceFreshness(persisted,fetched(100));
+ assert.deepEqual(instant.state.notice,{kind:'recovered',at:100,durationMs:0});
+ const failedAgain=reduceFreshness(instant.state,{type:'fetch_failed',at:100});
+ assert.equal(failedAgain.accepted,true);
+ assert.equal(failedAgain.state.lastRecovery.at,failedAgain.state.outageSince);
+ const restarted=reduceFreshness(JSON.parse(JSON.stringify(failedAgain.state)),fetched(101));
+ assert.equal(restarted.accepted,true);
+ assert.deepEqual(restarted.state.notice,{kind:'recovered',at:101,durationMs:1});
+});

@@ -28,6 +28,11 @@ export function reduceFreshness(previous,event){
      prior.at>previous.lastSuccessfulFetchAt||previous.lastSuccessfulFetchAt>previous.at||!Array.isArray(prior?.slots)||prior.slots.length!==6||
      !Array.from(prior.slots).every(slot))))
   return {state:previous,accepted:false,display:{state:'unknown',reason:'invalid_persisted_observation'}};
+ if((previous.outageSince!==null&&(!ms(previous.outageSince)||!ms(previous.at)||previous.outageSince>previous.at))||
+    (previous.lastRecovery!==null&&(!ms(previous.lastRecovery?.at)||!ms(previous.lastRecovery?.durationMs)||
+     !ms(previous.at)||previous.lastRecovery.durationMs>previous.lastRecovery.at||previous.lastRecovery.at>previous.at||
+     (previous.outageSince!==null&&previous.lastRecovery.at>previous.outageSince))))
+  return {state:previous,accepted:false,display:{state:'unknown',reason:'invalid_persisted_observation'}};
  const t=event.at;
  const next={...previous,at:t,notice:null};
  const expired=previous.latestFetch==='complete'&&previous.lastObservation!==null?
