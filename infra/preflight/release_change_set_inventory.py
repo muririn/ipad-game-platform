@@ -8,10 +8,7 @@ import subprocess
 STACK = "ipad-game-release-isolation"
 REGION = "ap-northeast-1"
 SESSION = "ipad-game-release-inventory"
-ABSENT = (
-    "An error occurred (ValidationError) when calling the DescribeStacks operation: "
-    f"Stack with id {STACK} does not exist"
-)
+
 
 
 def failure(stage, result):
@@ -34,21 +31,29 @@ def inventory(invoke, account):
         if (identity["Account"] != account or
                 identity["Arn"] != f"arn:aws:sts::{account}:assumed-role/ipad-game-github-developer/{SESSION}"):
             return "HOLD"
-        stage = "DESCRIBE"
-        found = invoke("cloudformation", "describe-stacks", "--stack-name", STACK)
+        stage = "STACK_LIST"
+        # The CLI automatically paginates this request. Narrow the captured
+        # output to the fixed name; do not return or log the account inventory.
+        filt = (
+            f"StackSummaries[?StackName=='{STACK}' && StackStatus!='DELETE_COMPLETE']"
+            ".[StackId, StackStatus]"
+        )
+        found = invoke("cloudformation", "list-stacks", "--query", filt)
         if found.returncode:
-            return "STACK_ABSENT" if found.stderr.strip() == ABSENT else failure(stage, found)
-        response = json.loads(found.stdout)
-        stacks = response["Stacks"]
-        if response.get("NextToken") or len(stacks) != 1 or stacks[0]["StackName"] != STACK:
-            return "HOLD"
-        stackid = stacks[0]["StackId"]
+            return failure(stage, found)
+        rows = json.loads(found.stdout)
+        if not isinstance(rows, list):
+            return "HOLD_STACK_LIST_RESPONSE"
+        if not rows:
+            return "STACK_ABSENT"
+        if len(rows) != 1 or not isinstance(rows[0], list) or len(rows[0]) != 2:
+            return "HOLD_STACK_LIST_RESPONSE"
+        stackid, status = rows[0]
         prefix = f"arn:aws:cloudformation:{REGION}:{account}:stack/{STACK}/"
-        if not stackid.startswith(prefix) or not re.fullmatch(
-                r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", stackid[len(prefix):]):
-            return "HOLD"
-        if stacks[0]["StackStatus"] == "DELETE_COMPLETE":
-            return "HOLD"
+        if (not isinstance(status, str) or not status or status == "DELETE_COMPLETE"
+                or not stackid.startswith(prefix) or not re.fullmatch(
+                    r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", stackid[len(prefix):])):
+            return "HOLD_STACK_LIST_RESPONSE"
         stage = "LIST"
         seen = set()
         token = None
@@ -81,7 +86,7 @@ def run():
     def invoke(*args):
         proc = subprocess.run([
             "aws", "--no-cli-pager", "--no-cli-auto-prompt", "--region", REGION,
-            "--output", "json", "--cli-error-format", "legacy", *args],
+            "--output", "json", *args],
             capture_output=True, text=True, timeout=12,
             env={**os.environ, "AWS_MAX_ATTEMPTS": "1"})
         return proc
