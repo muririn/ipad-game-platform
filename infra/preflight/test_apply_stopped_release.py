@@ -97,7 +97,17 @@ class ApplyTests(unittest.TestCase):
                                      "clientToken":"stopped-"+digest[:32]},
                 "responseElements":{"id":cid,"stackId":STACK}})}
         first = event(a.p.OLD, a.p.OLD_DIGEST, OLD)
+        def changed_type(type_value, *, omit=False, id_value=NEW):
+            item = json.loads(event(a.p.CHANGE, a.p.DIGEST, id_value)["CloudTrailEvent"])
+            if omit:
+                del item["requestParameters"]["changeSetType"]
+            else:
+                item["requestParameters"]["changeSetType"] = type_value
+            return {"CloudTrailEvent": json.dumps(item)}
         for second, expected in (([event(a.p.CHANGE,a.p.DIGEST,NEW)], True),
+                                 ([changed_type(None, omit=True)], True),
+                                 ([changed_type("UPDATE")], False),
+                                 ([changed_type(None, omit=True, id_value=OLD)], False),
                                  ([event(a.p.CHANGE,a.p.DIGEST,OLD)], False),
                                  ([event(a.p.CHANGE,a.p.DIGEST,NEW)] * 2, False), ([],False)):
             call = Mock(side_effect=[response({"Events":[first]}), response({"Events":second})])
@@ -113,7 +123,9 @@ class ApplyTests(unittest.TestCase):
         call = Mock(side_effect=[response({"Events":[{"CloudTrailEvent":json.dumps(first)}]}),
                                  response({"Events":[]})])
         self.assertFalse(a.audit_binding(call, ACCOUNT, STACK, IDS, findings=outcomes))
-        self.assertEqual(outcomes, ["AUDIT_V1_FIELD_TOKEN_DIFFERENT","AUDIT_V2_NO_EVENT"])
+        self.assertEqual(outcomes, ["AUDIT_V1_FIELD_TOKEN_DIFFERENT", "AUDIT_V1_ADDITIONAL_ACTOR_MISSING",
+                                    "AUDIT_V1_ADDITIONAL_RETURNED_STACK_ID_MISSING",
+                                    "AUDIT_V1_ADDITIONAL_RETURNED_CANDIDATE_ID_MISSING", "AUDIT_V2_NO_EVENT"])
         self.assertNotIn("REDACT-BOGUS", " ".join(outcomes))
 
     def test_old_preview_removal_requires_complete_inventory(self):

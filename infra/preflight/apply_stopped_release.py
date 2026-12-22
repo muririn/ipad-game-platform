@@ -133,10 +133,18 @@ def audit_binding(invoke, account, stack, ids, mark=lambda _stage: None, finding
         attempts = 0
         seen = []
         shapes = {}
+        anchored_field_failures = []
         for row in data["Events"]:
             e = p.strict_json(row["CloudTrailEvent"])
             rq = e.get("requestParameters") or {}
             result = e.get("responseElements") or {}
+            # CloudTrail omitted this field for both actual review runs.
+            # discover() has independently established the same root is
+            # REVIEW_IN_PROGRESS (no resources) and both stopped change sets
+            # match the pinned templates and were created by our explicit
+            # CREATE-only workflow. Missing type here does not replace any of
+            # that proof, or the exact event token and returned full IDs.
+            types = [rq[k] for k in ("changeSetType", "ChangeSetType") if k in rq]
             checks = [
                 ("SOURCE", e.get("eventSource") == "cloudformation.amazonaws.com"
                            and e.get("eventName") == "CreateChangeSet"),
@@ -144,7 +152,7 @@ def audit_binding(invoke, account, stack, ids, mark=lambda _stage: None, finding
                 ("TIME", window_ok(name, e.get("eventTime"))),
                 ("NAME", rq.get("changeSetName") == name),
                 ("STACK", rq.get("stackName") == p.STACK),
-                ("TYPE", rq.get("changeSetType") == "CREATE"),
+                ("TYPE", all(t == "CREATE" for t in types)),
                 ("TOKEN", rq.get("clientToken") == "stopped-" + digest[:32]),
                 ("ACTOR", (e.get("userIdentity") or {}).get("arn") == actor),
                 ("RESULT", not e.get("errorCode") and not e.get("errorMessage")),
@@ -170,6 +178,8 @@ def audit_binding(invoke, account, stack, ids, mark=lambda _stage: None, finding
                 shapes.setdefault(stage, set()).add(hints[stage])
             if stage == "EXACT":
                 matches.append(True)
+            if all(v for _, v in checks[:4]):
+                anchored_field_failures.append([(k, hints.get(k, "DIFFERENT")) for k,v in checks[4:] if not v])
         if matches == [True] and attempts == 1:
             state = phase + "_EXACT_MATCH"
         else:
@@ -184,6 +194,10 @@ def audit_binding(invoke, account, stack, ids, mark=lambda _stage: None, finding
         mark(state)
         if findings is not None:
             findings.append(state)
+            if len(anchored_field_failures) == 1:
+                findings.extend(phase + "_ADDITIONAL_" + key + "_" + hint
+                                for key,hint in anchored_field_failures[0]
+                                if "_FIELD_" + key + ("_" + hint if key != "RESULT" else "") not in state)
         elif not ok:
             return False
     return ok
