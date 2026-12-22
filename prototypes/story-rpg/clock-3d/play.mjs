@@ -23,5 +23,5 @@ el('clock').addEventListener('click',()=>{if(!drawing)return;if(!adjacent(player
 el('back').addEventListener('click',hide);
 face.addEventListener('pointerdown',e=>{if(!drawing||!e.isPrimary||!game.start(player,clock,e.pointerId,...coord(e)))return;try{face.setPointerCapture(e.pointerId);}catch{cancel(e.pointerId);}});
 face.addEventListener('pointermove',e=>{if(!drawing||game.owner()!==e.pointerId)return;game.move(e.pointerId,...coord(e));redraw();});
-face.addEventListener('pointerup',e=>{if(!drawing||game.owner()!==e.pointerId)return;game.move(e.pointerId,...coord(e));const solved=game.end(e.pointerId);if(solved)hide();if(redraw()&&solved)status.textContent='古い手荷物の持ち主が現れた。';});
+face.addEventListener('pointerup',e=>{if(!drawing||game.owner()!==e.pointerId)return;game.move(e.pointerId,...coord(e));const solved=game.end(e.pointerId);if(solved)hide();if(redraw()&&solved){status.textContent='古い手荷物の持ち主が現れた。';if(e.isTrusted)document.dispatchEvent(new window.Event('clock-fixture-solved'));}});
 face.addEventListener('pointercancel',e=>cancel(e.pointerId));face.addEventListener('lostpointercapture',e=>cancel(e.pointerId));window.addEventListener('resize',()=>{hide();redraw();});window.addEventListener('blur',hide);document.addEventListener('visibilitychange',()=>{if(document.hidden)hide();});
