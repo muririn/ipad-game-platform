@@ -14,6 +14,10 @@ on:
         description: Issue number in this repository
         type: string
         required: true
+      branch_name:
+        description: Existing issue branch (optional; defaults to issue-number)
+        type: string
+        required: false
       dry_run:
         description: Resolve the target and status without writing
         type: boolean
