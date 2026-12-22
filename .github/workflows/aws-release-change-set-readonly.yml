@@ -34,7 +34,7 @@ jobs:
           echo "::add-mask::$account"
           echo "::add-mask::$role"
           policy="$(jq -c -n --arg r "arn:aws:cloudformation:ap-northeast-1:$account:stack/ipad-game-release-isolation/*" '
-            {Version:"2012-10-17",Statement:[{Effect:"Allow",Action:["cloudformation:DescribeStacks","cloudformation:ListChangeSets"],Resource:$r}]}')"
+            {Version:"2012-10-17",Statement:[{Effect:"Allow",Action:"cloudformation:ListStacks",Resource:"*",Condition:{StringEquals:{"aws:RequestedRegion":"ap-northeast-1"}}},{Effect:"Allow",Action:"cloudformation:ListChangeSets",Resource:$r}]}')"
           printf 'role=%s\naccount=%s\npolicy=%s\n' "$role" "$account" "$policy" >> "$GITHUB_OUTPUT"
       - name: Request a 15-minute read-only session
         uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e
