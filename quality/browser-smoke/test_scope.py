@@ -50,3 +50,8 @@ class ScopeTest(TestCase):
         raw=b'\0'.join(p.encode() for p in [*SCRIPTS.values(),'prototypes/new-game/webgl_smoke.py'])+b'\0'
         with patch('scope.git',return_value=raw),self.assertRaisesRegex(ValueError,'registration'):
             registered()
+
+    def test_nonstandard_browser_path_does_not_disappear(self):
+        raw=b'\0'.join(p.encode() for p in [*SCRIPTS.values(),'prototypes/new_game/webgl_smoke.py'])+b'\0'
+        with patch('scope.git',return_value=raw),self.assertRaisesRegex(ValueError,'Unsupported'):
+            registered()

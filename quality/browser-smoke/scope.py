@@ -67,7 +67,9 @@ def registered(scripts=SCRIPTS):
     paths = parse_paths(git('ls-files','-z','--','prototypes'))
     if paths is None:
         raise ValueError('Invalid tracked prototype inventory')
-    found = {p for p in paths if SMOKE.fullmatch(p)}
+    found = {p for p in paths if Path(p).name in {'webgl_smoke.py','web_smoke.py'}}
+    if any(not SMOKE.fullmatch(p) for p in found):
+        raise ValueError('Unsupported browser smoke path')
     named = set(scripts.values())
     if found != named or len(named) != len(scripts):
         raise ValueError('Browser smoke registration differs from the tracked inventory')
