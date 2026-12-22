@@ -50,9 +50,16 @@ def caller(invoke, account, session):
         raise ValueError
 
 
-def missing(result, code):
-    return (result.returncode != 0 and
-            re.findall(r"^An error occurred \((\w+)\) when calling", result.stderr, re.M) == [code])
+def service_errors(result, op):
+    if result.returncode == 0:
+        return []
+    matches = re.findall(r"^(?:aws: \[ERROR\]: )?An error occurred \((\w+)\) when calling "
+                         r"the (\w+) operation:", result.stderr, re.M)
+    return [code for code, name in matches] if len(matches) == 1 and matches[0][1] == op else []
+
+
+def missing(result, code, op):
+    return service_errors(result, op) == [code]
 
 
 def read_failed_stack(invoke, account, session, bound=None, mark=lambda _: None):
@@ -113,7 +120,12 @@ def check(invoke, account, session, bound=None, mark=lambda _: None):
         raise ValueError
     mark("ABSENT_ROLES")
     for arn in roles.values():
-        if not missing(invoke("iam", "get-role", "--role-name", arn.rsplit("/", 1)[-1]), "NoSuchEntity"):
+        result = invoke("iam", "get-role", "--role-name", arn.rsplit("/", 1)[-1])
+        if not missing(result, "NoSuchEntity", "GetRole"):
+            errors = service_errors(result, "GetRole")
+            signal = ("PRESENT" if result.returncode == 0 else "DENIED" if errors and
+                      errors[0] in {"AccessDenied", "AccessDeniedException", "UnauthorizedOperation"} else "UNPROVEN")
+            mark("ABSENT_ROLE_" + signal)
             raise ValueError
     mark("UNUSED_POLICY")
     meta = get("iam", "get-policy", "--policy-arn", policy)["Policy"]
@@ -212,7 +224,7 @@ def read_after(invoke, account, stack, sleep=time.sleep, mark=lambda _: None):
     roles, policy = a.iam_targets(account, a.template())
     for _ in range(25):
         result = invoke("cloudformation", "describe-stacks", "--stack-name", stack)
-        vanished = missing(result, "ValidationError") and "does not exist" in result.stderr
+        vanished = missing(result, "ValidationError", "DescribeStacks") and "does not exist" in result.stderr
         if not vanished:
             if result.returncode:
                 raise ValueError
@@ -226,8 +238,8 @@ def read_after(invoke, account, stack, sleep=time.sleep, mark=lambda _: None):
             if state != "DELETE_COMPLETE":
                 return "HOLD_STOPPED_CLEANUP_STACK_NOT_DELETED"
         mark("RESIDUAL_READBACK")
-        if missing(invoke("iam", "get-policy", "--policy-arn", policy), "NoSuchEntity") and all(
-                missing(invoke("iam", "get-role", "--role-name", arn.rsplit("/", 1)[-1]), "NoSuchEntity")
+        if missing(invoke("iam", "get-policy", "--policy-arn", policy), "NoSuchEntity", "GetPolicy") and all(
+                missing(invoke("iam", "get-role", "--role-name", arn.rsplit("/", 1)[-1]), "NoSuchEntity", "GetRole")
                 for arn in roles.values()):
             return "STOPPED_CLEANUP_CONFIRMED"
         sleep(4)
@@ -269,6 +281,10 @@ def main():
             return
         if phase == "diagnose":
             print("\n".join(diagnosis(invoke, account, mark)))
+            return
+        if phase == "check":
+            check(invoke, account, CHECK, mark=mark)
+            print("STOPPED_CLEANUP_ALL_READ_GUARDS_PASSED")
             return
         if phase == "bind":
             stack, _, identity = check(invoke, account, CHECK, mark=mark)

@@ -129,6 +129,16 @@ class TestCleanup(unittest.TestCase):
     def test_replacement_with_same_name(self):
         self.denies(lambda aws: aws.policy.update(PolicyId="new-object"))
 
+    def test_modern_aws_cli_error_format_and_operation_scope(self):
+        reply = err("NoSuchEntity", "GetRole")
+        reply.stderr = "aws: [ERROR]: " + reply.stderr
+        self.assertTrue(c.missing(reply, "NoSuchEntity", "GetRole"))
+        self.assertFalse(c.missing(reply, "NoSuchEntity", "GetPolicy"))
+        reply.stderr += "\n" + reply.stderr
+        self.assertFalse(c.missing(reply, "NoSuchEntity", "GetRole"))
+        reply = err("AccessDenied", "GetRole", "NoSuchEntity is not an error code here")
+        self.assertFalse(c.missing(reply, "NoSuchEntity", "GetRole"))
+
     def test_role_denial_not_absence(self):
         self.denies(lambda aws: setattr(aws, "missing_role", "AccessDenied"))
 
