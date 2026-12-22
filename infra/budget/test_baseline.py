@@ -91,7 +91,12 @@ class Baseline(unittest.TestCase):
         runtime.put_function_concurrency.assert_not_called()
 
     def test_corrupted_amount_currency_or_scope_no_write(self):
-        for field, wrong in (("Amount", "NaN"), ("Unit", "JPY"), ("Scope", {})):
+        for field, wrong in (
+            ("Amount", "NaN"),
+            ("Unit", "JPY"),
+            ("Scope", {}),
+            ("Scope", {"TagKeyValue": [*TAG["TagKeyValue"], "user:IpadGameBudgetScope$other"]}),
+        ):
             budget = copy.deepcopy(BUDGET)
             if field == "Scope":
                 budget["CostFilters"] = wrong
