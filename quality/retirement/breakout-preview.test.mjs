@@ -25,3 +25,10 @@ test('retired 2D stage rush has no launch page and historical rule checks remain
   for(const file of ['waves.mjs','waves.node-spec.mjs','verify.test.ts'])
     assert.equal(existsSync(path(dir+file)),true,file);
 });
+test('retired 2D cat bakery has no launch or packaging entry and rule checks remain',()=>{
+  const dir='prototypes/idle-cat-bakery/';
+  for(const file of ['index.html','single.html','package.py'])
+    assert.equal(existsSync(path(dir+file)),false,file);
+  for(const file of ['rules.mjs','rules.node-spec.mjs','verify.test.ts'])
+    assert.equal(existsSync(path(dir+file)),true,file);
+});
