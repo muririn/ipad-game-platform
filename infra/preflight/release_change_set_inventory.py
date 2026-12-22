@@ -19,7 +19,7 @@ def failure(stage, result):
     return f"HOLD_{stage}_ERROR"
 
 
-def inventory(invoke, account):
+def inventory(invoke, account, *, session=SESSION):
     if not re.fullmatch(r"[0-9]{12}", account):
         return "HOLD"
     stage = "IDENTITY"
@@ -29,7 +29,7 @@ def inventory(invoke, account):
             return failure(stage, caller)
         identity = json.loads(caller.stdout)
         if (identity["Account"] != account or
-                identity["Arn"] != f"arn:aws:sts::{account}:assumed-role/ipad-game-github-developer/{SESSION}"):
+                identity["Arn"] != f"arn:aws:sts::{account}:assumed-role/ipad-game-github-developer/{session}"):
             return "HOLD"
         stage = "STACK_LIST"
         # The CLI automatically paginates this request. Narrow the captured
