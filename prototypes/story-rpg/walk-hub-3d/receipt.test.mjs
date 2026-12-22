@@ -20,3 +20,12 @@ test('warehouse adds no authority to the clock receipt and accepts exact dispatc
  expect(receiptMatches(active,{...dispatch,source:{}},false,'dispatch-done')).toBe(false);
  expect(receiptMatches(active,{...dispatch,data:{...dispatch.data,visit:2}},false,'dispatch-done')).toBe(false);
 });
+
+test('ferry receipt cannot reuse clock or dispatch kind, source or earlier visit',()=>{
+ const ferry={...event,data:{...data,kind:'ferry-done'}};
+ expect(receiptMatches(active,ferry,false,'ferry-done')).toBe(true);
+ expect(receiptMatches(active,ferry,true,'ferry-done')).toBe(false);
+ expect(receiptMatches(active,ferry,false,'dispatch-done')).toBe(false);
+ expect(receiptMatches(active,{...ferry,source:{}},false,'ferry-done')).toBe(false);
+ expect(receiptMatches(active,{...ferry,data:{...ferry.data,visit:2}},false,'ferry-done')).toBe(false);
+});

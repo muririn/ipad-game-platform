@@ -42,17 +42,18 @@ def frame_ready(b,selector):
 def isolated(b,key,url):
     proof=b.js('''const f=document.querySelector('#sceneFrame');let denied=false;try{void f.contentWindow.location.href;}catch(e){denied=e.name==='SecurityError';}return {count:document.querySelectorAll('iframe').length,src:f.src,sandbox:f.getAttribute('sandbox'),denied,document:f.contentDocument===null,title:f.title};''')
     assert proof['count']==1 and proof['src']==url and proof['sandbox']=='allow-scripts allow-same-origin' and proof['denied'] and proof['document'],proof
-    assert proof['title']=={'clock':'待合室','warehouse':'荷物倉庫','tilt':'石庭'}[key]
+    assert proof['title']=={'clock':'待合室','warehouse':'荷物倉庫','tilt':'石庭','ferry':'坂の出口'}[key]
 def back(b,where):
     tap(b,'#back')
     eventually(lambda:b.js('return document.querySelectorAll("iframe").length===0&&!document.querySelector("#hub").hidden&&document.activeElement.id==="where"'))
     assert where in b.js('return document.querySelector("#where").textContent')
 
 def watch_receipts(b):
-    b.js('''window.clockProbeCount=0;window.clueChanges=0;window.dispatchProbeCount=0;window.dispatchChanges=0;
-      addEventListener('message',e=>{if(e.data?.kind==='clock-done')++window.clockProbeCount;if(e.data?.kind==='dispatch-done')++window.dispatchProbeCount;});
+    b.js('''window.clockProbeCount=0;window.clueChanges=0;window.dispatchProbeCount=0;window.dispatchChanges=0;window.ferryProbeCount=0;window.ferryChanges=0;
+      addEventListener('message',e=>{if(e.data?.kind==='clock-done')++window.clockProbeCount;if(e.data?.kind==='dispatch-done')++window.dispatchProbeCount;if(e.data?.kind==='ferry-done')++window.ferryProbeCount;});
       new MutationObserver(entries=>window.clueChanges+=entries.length).observe(document.querySelector('#hubClue'),{attributes:true,attributeFilter:['hidden']});
-      new MutationObserver(entries=>window.dispatchChanges+=entries.length).observe(document.querySelector('#dispatchGoal'),{attributes:true,attributeFilter:['hidden']});''')
+      new MutationObserver(entries=>window.dispatchChanges+=entries.length).observe(document.querySelector('#dispatchGoal'),{attributes:true,attributeFilter:['hidden']});
+      new MutationObserver(entries=>window.ferryChanges+=entries.length).observe(document.querySelector('#ferryArrival'),{attributes:true,attributeFilter:['hidden']});''')
 
 def read_init(b):
     to_child(b)
@@ -61,9 +62,9 @@ def read_init(b):
         return b.js('return window.__clockInit')
     finally:to_host(b)
 
-def sent_fake(b,data,endpoint,other_url=None,dispatch=False):
-    probe='dispatchProbeCount' if dispatch else 'clockProbeCount'
-    target='#dispatchGoal' if dispatch else '#hubClue'
+def sent_fake(b,data,endpoint,other_url=None,dispatch=False,ferry=False):
+    probe='ferryProbeCount' if ferry else 'dispatchProbeCount' if dispatch else 'clockProbeCount'
+    target='#ferryArrival' if ferry else '#dispatchGoal' if dispatch else '#hubClue'
     before=b.js('return window[arguments[0]]',probe)
     origin=urlsplit(endpoint)
     host=origin.scheme+'://'+origin.netloc
@@ -168,14 +169,79 @@ def tilt_trial(b,urls):
     assert position()==before
     walk(b,'0,1',3)
 
-def browser_case(b,endpoint,urls,width,height,missing=False):
+def ferry_steps(click):
+    for _ in range(4):click('[data-step="0,1"]')
+    click('[data-step="-1,0"]')
+    for _ in range(9):click('[data-step="0,1"]')
+    click('#rue')
+
+def direct_ferry_denied(b,url):
+    b.api('/url',{'url':url})
+    eventually(lambda:b.js('return document.readyState==="complete" && !document.querySelector("#rue").hidden'))
+    ferry_steps(lambda selector:tap(b,selector))
+    assert b.js('return document.querySelector("#reply").hidden && document.querySelector("#status").textContent.includes("駅で宛名札") && !window.__clockInit')
+
+def ferry_trial(b,endpoint,urls,missing):
+    tap(b,'#ferry')
+    assert b.js('return document.querySelectorAll("iframe").length===0')
+    walk(b,'0,1',1)
+    before=b.js('return document.querySelector("#view").dataset.position')
+    def open_ferry():
+        tap(b,'#ferry')
+        eventually(lambda:b.js('return !!document.querySelector("#sceneFrame")'))
+    def return_ferry():
+        tap(b,'#back')
+        eventually(lambda:b.js('return !document.querySelector("#sceneFrame") && document.activeElement.id==="ferry"'))
+        assert b.js('return document.querySelector("#view").dataset.position')==before
+    open_ferry()
+    if missing:
+        to_child(b)
+        try:eventually(lambda:b.js('return document.body.textContent.includes("404")'))
+        finally:to_host(b)
+        return_ferry()
+        assert b.js('return document.querySelector("#ferryArrival").hidden')
+        tap(b,'[data-step="-1,0"]')
+        assert b.js('return document.querySelector("#view").dataset.position')!=before
+        return
+    frame_ready(b,'#rue');isolated(b,'ferry',urls['ferry'])
+    prev=read_init(b);assert prev['kind']=='ferry-init'
+    return_ferry();open_ferry();frame_ready(b,'#rue')
+    current=read_init(b)
+    assert current['visit']>prev['visit'] and current['token']!=prev['token']
+    sent_fake(b,{**prev,'kind':'ferry-done'},endpoint,ferry=True)
+    sent_fake(b,{**current,'kind':'ferry-done'},endpoint,urls['ferry'],ferry=True)
+    to_child(b)
+    try:install(b)
+    finally:to_host(b)
+    tap_child(b,'#rue')
+    to_child(b)
+    try:assert b.js('return document.querySelector("#reply").hidden && document.querySelector("#status").textContent.includes("そば")')
+    finally:to_host(b)
+    ferry_steps(lambda selector:tap_child(b,selector))
+    to_child(b)
+    try:
+        eventually(lambda:rendered(b))
+        assert b.js('return !document.querySelector("#reply").hidden && document.querySelector("#rue").hidden && window.hubTouches>=16')
+    finally:to_host(b)
+    eventually(lambda:b.js('return window.ferryChanges===1 && window.ferryProbeCount===3'))
+    return_ferry()
+    assert b.js('return !document.querySelector("#ferryArrival").hidden && window.ferryChanges===1')
+    open_ferry();frame_ready(b,'#rue');read_init(b)
+    ferry_steps(lambda selector:tap_child(b,selector))
+    eventually(lambda:b.js('return window.ferryProbeCount===4'))
+    assert b.js('return window.ferryChanges===1')
+    return_ferry()
+
+def browser_case(b,endpoint,urls,width,height,missing=False,ferry_missing=False):
     b.cdp('Emulation.setDeviceMetricsOverride',width=width,height=height,deviceScaleFactor=1,mobile=True)
     b.cdp('Emulation.setTouchEmulationEnabled',enabled=True)
+    if width==390 and not missing and not ferry_missing:direct_ferry_denied(b,urls['ferry'])
     b.api('/url',{'url':endpoint})
     eventually(lambda:b.js('return !!document.querySelector("#view").getContext("webgl") && !document.querySelector("#clock").disabled'))
     b.js('localStorage.setItem(arguments[0],"host-only")',SENTINEL)
     install(b)
     watch_receipts(b)
+    assert b.js('return document.querySelector("#ferry").disabled && document.querySelector("#ferryArrival").hidden')
     if not missing: tilt_trial(b,urls)
     tap(b,'#clock');assert b.js('return document.querySelectorAll("iframe").length')==0
     if not missing:
@@ -271,6 +337,7 @@ def browser_case(b,endpoint,urls,width,height,missing=False):
         back(b,'荷物倉庫')
     assert b.js('return localStorage.getItem(arguments[0])',SENTINEL)=='host-only'
     assert b.js('return localStorage.getItem(arguments[0])',WAREHOUSE) is None
+    if not missing:ferry_trial(b,endpoint,urls,ferry_missing)
     print(f'{width}x{height}: isolated real 3D foyer/child navigation; failed child={missing}; actual touch and return',flush=True)
 
 def headers_case(endpoint,urls):
@@ -290,11 +357,11 @@ def main():
         driver=str(Path(os.environ['CHROMEWEBDRIVER'])/'chromedriver')
     assert chrome and driver and Path(driver).is_file()
     for exe in (chrome,driver): print(version_line(exe),flush=True)
-    for width,height,missing in ((390,844,False),(820,390,False),(390,844,True)):
-        with servers('clock' if missing else None,probe=True) as (endpoint,urls):
+    for width,height,failed in ((390,844,None),(820,390,None),(390,844,'clock'),(390,844,'ferry')):
+        with servers(failed,probe=True) as (endpoint,urls):
             headers_case(endpoint,urls)
             b=Browser(driver,chrome,next_port())
-            try:browser_case(b,endpoint,urls,width,height,missing)
+            try:browser_case(b,endpoint,urls,width,height,failed=='clock',failed=='ferry')
             finally:b.close()
 if __name__=='__main__':
     main()

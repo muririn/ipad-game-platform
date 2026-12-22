@@ -1,6 +1,6 @@
-export const doors=Object.freeze({clock:Object.freeze({x:-1.35,z:1.05}),warehouse:Object.freeze({x:1.35,z:1.05}),tilt:Object.freeze({x:0,z:1.05})});
+export const doors=Object.freeze({clock:Object.freeze({x:-1.35,z:1.05}),warehouse:Object.freeze({x:1.35,z:1.05}),tilt:Object.freeze({x:0,z:1.05}),ferry:Object.freeze({x:1.35,z:2.65})});
 export function routes(values,host){
- const h=new globalThis.URL(host),result={};const expected={clock:'/clock/',warehouse:'/warehouse/',tilt:'/tilt/'};
+ const h=new globalThis.URL(host),result={};const expected={clock:'/clock/',warehouse:'/warehouse/',tilt:'/tilt/',ferry:'/ferry/'};
  if(h.protocol!=='http:'||h.hostname!=='127.0.0.1'||!h.port||h.username||h.password||h.pathname!=='/'||h.search||h.hash)throw new Error('Hub origin invalid');
  for(const key of Object.keys(expected)){
   const u=new globalThis.URL(values[key]);
@@ -14,7 +14,7 @@ export function foyer(){
  return {
   state(){return {p:{...p},visit:visit&&{...visit}};},
   move(dx,dz){if(visit||![dx,dz].every(Number.isInteger)||Math.abs(dx)+Math.abs(dz)!==1)return false;p={x:Math.max(-1.9,Math.min(1.9,p.x+dx*.42)),z:Math.max(.65,Math.min(3.1,p.z+dz*.42))};return true;},
-  enter(key){if(visit||!Object.hasOwn(doors,key))return null;const d=doors[key];if(Math.hypot(p.x-d.x,p.z-d.z)>.78)return null;entry={...p};visit={key,seq:++seq};return {...visit};},
-  back(token){if(!visit||token?.seq!==visit.seq||token?.key!==visit.key)return false;const d=doors[visit.key];p=visit.key==='tilt'?entry:{x:d.x,z:d.z+.56};entry=null;visit=null;return true;}
+  enter(key,earned=false){if(visit||!Object.hasOwn(doors,key)||(key==='ferry'&&earned!==true))return null;const d=doors[key];if(Math.hypot(p.x-d.x,p.z-d.z)>.78)return null;entry={...p};visit={key,seq:++seq};return {...visit};},
+  back(token){if(!visit||token?.seq!==visit.seq||token?.key!==visit.key)return false;const d=doors[visit.key];p=['tilt','ferry'].includes(visit.key)?entry:{x:d.x,z:d.z+.56};entry=null;visit=null;return true;}
  };
 }

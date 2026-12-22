@@ -14,6 +14,7 @@ CHILDREN={
  'clock':('clock-3d',('index.html','clock.mjs','play.mjs','room.mjs')),
  'warehouse':('warehouse-3d',('index.html','model.mjs','scene.mjs')),
  'tilt':('tilt-3d',('index.html','model.mjs','scene.mjs')),
+ 'ferry':('ferry-arrival-3d',('index.html','model.mjs','scene.mjs','play.mjs')),
 }
 
 @contextmanager
@@ -50,10 +51,13 @@ def servers(fail=None,probe=False):
         for key,(folder,files) in CHILDREN.items():
             server,origin=bind(key);all_servers.append(server);prefix=f'/{key}/';urls[key]=origin+prefix
             values=inventory((ROOT.parents[1] if key=='tilt' else ROOT.parent)/folder,files,prefix)
-            if key in {'clock','warehouse'}:
-                bridge='clock-bridge.mjs' if key=='clock' else 'warehouse-bridge.mjs'
+            if key in {'clock','warehouse','ferry'}:
+                bridge={'clock':'clock-bridge.mjs','warehouse':'warehouse-bridge.mjs','ferry':'ferry-bridge.mjs'}[key]
                 checked,_=fixture_paths(ROOT,('index.html',bridge,'receipt.mjs'))
                 page,typ=values[prefix]
+                if key=='ferry':
+                    assert page.count(b'<main>')==1
+                    page=page.replace(b'<main>',b'<main data-hub-gated>')
                 assert page.count(b'</html>')==1
                 changed=page.replace(b'</html>',b'<script type="module" src="./hub-bridge.mjs"></script></html>')
                 values[prefix]=values[prefix+'index.html']=(changed,typ)
@@ -62,7 +66,7 @@ def servers(fail=None,probe=False):
                 values[prefix+'receipt.mjs']=((checked/'receipt.mjs').read_bytes(),js)
                 parent='export default '+json.dumps(h)+';'
                 if probe:
-                    parent+='window.addEventListener("message",e=>{if(e.origin==='+json.dumps(h)+'&&e.source===window.parent&&["clock-init","dispatch-init"].includes(e.data?.kind))window.__clockInit=e.data;});'
+                    parent+='window.addEventListener("message",e=>{if(e.origin==='+json.dumps(h)+'&&e.source===window.parent&&["clock-init","dispatch-init","ferry-init"].includes(e.data?.kind))window.__clockInit=e.data;});'
                 values[prefix+'hub-parent.mjs']=(parent.encode(),js)
             if fail==key: values.pop(prefix)
             live[key]=(origin,values,f"{common}; frame-ancestors {h}")
