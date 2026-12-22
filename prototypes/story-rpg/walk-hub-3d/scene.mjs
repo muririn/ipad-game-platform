@@ -8,7 +8,7 @@ export function hall(canvas){
  const faces=[[0,1,3,2],[4,6,7,5],[0,4,5,1],[2,3,7,6],[0,2,6,4],[1,5,7,3]];
  let camera=0,aspect=1;
  const project=(x,y,z)=>{const vertical=y-2.70, depth=6.50-z;const w=depth*.86-vertical*.51;return [(x-camera)*1.48/aspect,(vertical*.86+depth*.51)*1.48,w*1.02-.20,w];};
- function draw(player){
+ function draw(player,dispatch=false){
   const width=Math.max(1,Math.round(canvas.clientWidth*Math.min(globalThis.devicePixelRatio||1,2))), height=Math.max(1,Math.round(canvas.clientHeight*Math.min(globalThis.devicePixelRatio||1,2)));
   if(canvas.width!==width||canvas.height!==height){canvas.width=width;canvas.height=height;}
   aspect=width/height;camera=player.x*.24;gl.viewport(0,0,width,height);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
@@ -26,6 +26,10 @@ export function hall(canvas){
    box(x-.07,1.77,.98,.14,.12,.10,[1,.81,.49]);
   }
   box(-.32,.16,.68,.64,.12,.28,[.54,.29,.20]);
+  const stationX=dispatch?-.10:-.87, stationZ=dispatch?.94:.58;
+  box(stationX-.10,.09,stationZ-.08,.20,.39,.17,[.33,.31,.63]);
+  box(stationX-.075,.49,stationZ-.075,.15,.18,.15,[.89,.72,.53]);
+  if(dispatch)box(stationX+.11,.43,stationZ+.08,.19,.15,.04,[.96,.88,.58]);
   box(player.x-.11,.12,player.z-.085,.22,.35,.17,[.32,.64,.67]);
   box(player.x-.085,.47,player.z-.07,.17,.15,.14,[.96,.77,.57]);
   gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(vertices),gl.DYNAMIC_DRAW);gl.drawArrays(gl.TRIANGLES,0,vertices.length/7);
