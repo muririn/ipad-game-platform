@@ -18,3 +18,10 @@ test('historical replay and repair policy remain available',()=>{
     'quality/repair-rehearsal/policy.ts','infra/trial/breakout-signed-preview.yaml'])
     assert.equal(existsSync(path(file)),true,file);
 });
+test('retired 2D stage rush has no launch page and historical rule checks remain',()=>{
+  const dir='prototypes/breakout-stages/';
+  for(const file of ['breakout-wave-layout.html','ui.html'])
+    assert.equal(existsSync(path(dir+file)),false,file);
+  for(const file of ['waves.mjs','waves.node-spec.mjs','verify.test.ts'])
+    assert.equal(existsSync(path(dir+file)),true,file);
+});
