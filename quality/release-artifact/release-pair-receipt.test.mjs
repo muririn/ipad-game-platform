@@ -26,6 +26,8 @@ test('same-run same-checkout bytes produce a deterministic synthetic receipt, no
  assert.ok(!JSON.stringify(exact).includes('archiveSha256'));
 });
 const cases=[
+ ['missing frontend half',x=>x[1]=undefined,'synthetic_frontend_unverified'],
+ ['missing Lambda half',x=>x[2]=undefined,'lambda_content_unverified'],
  ['PR source',x=>x[0].event='pull_request','main_verify_context_unverified'],
  ['public repository',x=>x[0].private=false,'main_verify_context_unverified'],
  ['non-main ref',x=>x[0].ref='refs/heads/other','main_verify_context_unverified'],
