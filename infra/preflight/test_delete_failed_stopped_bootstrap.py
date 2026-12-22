@@ -20,7 +20,7 @@ class AWS:
     def __init__(self, session=c.DELETE):
         self.session = session
         self.writes = []
-        self.stack = {"StackId": STACK, "StackName": p.STACK, "StackStatus": "ROLLBACK_FAILED",
+        self.stack = {"StackId": STACK, "StackName": p.STACK, "StackStatus": "DELETE_FAILED",
                       "EnableTerminationProtection": False, "CreationTime": "2026-12-22T14:20:41+00:00",
                       "Parameters": [{"ParameterKey": k, "ParameterValue": v} for k, v in p.PARAMETERS.items()]}
         self.links = {"IsTruncated": False, "PolicyRoles": [], "PolicyUsers": [], "PolicyGroups": []}
@@ -36,6 +36,14 @@ class AWS:
         self.template_as_object = False
         self.template = copy.deepcopy(BODY)
         self.deleted = False
+        self.events = [
+            {"StackId": STACK, "PhysicalResourceId": STACK, "LogicalResourceId": p.STACK,
+             "ResourceType": "AWS::CloudFormation::Stack", "ResourceStatus": "DELETE_FAILED",
+             "ClientRequestToken": c.TOKEN},
+            *[{"StackId": STACK, "LogicalResourceId": k, "ResourceType": p.TYPES[k],
+               "ResourceStatus": "DELETE_FAILED", "ClientRequestToken": c.TOKEN,
+               "ResourceStatusReason": "not authorized: iam:DetachRolePolicy"} for k in c.RETAIN],
+        ]
 
     def __call__(self, svc, op, *args):
         if op == "get-role":
@@ -49,6 +57,7 @@ class AWS:
             self.deleted = True
         d = {"get-caller-identity": {"Account": ACCOUNT,
              "Arn": f"arn:aws:sts::{ACCOUNT}:assumed-role/ipad-game-github-developer/{self.session}"},
+             "describe-stack-events": {"StackEvents": self.events},
              "describe-stacks": {"Stacks": [self.stack]},
              "get-template": {"TemplateBody": self.template if self.template_as_object else json.dumps(self.template)},
              "list-change-sets": {"Summaries": []},
@@ -76,7 +85,8 @@ class TestCleanup(unittest.TestCase):
         aws = AWS()
         self.assertEqual(self.request(aws), "STOPPED_CLEANUP_REQUESTED")
         self.assertEqual(aws.writes, [("cloudformation", "delete-stack",
-                          ("--stack-name", STACK, "--deletion-mode", "STANDARD", "--client-request-token", c.TOKEN))])
+                          ("--stack-name", STACK, "--deletion-mode", "STANDARD", "--retain-resources", "StaticPublisher", "RuntimeIngest",
+                           "--client-request-token", c.RETRY_TOKEN))])
         aws.session = c.CHECK
         self.assertEqual(c.read_after(aws, ACCOUNT, STACK, sleep=lambda _: None), "STOPPED_CLEANUP_CONFIRMED")
 
@@ -127,6 +137,13 @@ class TestCleanup(unittest.TestCase):
                           "CLEANUP_AFTER_STACK_DELETE_FAILED", "CLEANUP_AFTER_STATICPUBLISHER_ABSENT",
                           "CLEANUP_AFTER_STATICPUBLISHER_DENIED_DELETE_ROLE"])
         self.assertEqual(aws.writes, [])
+
+    def test_old_failure_must_be_exact_and_one_time(self):
+        self.denies(lambda aws: aws.events[0].update(ClientRequestToken="other"))
+        self.denies(lambda aws: aws.events.pop())
+        self.denies(lambda aws: aws.events[2].update(ResourceStatusReason="not authorized: iam:DeleteRole"))
+        self.denies(lambda aws: aws.events.append({**aws.events[0], "ClientRequestToken": c.RETRY_TOKEN}))
+        self.denies(lambda aws: aws.inventory[0].update(ResourceStatus="DELETE_COMPLETE"))
 
     def test_attached(self):
         self.denies(lambda aws: aws.policy.update(AttachmentCount=1))
@@ -179,6 +196,7 @@ class TestCleanup(unittest.TestCase):
                 self.assertEqual(stmt["Condition"], c.a.FAS)
         self.assertNotIn('"iam:DeleteRole"', policy)
         self.assertNotIn("iam:Detach", policy)
+        self.assertNotIn("iam:DeleteRolePolicy", policy)
 
 
 if __name__ == "__main__":

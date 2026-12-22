@@ -12,8 +12,10 @@ import stopped_release_preview as p
 CHECK = "ipad-game-stopped-inspect"
 DELETE = "ipad-game-stopped-cleanup"
 TOKEN = "owner-approved-stopped-cleanup-51095338383"
+RETRY_TOKEN = "owner-approved-stopped-cleanup-51123393917-retain-absent"
+RETAIN = ("StaticPublisher", "RuntimeIngest")
 PREFIX = "HOLD_STOPPED_CLEANUP_"
-READ = ("DescribeStacks", "GetTemplate", "ListStackResources", "ListChangeSets")
+READ = ("DescribeStacks", "GetTemplate", "ListStackResources", "ListChangeSets", "DescribeStackEvents")
 
 
 def scoped(account, stack, write=False):
@@ -31,12 +33,9 @@ def scoped(account, stack, write=False):
     statements = [grant(["cloudformation:" + v for v in READ], stack),
                   grant("iam:GetRole", paths + bare),
                   grant(a.POLICY_READ + ["iam:ListPolicyVersions"], stop)]
-    if not write:
-        statements.append(grant("cloudformation:DescribeStackEvents", stack))
     if write:
         statements.extend([
             grant("cloudformation:DeleteStack", stack),
-            grant("iam:DeleteRolePolicy", paths + bare, a.FAS),
             grant(["iam:DeletePolicy", "iam:ListPolicyVersions"], stop, a.FAS),
         ])
     data = json.dumps({"Version": "2012-10-17", "Statement": statements}, separators=(",", ":"))
@@ -82,7 +81,7 @@ def read_failed_stack(invoke, account, session, bound=None, mark=lambda _: None)
     stack = row["StackId"]
     if (not p.arn_matches(stack, a.cf_arn(account) + "stack/" + p.STACK + "/")
             or stack != (bound or stack) or row["StackName"] != p.STACK
-            or row["StackStatus"] != "ROLLBACK_FAILED" or row.get("RoleARN")
+            or row["StackStatus"] != "DELETE_FAILED" or row.get("RoleARN")
             or row.get("ParentId") is not None or row.get("RootId") not in (None, stack)
             or row.get("EnableTerminationProtection") is not False
             or not a.window_ok(p.OLD, row["CreationTime"])
@@ -124,8 +123,13 @@ def check(invoke, account, session, bound=None, mark=lambda _: None):
         elif (key not in roles or physical not in (None, "", roles[key].rsplit("/", 1)[-1])
               or item["ResourceStatus"] not in {"CREATE_FAILED", "DELETE_FAILED", "DELETE_COMPLETE"}):
             raise ValueError
-    if "ReleaseStop" not in seen:
+    if seen != {"ReleaseStop", *RETAIN} or any(
+            item["ResourceStatus"] != "DELETE_FAILED" for item in resources
+            if item["LogicalResourceId"] in RETAIN):
         raise ValueError
+    mark("PRIOR_ATTEMPT")
+    verify_prior_attempt(get("cloudformation", "describe-stack-events", "--stack-name", stack,
+                             "--no-paginate"), stack)
     mark("ABSENT_ROLES")
     for arn in roles.values():
         result = invoke("iam", "get-role", "--role-name", arn.rsplit("/", 1)[-1])
@@ -159,6 +163,33 @@ def check(invoke, account, session, bound=None, mark=lambda _: None):
             or not a.equivalent(doc["Document"], expected)):
         raise ValueError
     return stack, policy, meta["PolicyId"]
+
+
+
+def verify_prior_attempt(response, stack):
+    events = response["StackEvents"]
+    if (not events or response.get("NextToken") or events[0].get("StackId") != stack
+            or events[0].get("ClientRequestToken") != TOKEN
+            or events[0].get("ResourceType") != "AWS::CloudFormation::Stack"
+            or events[0].get("LogicalResourceId") != p.STACK
+            or events[0].get("PhysicalResourceId") != stack
+            or events[0].get("ResourceStatus") != "DELETE_FAILED"):
+        raise ValueError
+    failed = set()
+    for event in events:
+        if event.get("StackId") != stack or event.get("ClientRequestToken") == RETRY_TOKEN:
+            raise ValueError
+        if event.get("ClientRequestToken") != TOKEN or event.get("ResourceStatus") != "DELETE_FAILED":
+            continue
+        name = event.get("LogicalResourceId")
+        if name == p.STACK and event is events[0]:
+            continue
+        if (name not in RETAIN or name in failed or event.get("ResourceType") != p.TYPES[name]
+                or a.reason_code(event.get("ResourceStatusReason")) != "DENIED_DETACH_ROLE_POLICY"):
+            raise ValueError
+        failed.add(name)
+    if failed != set(RETAIN):
+        raise ValueError
 
 
 def diagnosis(invoke, account, mark=lambda _: None):
@@ -221,7 +252,8 @@ def request(invoke, account, stack, policy_id, checked_at, now=time.time, mark=l
         raise ValueError
     mark("DELETE_REQUEST")
     result = invoke("cloudformation", "delete-stack", "--stack-name", stack,
-                    "--deletion-mode", "STANDARD", "--client-request-token", TOKEN)
+                    "--deletion-mode", "STANDARD", "--retain-resources", *RETAIN,
+                    "--client-request-token", RETRY_TOKEN)
     if result.returncode:
         raise ValueError
     return "STOPPED_CLEANUP_REQUESTED"
@@ -241,7 +273,7 @@ def read_after(invoke, account, stack, sleep=time.sleep, mark=lambda _: None):
             if len(rows) != 1 or rows[0]["StackId"] != stack:
                 raise ValueError
             state = rows[0]["StackStatus"]
-            if state in {"ROLLBACK_FAILED", "DELETE_IN_PROGRESS"}:
+            if state in {"DELETE_FAILED", "DELETE_IN_PROGRESS"}:
                 sleep(4)
                 continue
             if state != "DELETE_COMPLETE":
@@ -341,7 +373,7 @@ def main():
             return
         if phase == "check":
             check(invoke, account, CHECK, mark=mark)
-            print("STOPPED_CLEANUP_ALL_READ_GUARDS_PASSED")
+            print("STOPPED_CLEANUP_RETAIN_ABSENT_READ_GUARDS_PASSED")
             return
         if phase == "bind":
             stack, _, identity = check(invoke, account, CHECK, mark=mark)
