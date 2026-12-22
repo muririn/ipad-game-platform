@@ -4,12 +4,14 @@ from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import socket
 import subprocess
 from threading import Thread
 from time import monotonic, sleep
+from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
 
 ROOT = Path(__file__).resolve().parent
@@ -67,7 +69,7 @@ class Browser:
             self.session = self.raw('/session', {'capabilities': {'alwaysMatch': {'browserName': 'chrome', 'goog:chromeOptions': {'binary': chrome, 'args': [
                 '--headless', '--use-gl=angle', '--use-angle=swiftshader', '--disable-background-networking',
                 '--disable-component-update', '--no-first-run',
-                '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost',
+                '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1',
             ]}}}})['sessionId']
         except BaseException:
             self.close()
@@ -76,8 +78,22 @@ class Browser:
     def raw(self, path, payload=None, method=None):
         body = None if payload is None else json.dumps(payload).encode()
         req = Request(self.base + path, data=body, method=method, headers={'Content-Type': 'application/json'})
-        with HTTP.open(req, timeout=15) as response:
-            return json.load(response)['value']
+        try:
+            with HTTP.open(req, timeout=15) as response:
+                return json.load(response)['value']
+        except HTTPError as error:
+            # Only fixed categories and network error tokens. No raw URL, stack, or session ID.
+            try:
+                value = json.loads(error.read(32768)).get('value', {})
+                category = value.get('error', '')
+                if category not in {'unknown error','invalid argument','session not created','timeout','no such window','javascript error','element click intercepted'}:
+                    category = 'other error'
+                detail = value.get('message', '')
+                net = re.search(r'net::ERR_[A-Z_]+', detail)
+                reason = net.group(0) if net else ('tab crashed' if 'tab crashed' in detail else 'unclassified')
+            except (ValueError, AttributeError, TypeError):
+                category, reason = 'invalid response', 'unclassified'
+            raise RuntimeError(f'WebDriver HTTP {error.code}: {category} ({reason})') from None
 
     def api(self, path, payload=None, method=None):
         return self.raw(f'/session/{self.session}' + path, payload, method)
@@ -202,6 +218,8 @@ def main():
         thread.start()
         try:
             endpoint=f'http://127.0.0.1:{server.server_port}/'
+            with HTTP.open(endpoint, timeout=3) as response:
+                assert response.status == 200 and b'<canvas' in response.read(65536), 'local fixture unavailable'
             for width,height in ((390,844),(820,390)):
                 browser = Browser(driver,chrome,next_port())
                 try:
