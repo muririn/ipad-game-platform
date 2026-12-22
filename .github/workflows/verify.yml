@@ -10,12 +10,13 @@ permissions:
 jobs:
   verify:
     name: Local checks
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version-file: '.nvmrc'
@@ -29,6 +30,11 @@ jobs:
         run: npm test
       - name: Verify merge receipt contract offline
         run: node --test quality/merge-gate/pr-verify-receipt.node-spec.mjs
+      - name: Verify browser scope and fixture contract offline
+        run: python3 -B -m unittest discover -s quality/browser-smoke -p 'test_*.py'
+      - name: Required real Chrome smoke for changed prototypes
+        if: github.repository == 'muririn/ipad-game-platform'
+        run: python3 -B quality/browser-smoke/scope.py
       - name: Build
         run: npm run build
       - name: Verify developer bootstrap template
