@@ -55,7 +55,7 @@ def missing(result, code):
             re.findall(r"^An error occurred \((\w+)\) when calling", result.stderr, re.M) == [code])
 
 
-def check(invoke, account, session, bound=None, mark=lambda _: None):
+def read_failed_stack(invoke, account, session, bound=None, mark=lambda _: None):
     caller(invoke, account, session)
     get = lambda svc, op, *args: p.get_json(invoke, svc, op, *args)
     mark("STACK")
@@ -73,6 +73,12 @@ def check(invoke, account, session, bound=None, mark=lambda _: None):
             or not a.window_ok(p.OLD, row["CreationTime"])
             or not p.parameters(row["Parameters"])):
         raise ValueError
+    return stack
+
+
+def check(invoke, account, session, bound=None, mark=lambda _: None):
+    stack = read_failed_stack(invoke, account, session, bound, mark)
+    get = lambda svc, op, *args: p.get_json(invoke, svc, op, *args)
     mark("TEMPLATE")
     body = a.template()
     original = get("cloudformation", "get-template", "--stack-name", stack, "--template-stage", "Original")
@@ -131,6 +137,57 @@ def check(invoke, account, session, bound=None, mark=lambda _: None):
             or not a.equivalent(doc["Document"], expected)):
         raise ValueError
     return stack, policy, meta["PolicyId"]
+
+
+def diagnosis(invoke, account, mark=lambda _: None):
+    stack = read_failed_stack(invoke, account, CHECK, mark=mark)
+    signals = []
+
+    def inspect(verb, *args):
+        result = invoke("cloudformation", verb, "--stack-name", stack, *args)
+        if result.returncode:
+            return ("DENIED" if re.search(r"\((?:AccessDenied|AccessDeniedException|UnauthorizedOperation)\)",
+                                           result.stderr) else "ERROR"), None
+        try:
+            return "OK", p.strict_json(result.stdout)
+        except (ValueError, TypeError):
+            return "BAD_RESPONSE", None
+
+    result, doc = inspect("get-template", "--template-stage", "Original")
+    if result == "OK":
+        try:
+            obj = doc["TemplateBody"]
+            kind = "STRING" if isinstance(obj, str) else "OBJECT" if isinstance(obj, dict) else "OTHER"
+            obj = p.strict_json(obj) if isinstance(obj, str) else obj
+            expected = a.template()
+            old = json.loads(json.dumps(expected))
+            del old["Resources"]["ReleaseStop"]["Properties"]["ManagedPolicyName"]
+            match = "V2" if obj == expected else "V1" if obj == old else "MISMATCH"
+            result = f"{kind}_{match}"
+        except (ValueError, KeyError, TypeError):
+            result = "BAD_TEMPLATE"
+    signals.append("CLEANUP_DIAG_TEMPLATE_" + result)
+    result, response = inspect("list-change-sets", "--no-paginate")
+    if result == "OK":
+        summaries = response.get("Summaries") if isinstance(response, dict) else None
+        if not isinstance(summaries, list):
+            result = "BAD_RESPONSE"
+        elif response.get("NextToken"):
+            result = "PAGINATED"
+        elif summaries == []:
+            result = "EMPTY"
+        elif (len(summaries) == 1 and isinstance(summaries[0], dict)
+              and summaries[0].get("ChangeSetName") == p.CHANGE
+              and summaries[0].get("StackId") == stack):
+            state = summaries[0].get("ExecutionStatus")
+            if state not in {"AVAILABLE", "EXECUTE_IN_PROGRESS", "EXECUTE_COMPLETE", "EXECUTE_FAILED",
+                             "UNAVAILABLE", "OBSOLETE"}:
+                state = "UNRECOGNIZED"
+            result = "V2_" + state
+        else:
+            result = "OTHER_ENTRIES"
+    signals.append("CLEANUP_DIAG_CANDIDATES_" + result)
+    return signals
 
 
 def request(invoke, account, stack, policy_id, checked_at, now=time.time, mark=lambda _: None):
@@ -206,6 +263,9 @@ def main():
         root = a.cf_arn(account) + "stack/" + p.STACK + "/"
         if phase == "policy":
             output(policy=scoped(account, root + "*"))
+            return
+        if phase == "diagnose":
+            print("\n".join(diagnosis(invoke, account, mark)))
             return
         if phase == "bind":
             stack, _, identity = check(invoke, account, CHECK, mark=mark)

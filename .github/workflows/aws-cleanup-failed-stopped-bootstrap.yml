@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       confirmation:
-        description: "Exact approved cleanup acknowledgement"
+        description: "Exact owner cleanup acknowledgement or read-only diagnostic mode"
         type: string
         required: true
 permissions: {}
@@ -19,7 +19,7 @@ jobs:
       github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/main' &&
       github.run_attempt == 1 &&
-      inputs.confirmation == 'CLEANUP-STOPPED-51095338383'
+      (inputs.confirmation == 'CLEANUP-STOPPED-51095338383' || inputs.confirmation == 'DIAGNOSE-CLEANUP-51095338383')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -56,12 +56,19 @@ jobs:
           mask-aws-account-id: true
           allowed-account-ids: ${{ steps.inspect.outputs.account }}
           inline-session-policy: ${{ steps.inspect.outputs.policy }}
+      - name: Inspect the template and change-set read outcomes without deletions
+        if: inputs.confirmation == 'DIAGNOSE-CLEANUP-51095338383'
+        env:
+          EXPECTED_ACCOUNT: ${{ steps.inspect.outputs.account }}
+        run: python3 -B infra/preflight/delete_failed_stopped_bootstrap.py diagnose
       - name: Bind the exact failed stack and unused IAM policy with no writes
+        if: inputs.confirmation == 'CLEANUP-STOPPED-51095338383'
         id: bind
         env:
           EXPECTED_ACCOUNT: ${{ steps.inspect.outputs.account }}
         run: python3 -B infra/preflight/delete_failed_stopped_bootstrap.py bind
       - name: Authenticate for standard CloudFormation removal only
+        if: inputs.confirmation == 'CLEANUP-STOPPED-51095338383'
         uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e
         with:
           role-to-assume: ${{ steps.inspect.outputs.role }}
@@ -73,6 +80,7 @@ jobs:
           inline-session-policy: ${{ steps.bind.outputs.policy }}
           unset-current-credentials: true
       - name: Recheck then submit the approved standard deletion once
+        if: inputs.confirmation == 'CLEANUP-STOPPED-51095338383'
         id: remove
         env:
           EXPECTED_ACCOUNT: ${{ steps.inspect.outputs.account }}
@@ -81,7 +89,7 @@ jobs:
           BOUND_CHECKED_AT: ${{ steps.bind.outputs.checked_at }}
         run: python3 -B infra/preflight/delete_failed_stopped_bootstrap.py remove
       - name: Return to a strictly read-only session
-        if: ${{ !cancelled() && steps.remove.outcome != 'skipped' }}
+        if: ${{ !cancelled() && inputs.confirmation == 'CLEANUP-STOPPED-51095338383' && steps.remove.outcome != 'skipped' }}
         uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e
         with:
           role-to-assume: ${{ steps.inspect.outputs.role }}
@@ -93,7 +101,7 @@ jobs:
           inline-session-policy: ${{ steps.inspect.outputs.policy }}
           unset-current-credentials: true
       - name: Read back the stack and both IAM absence conditions
-        if: ${{ !cancelled() && steps.remove.outcome != 'skipped' }}
+        if: ${{ !cancelled() && inputs.confirmation == 'CLEANUP-STOPPED-51095338383' && steps.remove.outcome != 'skipped' }}
         env:
           EXPECTED_ACCOUNT: ${{ steps.inspect.outputs.account }}
           BOUND_STACK: ${{ steps.bind.outputs.stack }}
