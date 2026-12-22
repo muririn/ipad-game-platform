@@ -79,6 +79,27 @@ class TestCleanup(unittest.TestCase):
         aws.session = c.CHECK
         self.assertEqual(c.read_after(aws, ACCOUNT, STACK, sleep=lambda _: None), "STOPPED_CLEANUP_CONFIRMED")
 
+    def test_diagnosis_compares_without_any_write(self):
+        aws = AWS(c.CHECK)
+        self.assertEqual(c.diagnosis(aws, ACCOUNT),
+                         ["CLEANUP_DIAG_TEMPLATE_STRING_V2", "CLEANUP_DIAG_CANDIDATES_EMPTY"])
+        del aws.template["Resources"]["ReleaseStop"]["Properties"]["ManagedPolicyName"]
+        self.assertEqual(c.diagnosis(aws, ACCOUNT)[0], "CLEANUP_DIAG_TEMPLATE_STRING_V1")
+        aws.template = {"unexpected": "do-not-print"}
+        self.assertEqual(c.diagnosis(aws, ACCOUNT)[0], "CLEANUP_DIAG_TEMPLATE_STRING_MISMATCH")
+        self.assertEqual(aws.writes, [])
+
+    def test_diagnosis_safely_classifies_service_denial(self):
+        aws = AWS(c.CHECK)
+
+        def invoke(service, operation, *args):
+            if operation == "get-template":
+                return err("AccessDenied", "GetTemplate")
+            return aws(service, operation, *args)
+
+        self.assertEqual(c.diagnosis(invoke, ACCOUNT),
+                         ["CLEANUP_DIAG_TEMPLATE_DENIED", "CLEANUP_DIAG_CANDIDATES_EMPTY"])
+
     def test_attached(self):
         self.denies(lambda aws: aws.policy.update(AttachmentCount=1))
 
