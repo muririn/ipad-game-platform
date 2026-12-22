@@ -19,7 +19,7 @@ jobs:
       github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/main' &&
       github.run_attempt == 1 &&
-      (inputs.confirmation == 'CLEANUP-STOPPED-51095338383' || inputs.confirmation == 'DIAGNOSE-CLEANUP-51095338383' || inputs.confirmation == 'CHECK-CLEANUP-51095338383')
+      (inputs.confirmation == 'CLEANUP-STOPPED-51095338383' || inputs.confirmation == 'DIAGNOSE-CLEANUP-51095338383' || inputs.confirmation == 'CHECK-CLEANUP-51095338383' || inputs.confirmation == 'INSPECT-CLEANUP-51123393917')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -61,6 +61,11 @@ jobs:
         env:
           EXPECTED_ACCOUNT: ${{ steps.inspect.outputs.account }}
         run: python3 -B infra/preflight/delete_failed_stopped_bootstrap.py diagnose
+      - name: Read only the resources remaining after the accepted cleanup
+        if: inputs.confirmation == 'INSPECT-CLEANUP-51123393917'
+        env:
+          EXPECTED_ACCOUNT: ${{ steps.inspect.outputs.account }}
+        run: python3 -B infra/preflight/delete_failed_stopped_bootstrap.py inspect-after
       - name: Run all cleanup safeguards without any AWS writes
         if: inputs.confirmation == 'CHECK-CLEANUP-51095338383'
         env:

@@ -31,6 +31,8 @@ def scoped(account, stack, write=False):
     statements = [grant(["cloudformation:" + v for v in READ], stack),
                   grant("iam:GetRole", paths + bare),
                   grant(a.POLICY_READ + ["iam:ListPolicyVersions"], stop)]
+    if not write:
+        statements.append(grant("cloudformation:DescribeStackEvents", stack))
     if write:
         statements.extend([
             grant("cloudformation:DeleteStack", stack),
@@ -253,6 +255,51 @@ def read_after(invoke, account, stack, sleep=time.sleep, mark=lambda _: None):
     return "HOLD_STOPPED_CLEANUP_READBACK_PENDING"
 
 
+def inspect_after(invoke, account, mark=lambda _: None):
+    caller(invoke, account, CHECK)
+    mark("AFTER_STACK")
+    root = a.cf_arn(account) + "stack/" + p.STACK + "/"
+    get = lambda svc, op, *args: p.get_json(invoke, svc, op, *args)
+    response = invoke("cloudformation", "describe-stacks", "--stack-name", p.STACK)
+    signals = []
+    if response.returncode:
+        code, message = service_error(response)
+        if code != "ValidationError" or not message.startswith("Stack with id ") or not message.endswith(" does not exist"):
+            raise ValueError
+        signals.append("CLEANUP_AFTER_STACK_ABSENT")
+    else:
+        row, = p.strict_json(response.stdout)["Stacks"]
+        stack = row["StackId"]
+        if (not p.arn_matches(stack, root) or row["StackName"] != p.STACK
+                or not a.window_ok(p.OLD, row["CreationTime"]) or row.get("ParentId")
+                or row.get("RootId") not in (None, stack) or row.get("RoleARN")):
+            raise ValueError
+        state = row["StackStatus"]
+        if state not in {"DELETE_IN_PROGRESS", "DELETE_FAILED", "DELETE_COMPLETE", "ROLLBACK_FAILED"}:
+            raise ValueError
+        signals.append("CLEANUP_AFTER_STACK_" + state)
+        mark("AFTER_EVENTS")
+        events = get("cloudformation", "describe-stack-events", "--stack-name", stack,
+                     "--max-items", "50")
+        usable = [e for e in events["StackEvents"] if e.get("ClientRequestToken") == TOKEN]
+        for event in usable:
+            if event.get("StackId") != stack:
+                raise ValueError
+            name = event.get("LogicalResourceId")
+            if name in p.TYPES and event.get("ResourceType") == p.TYPES[name] and event.get("ResourceStatus") == "DELETE_FAILED":
+                signals.append("CLEANUP_AFTER_" + name.upper() + "_" + a.reason_code(event.get("ResourceStatusReason")))
+        if not usable:
+            signals.append("CLEANUP_AFTER_DELETE_EVENTS_UNBOUND")
+    mark("AFTER_IAM")
+    roles, policy = a.iam_targets(account, a.template())
+    for name, args in [(k, ("get-role", "--role-name", arn.rsplit("/", 1)[-1])) for k, arn in roles.items()] + [
+            ("ReleaseStop", ("get-policy", "--policy-arn", policy))]:
+        v = invoke("iam", *args)
+        state = "ABSENT" if missing(v, "NoSuchEntity") else "PRESENT" if v.returncode == 0 else "UNPROVEN"
+        signals.append("CLEANUP_AFTER_" + name.upper() + "_" + state)
+    return sorted(set(signals))
+
+
 def main():
     phase, = sys.argv[1:]
     account = os.environ.get("EXPECTED_ACCOUNT", "")
@@ -265,7 +312,7 @@ def main():
     def invoke(service, verb, *args):
         allowed = {"sts": {"get-caller-identity"},
                    "cloudformation": {"describe-stacks", "get-template", "list-stack-resources",
-                                      "list-change-sets", "delete-stack"},
+                                      "list-change-sets", "describe-stack-events", "delete-stack"},
                    "iam": {"get-role", "get-policy", "get-policy-version", "list-policy-versions",
                            "list-entities-for-policy"}}
         if verb not in allowed.get(service, ()) or (verb == "delete-stack" and phase != "remove"):
@@ -288,6 +335,9 @@ def main():
             return
         if phase == "diagnose":
             print("\n".join(diagnosis(invoke, account, mark)))
+            return
+        if phase == "inspect-after":
+            print("\n".join(inspect_after(invoke, account, mark)))
             return
         if phase == "check":
             check(invoke, account, CHECK, mark=mark)

@@ -110,6 +110,24 @@ class TestCleanup(unittest.TestCase):
         self.assertEqual(c.diagnosis(invoke, ACCOUNT),
                          ["CLEANUP_DIAG_TEMPLATE_DENIED", "CLEANUP_DIAG_CANDIDATES_EMPTY"])
 
+    def test_after_accepted_delete_reads_only_and_reports_survivors(self):
+        aws = AWS(c.CHECK)
+        aws.stack["StackStatus"] = "DELETE_FAILED"
+
+        def invoke(service, verb, *args):
+            if verb == "describe-stack-events":
+                events = {"StackEvents": [{"ClientRequestToken": c.TOKEN, "StackId": STACK,
+                  "LogicalResourceId": "StaticPublisher", "ResourceType": p.TYPES["StaticPublisher"],
+                  "ResourceStatus": "DELETE_FAILED", "ResourceStatusReason": "not authorized: iam:DeleteRole"}]}
+                return SimpleNamespace(returncode=0, stdout=json.dumps(events), stderr="")
+            return aws(service, verb, *args)
+
+        self.assertEqual(c.inspect_after(invoke, ACCOUNT),
+                         ["CLEANUP_AFTER_RELEASESTOP_PRESENT", "CLEANUP_AFTER_RUNTIMEINGEST_ABSENT",
+                          "CLEANUP_AFTER_STACK_DELETE_FAILED", "CLEANUP_AFTER_STATICPUBLISHER_ABSENT",
+                          "CLEANUP_AFTER_STATICPUBLISHER_DENIED_DELETE_ROLE"])
+        self.assertEqual(aws.writes, [])
+
     def test_attached(self):
         self.denies(lambda aws: aws.policy.update(AttachmentCount=1))
 
