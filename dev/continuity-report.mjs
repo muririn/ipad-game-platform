@@ -11,6 +11,16 @@ const integer = n => Number.isSafeInteger(n) && n >= 0;
 const fields = ['at','lastObservation','lastSuccessfulFetchAt','latestFetch','outageSince','lastRecovery'];
 const hasFields = (x, keys) => x && typeof x === 'object' && !Array.isArray(x) && keys.every(k => Object.hasOwn(x,k));
 
+function independentObservation(input) {
+  if (!hasFields(input,['at','slots']) || !integer(input.at) || !Array.isArray(input.slots) || input.slots.length !== 6) return undefined;
+  const slots = new Map();
+  for (const sample of input.slots) {
+    if (!hasFields(sample,['slot','at','state']) || !Number.isInteger(sample.slot) || sample.slot < 0 || sample.slot > 5 ||
+        sample.at !== input.at || !['busy','idle'].includes(sample.state) || slots.has(sample.slot)) return undefined;
+    slots.set(sample.slot,sample.state);
+  }
+  return {at:input.at,slots:Array.from({length:6},(_,slot)=>slots.get(slot))};
+}
 function checkpoint(state) {
   return {...Object.fromEntries(fields.map(k => [k,state[k]])),
     lastObservation: state.lastObservation === null ? null : {at:state.lastObservation.at,slots:[...state.lastObservation.slots]},
@@ -27,7 +37,7 @@ export function buildReport(input) {
     throw new Error('Invalid report input or checkpoint');
   }
   const result = reduceFreshness(previous === null ? initialFreshness() : previous, {at,type:event.type,
-    ...(event.type === 'fetched' ? {observation:event.observation} : {})});
+    ...(event.type === 'fetched' ? {observation:independentObservation(event.observation)} : {})});
   if (!result.accepted) throw new Error('Invalid checkpoint');
   const end = iso(at);
   return {version:1,at,checkpoint:checkpoint(result.state),health:result.display,notice:result.state.notice,

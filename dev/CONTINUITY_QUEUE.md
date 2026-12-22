@@ -26,7 +26,8 @@
 `node dev/continuity-report.mjs input.json new-report.json` で集計する。
 入力は `{at,event,events,previous}`。at は秒単位に丸めた Unix 時刻（ミリ秒）、
 event は `{type:"tick"}` / `{type:"fetch_failed"}` /
-`{type:"fetched",observation:{at,slots:[...]}}`（6枠分の busy/idle）。
+`{type:"fetched",observation:{at,slots:[...]}}`（6枠分の `{slot,at,state}`、slot は 0–5 各1件、at は観測時刻と一致、state は busy/idle）。
+重複・欠損・時刻ずれ・不明ラベル・従来の位置順だけの配列は受理するが現在状態は unknown。枠の出所の認証は入力を作る側の責任。
 events は既存の稼働記録形式、previous は初回のみ null、以降は直前の
 出力の checkpoint。観測できない時間は unknown とし、現在の状態で過去を補完しない。
 各回で新しい出力名が必要。同名ファイルは上書きせず異常終了する。
