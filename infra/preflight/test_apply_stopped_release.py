@@ -127,6 +127,25 @@ class ApplyTests(unittest.TestCase):
             with self.subTest(flags=flags):
                 self.assertEqual(a.stopped_readback(Mock(side_effect=fixtures(**flags)), ACCOUNT, body, STACK), expected)
 
+    def test_diagnostic_redacts_cli_error_and_disallows_execute(self):
+        raw = "private-test-identifier"
+        def fail(invoke, account, mark):
+            mark("AUDIT_V2_LOOKUP")
+            invoke("cloudtrail", "lookup-events")
+            raise ValueError(raw)
+        with patch.object(a, "discover", side_effect=fail):
+            run = Mock(return_value=response(error="(AccessDenied) " + raw))
+            self.assertEqual(a.diagnose(run, ACCOUNT), "HOLD_DIAGNOSTIC_AUDIT_V2_LOOKUP_LOOKUP_EVENTS_DENIED")
+        def forbidden(invoke, account, mark):
+            invoke("cloudformation", "execute-change-set")
+        with patch.object(a, "discover", side_effect=forbidden):
+            run = Mock()
+            self.assertTrue(a.diagnose(run, ACCOUNT).startswith("HOLD"))
+            run.assert_not_called()
+        workflow = (a.p.SOURCE.parents[3] / ".github/workflows/aws-apply-reviewed-stopped-bootstrap.yml").read_text()
+        self.assertEqual(workflow.count("if: inputs.confirmation == 'APPLY-STOPPED-51085913767'"), 3)
+        self.assertEqual(workflow.count("if: inputs.confirmation == 'DIAGNOSE-STOPPED-51085913767'"), 1)
+
     def test_fails_closed_for_nested_or_substituted_stack(self):
         with self.assertRaises(ValueError):
             a.policy_for(ACCOUNT, STACK.replace(a.p.STACK, "unexpected"), a.template(), execute=True)

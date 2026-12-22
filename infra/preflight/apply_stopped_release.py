@@ -90,11 +90,13 @@ def window_ok(name, ts):
     except (TypeError, ValueError):
         return False
 
-def candidate(invoke, account, current, old, session, bound_stack=None):
+def candidate(invoke, account, current, old, session, bound_stack=None, mark=lambda _stage: None):
+    mark("STACK_INVENTORY")
     stack, candidates = p.review_placeholder(invoke, account, {p.OLD, p.CHANGE}, session=session, bound_stack=bound_stack)
     if not stack:
         raise ValueError
     for name, body in ((p.OLD, old), (p.CHANGE, current)):
+        mark("V1_CANDIDATE" if name == p.OLD else "V2_CANDIDATE")
         if not p.read_candidate(invoke, stack, candidates[name], name, body, 1, time.sleep,
                                 in_window=lambda ts: window_ok(name, ts)):
             raise ValueError
@@ -109,10 +111,12 @@ def absence(invoke, arn_map, stop):
             return False
     return True
 
-def audit_binding(invoke, account, stack, ids):
+def audit_binding(invoke, account, stack, ids, mark=lambda _stage: None):
     """Use AWS audit history to bind exact IDs created by the approved preview runs."""
     actor = f"arn:aws:sts::{account}:assumed-role/ipad-game-github-developer/{p.SESSION}"
     for name, digest in ((p.OLD, p.OLD_DIGEST), (p.CHANGE, p.DIGEST)):
+        suffix = "V1" if name == p.OLD else "V2"
+        mark("AUDIT_" + suffix + "_LOOKUP")
         data = p.get_json(invoke, "cloudtrail", "lookup-events", "--lookup-attributes",
                           "AttributeKey=EventName,AttributeValue=CreateChangeSet",
                           "--start-time", WINDOWS[name][0], "--end-time", WINDOWS[name][1],
@@ -120,6 +124,7 @@ def audit_binding(invoke, account, stack, ids):
         if data.get("NextToken") or not isinstance(data["Events"], list):
             return False
         matches = []
+        mark("AUDIT_" + suffix + ("_NOT_VISIBLE" if not data["Events"] else "_EVENT_MISMATCH"))
         for row in data["Events"]:
             e = p.strict_json(row["CloudTrailEvent"])
             rq = e.get("requestParameters") or {}
@@ -140,16 +145,19 @@ def audit_binding(invoke, account, stack, ids):
             return False
     return True
 
-def discover(invoke, account):
+def discover(invoke, account, mark=lambda _stage: None):
+    mark("TEMPLATE")
     body = template()
     previous = copy.deepcopy(body)
     del previous["Resources"]["ReleaseStop"]["Properties"]["ManagedPolicyName"]
     if hashlib.sha256((json.dumps(previous, indent=2) + "\n").encode()).hexdigest() != p.OLD_DIGEST:
         raise ValueError
-    stack, candidates = candidate(invoke, account, body, previous, INSPECT)
+    stack, candidates = candidate(invoke, account, body, previous, INSPECT, mark=mark)
     roles, stop = iam_targets(account, body)
-    if not absence(invoke, roles, stop) or not audit_binding(invoke, account, stack, candidates):
+    mark("IAM_ABSENCE")
+    if not absence(invoke, roles, stop) or not audit_binding(invoke, account, stack, candidates, mark=mark):
         raise ValueError
+    mark("APPLY_POLICY")
     return stack, candidates, policy_for(account, stack, body, execute=True)
 
 def resolve(value, account):
@@ -253,6 +261,36 @@ SAFE = {"sts": {"get-caller-identity"}, "cloudtrail": {"lookup-events"},
         "iam": {"get-role", "get-policy", "get-policy-version", "list-role-policies",
                 "list-attached-role-policies", "get-role-policy"}}
 
+def diagnose(invoke, account):
+    stage = "IDENTITY"
+    last_operation = None
+    reason = None
+
+    def mark(value):
+        nonlocal stage, last_operation, reason
+        stage, last_operation, reason = value, None, None
+
+    def observe(service, operation, *args):
+        nonlocal last_operation, reason
+        last_operation = operation.upper().replace("-", "_")
+        if operation == "execute-change-set":
+            raise ValueError
+        try:
+            result = invoke(service, operation, *args)
+        except subprocess.TimeoutExpired:
+            reason = "TIMEOUT"
+            raise
+        if result.returncode and not (stage == "IAM_ABSENCE" and "(NoSuchEntity)" in result.stderr):
+            reason = "DENIED" if re.search(r"\((?:AccessDenied|AccessDeniedException|UnauthorizedOperation)\)", result.stderr) else "CLI_ERROR"
+        return result
+
+    try:
+        discover(observe, account, mark=mark)
+        return "STOPPED_BOOTSTRAP_SCOPE_VERIFIED_READ_ONLY"
+    except (KeyError, OSError, subprocess.TimeoutExpired, TypeError, ValueError, IndexError, AttributeError):
+        return "_".join(v for v in ("HOLD_DIAGNOSTIC", stage, last_operation, reason) if v)
+
+
 def run():
     phase, = sys.argv[1:]
     account = os.getenv("EXPECTED_ACCOUNT", "")
@@ -277,6 +315,10 @@ def run():
                         print("::add-mask::" + v)
                     stream.write(f"{k}={v}\n")
             print("STOPPED_BOOTSTRAP_SCOPE_VERIFIED")
+        elif phase == "diagnose":
+            value = diagnose(invoke, account)
+            print(value)
+            return int(value.startswith("HOLD"))
         elif phase == "apply":
             value = apply(invoke, account, *(os.getenv("BOUND_" + k, "") for k in ("STACK", "OLD", "NEW")))
             print(value)
