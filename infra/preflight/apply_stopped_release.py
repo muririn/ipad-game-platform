@@ -115,12 +115,14 @@ def absence(invoke, arn_map, stop):
             return False
     return True
 
-def audit_binding(invoke, account, stack, ids, mark=lambda _stage: None):
+def audit_binding(invoke, account, stack, ids, mark=lambda _stage: None, findings=None):
     """Use AWS audit history to bind exact IDs created by the approved preview runs."""
     actor = f"arn:aws:sts::{account}:assumed-role/ipad-game-github-developer/{p.SESSION}"
+    ok = True
     for name, digest in ((p.OLD, p.OLD_DIGEST), (p.CHANGE, p.DIGEST)):
         suffix = "V1" if name == p.OLD else "V2"
-        mark("AUDIT_" + suffix + "_LOOKUP")
+        phase = "AUDIT_" + suffix
+        mark(phase + "_LOOKUP")
         data = p.get_json(invoke, "cloudtrail", "lookup-events", "--lookup-attributes",
                           "AttributeKey=EventName,AttributeValue=CreateChangeSet",
                           "--start-time", WINDOWS[name][0], "--end-time", WINDOWS[name][1],
@@ -128,28 +130,66 @@ def audit_binding(invoke, account, stack, ids, mark=lambda _stage: None):
         if data.get("NextToken") or not isinstance(data["Events"], list):
             return False
         matches = []
-        mark("AUDIT_" + suffix + ("_NOT_VISIBLE" if not data["Events"] else "_EVENT_MISMATCH"))
+        attempts = 0
+        seen = []
+        shapes = {}
         for row in data["Events"]:
             e = p.strict_json(row["CloudTrailEvent"])
             rq = e.get("requestParameters") or {}
-            if (e.get("eventSource") != "cloudformation.amazonaws.com"
-                    or e.get("eventName") != "CreateChangeSet" or e.get("awsRegion") != p.REGION
-                    or e.get("recipientAccountId") != account
-                    or e.get("userIdentity", {}).get("arn") != actor
-                    or not window_ok(name, e.get("eventTime"))
-                    or rq.get("changeSetName") != name or rq.get("stackName") != p.STACK
-                    or rq.get("changeSetType") != "CREATE" or rq.get("clientToken") != "stopped-" + digest[:32]):
-                continue
-            if e.get("errorCode") or e.get("errorMessage"):
-                return False
             result = e.get("responseElements") or {}
-            matches.append((result.get("stackId", result.get("StackId")),
-                            result.get("id", result.get("Id"))))
-        if matches != [(stack, ids[name])]:
+            checks = [
+                ("SOURCE", e.get("eventSource") == "cloudformation.amazonaws.com"
+                           and e.get("eventName") == "CreateChangeSet"),
+                ("REGION_ACCOUNT", e.get("awsRegion") == p.REGION and e.get("recipientAccountId") == account),
+                ("TIME", window_ok(name, e.get("eventTime"))),
+                ("NAME", rq.get("changeSetName") == name),
+                ("STACK", rq.get("stackName") == p.STACK),
+                ("TYPE", rq.get("changeSetType") == "CREATE"),
+                ("TOKEN", rq.get("clientToken") == "stopped-" + digest[:32]),
+                ("ACTOR", (e.get("userIdentity") or {}).get("arn") == actor),
+                ("RESULT", not e.get("errorCode") and not e.get("errorMessage")),
+                ("RETURNED_STACK_ID", result.get("stackId", result.get("StackId")) == stack),
+                ("RETURNED_CANDIDATE_ID", result.get("id", result.get("Id")) == ids[name]),
+            ]
+            if all(v for _, v in checks[:8]):
+                attempts += 1
+            stage = next((k for k, v in checks if not v), "EXACT")
+            seen.append(stage)
+            hints = {
+                "NAME": "PASCAL_CASE" if "ChangeSetName" in rq else "MISSING" if "changeSetName" not in rq else "DIFFERENT",
+                "STACK": "STORED_AS_ARN" if rq.get("stackName") == stack else "PASCAL_CASE" if "StackName" in rq
+                         else "MISSING" if "stackName" not in rq else "DIFFERENT",
+                "TYPE": "PASCAL_CASE" if "ChangeSetType" in rq else "MISSING" if "changeSetType" not in rq else "DIFFERENT",
+                "TOKEN": "PASCAL_CASE" if "ClientToken" in rq else "MISSING" if "clientToken" not in rq else "DIFFERENT",
+                "ACTOR": "MISSING" if not (e.get("userIdentity") or {}).get("arn") else "DIFFERENT",
+                "RETURNED_STACK_ID": "MISSING" if not any(k in result for k in ("stackId","StackId")) else "DIFFERENT",
+                "RETURNED_CANDIDATE_ID": "CHANGE_SET_ID_KEY" if any(k in result for k in ("changeSetId","ChangeSetId"))
+                    else "MISSING" if not any(k in result for k in ("id", "Id")) else "DIFFERENT"
+            }
+            if stage in hints:
+                shapes.setdefault(stage, set()).add(hints[stage])
+            if stage == "EXACT":
+                matches.append(True)
+        if matches == [True] and attempts == 1:
+            state = phase + "_EXACT_MATCH"
+        else:
+            ok = False
+            ordered = ["SOURCE", "REGION_ACCOUNT", "TIME", "NAME", "STACK", "TYPE", "TOKEN",
+                       "ACTOR", "RESULT", "RETURNED_STACK_ID", "RETURNED_CANDIDATE_ID", "EXACT"]
+            stage = max(seen, key=ordered.index) if seen else None
+            states = shapes.get(stage, set())
+            tail = "_" + next(iter(states)) if len(states) == 1 else "_AMBIGUOUS_SHAPE" if states else ""
+            state = (phase + "_DUPLICATE_EXACT" if matches else phase + "_NO_EVENT" if not seen
+                     else phase + "_FIELD_" + stage + tail)
+        mark(state)
+        if findings is not None:
+            findings.append(state)
+        elif not ok:
             return False
-    return True
+    return ok
 
-def discover(invoke, account, mark=lambda _stage: None):
+
+def discover(invoke, account, mark=lambda _stage: None, findings=None):
     mark("TEMPLATE")
     body = template()
     previous = copy.deepcopy(body)
@@ -159,7 +199,7 @@ def discover(invoke, account, mark=lambda _stage: None):
     stack, candidates = candidate(invoke, account, body, previous, INSPECT, mark=mark)
     roles, stop = iam_targets(account, body)
     mark("IAM_ABSENCE")
-    if not absence(invoke, roles, stop) or not audit_binding(invoke, account, stack, candidates, mark=mark):
+    if not absence(invoke, roles, stop) or not audit_binding(invoke, account, stack, candidates, mark=mark, findings=findings):
         raise ValueError
     mark("APPLY_POLICY")
     return stack, candidates, policy_for(account, stack, body, execute=True)
@@ -294,10 +334,15 @@ def diagnose(invoke, account):
             reason = "DENIED" if re.search(r"\((?:AccessDenied|AccessDeniedException|UnauthorizedOperation)\)", result.stderr) else "CLI_ERROR"
         return result
 
+    findings = []
     try:
-        discover(observe, account, mark=mark)
+        discover(observe, account, mark=mark, findings=findings)
+        for item in findings:
+            print("DIAGNOSTIC_" + item)
         return "STOPPED_BOOTSTRAP_SCOPE_VERIFIED_READ_ONLY"
     except (KeyError, OSError, subprocess.TimeoutExpired, TypeError, ValueError, IndexError, AttributeError):
+        for item in findings:
+            print("DIAGNOSTIC_" + item)
         return "_".join(v for v in ("HOLD_DIAGNOSTIC", stage, last_operation, reason) if v)
 
 

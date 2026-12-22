@@ -103,6 +103,19 @@ class ApplyTests(unittest.TestCase):
             call = Mock(side_effect=[response({"Events":[first]}), response({"Events":second})])
             self.assertEqual(a.audit_binding(call, ACCOUNT, STACK, IDS), expected)
 
+    def test_audit_diagnostics_reports_only_fields_for_both_versions(self):
+        first = {"eventSource":"cloudformation.amazonaws.com","eventName":"CreateChangeSet",
+                 "awsRegion":a.p.REGION,"recipientAccountId":ACCOUNT,
+                 "eventTime":"2026-12-22T14:20:40Z","requestParameters":{
+                     "changeSetName":a.p.OLD,"stackName":a.p.STACK,"changeSetType":"CREATE",
+                     "clientToken":"REDACT-BOGUS"}}
+        outcomes = []
+        call = Mock(side_effect=[response({"Events":[{"CloudTrailEvent":json.dumps(first)}]}),
+                                 response({"Events":[]})])
+        self.assertFalse(a.audit_binding(call, ACCOUNT, STACK, IDS, findings=outcomes))
+        self.assertEqual(outcomes, ["AUDIT_V1_FIELD_TOKEN_DIFFERENT","AUDIT_V2_NO_EVENT"])
+        self.assertNotIn("REDACT-BOGUS", " ".join(outcomes))
+
     def test_old_preview_removal_requires_complete_inventory(self):
         new = {"ChangeSetId":NEW,"ChangeSetName":a.p.CHANGE,"StackId":STACK}
         old = {"ChangeSetId":OLD,"ChangeSetName":a.p.OLD,"StackId":STACK}
@@ -135,14 +148,14 @@ class ApplyTests(unittest.TestCase):
 
     def test_diagnostic_redacts_cli_error_and_disallows_execute(self):
         raw = "private-test-identifier"
-        def fail(invoke, account, mark):
+        def fail(invoke, account, mark, findings):
             mark("AUDIT_V2_LOOKUP")
             invoke("cloudtrail", "lookup-events")
             raise ValueError(raw)
         with patch.object(a, "discover", side_effect=fail):
             run = Mock(return_value=response(error="(AccessDenied) " + raw))
             self.assertEqual(a.diagnose(run, ACCOUNT), "HOLD_DIAGNOSTIC_AUDIT_V2_LOOKUP_LOOKUP_EVENTS_DENIED")
-        def forbidden(invoke, account, mark):
+        def forbidden(invoke, account, mark, findings):
             invoke("cloudformation", "execute-change-set")
         with patch.object(a, "discover", side_effect=forbidden):
             run = Mock()
