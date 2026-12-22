@@ -2,6 +2,7 @@
 from base64 import b64decode
 from pathlib import Path
 import sys
+from time import sleep
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0,str(ROOT.parents[2]/'quality'/'browser-smoke'))
@@ -28,7 +29,9 @@ def rect(browser, selector):
 def walk(browser, step, count=1):
     for _ in range(count):
         x, y, w, h = rect(browser, 'button[data-d="'+step+'"]')
-        browser.touch(x+w/2, y+h/2)
+        target=browser.js('return document.elementFromPoint(arguments[0],arguments[1])?.closest("button")?.dataset.d',x+w/2,y+h/2)
+        assert target==step,('nav target',step,target)
+        tap(browser,x+w/2,y+h/2)
 
 
 def canvas_png(browser):
@@ -53,6 +56,8 @@ def current_handle(b):
     return point(b,x,.58 if s['phase']=='carry' else .48,z)
 def fingers(b,kind,points):
     b.cdp('Input.dispatchTouchEvent',type=kind,touchPoints=[{'id':i,'x':x,'y':y} for i,x,y in points])
+def tap(b,x,y):
+    fingers(b,'touchStart',[(1,x,y)]);sleep(.08);fingers(b,'touchEnd',[])
 def swing(b,finish):
     x,y=current_handle(b);fingers(b,'touchStart',[(1,x,y)]);fingers(b,'touchMove',[(1,x+48,y)])
     fingers(b,finish,[])
@@ -62,9 +67,9 @@ def trial(b,endpoint,width,height):
     b.cdp('Page.addScriptToEvaluateOnNewDocument',source=PROBE)
     b.api('/url',{'url':endpoint});eventually(lambda:rendered(b))
     b.js('localStorage.setItem(arguments[0],"1")',SENTINEL)
-    b.touch(*current_handle(b));assert state(b) is None
+    tap(b,*current_handle(b));assert state(b) is None
     walk(b,'1,0',3);swing(b,'touchCancel');assert state(b)['phase']=='near'
-    b.touch(*current_handle(b));assert state(b)['phase']=='carry'
+    tap(b,*current_handle(b));assert state(b)['phase']=='carry'
     walk(b,'1,0',3);blocked=state(b);assert blocked['x']==3.5
     walk(b,'1,0');assert state(b)==blocked and '角が当たる' in b.js('return document.querySelector("output").textContent')
     swing(b,'touchEnd');assert state(b)==blocked
@@ -82,8 +87,8 @@ def trial(b,endpoint,width,height):
         assert state(b)['z']==3 and state(b)['phase']=='carry'
         assert b.js('return window.carryNavTaps')==i
     assert state(b)['x']==6 and state(b)['z']==3
-    b.touch(*current_handle(b));done=state(b);assert done['phase']=='set' and rendered(b)
-    b.api('/refresh',{});eventually(lambda:rendered(b));b.touch(*current_handle(b));assert state(b)==done
+    tap(b,*current_handle(b));done=state(b);assert done['phase']=='set' and rendered(b)
+    b.api('/refresh',{});eventually(lambda:rendered(b));tap(b,*current_handle(b));assert state(b)==done
     assert b.js('return localStorage.getItem(arguments[0])',SENTINEL)=='1'
     print(f'{width}x{height}: actual 3D box, collision, rotation, touch and placement',flush=True)
 if __name__=='__main__':
