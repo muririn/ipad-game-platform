@@ -65,6 +65,10 @@ def policy_for(account, stack_id, body, *, execute):
                 **({"Condition": cond} if cond else {})}
     out = [allow(READ, stack_id), allow(ROLE_READ + POLICY_READ, role_arns + [stop])]
     if not execute:
+        # GetRole takes a name, not a path. For a missing role, allow AWS to
+        # authorize its pathless name without permitting reads of other roles.
+        out.append(allow("iam:GetRole", [a.split(":role/", 1)[0] + ":role/" + a.rsplit("/", 1)[-1]
+                                         for a in role_arns]))
         out.append(allow(["cloudformation:ListStacks", "cloudtrail:LookupEvents"], "*",
                          {"StringEquals": {"aws:RequestedRegion": p.REGION}}))
     if execute:
@@ -223,16 +227,22 @@ def old_preview_retired(invoke, stack_id, new_id):
             and all(v["ChangeSetId"] == new_id and v["StackId"] == stack_id
                     and v["ChangeSetName"] == p.CHANGE for v in rows))
 
-def apply(invoke, account, expected_stack, expected_old, expected_new, sleep=time.sleep):
+def apply(invoke, account, expected_stack, expected_old, expected_new, sleep=time.sleep,
+          *, checked_at, now=time.time):
+    def fresh():
+        return bool(re.fullmatch(r"[0-9]{10}", checked_at)) and 0 <= now() - int(checked_at) <= 120
+    if not fresh():
+        return "HOLD_IAM_ABSENCE_NOT_FRESH"
     body = template()
     previous = copy.deepcopy(body)
     del previous["Resources"]["ReleaseStop"]["Properties"]["ManagedPolicyName"]
     stack, ids = candidate(invoke, account, body, previous, APPLY, expected_stack)
     if (stack, ids[p.OLD], ids[p.CHANGE]) != (expected_stack, expected_old, expected_new):
         return "HOLD_BINDING_CHANGED"
-    roles, stop = iam_targets(account, body)
-    if not absence(invoke, roles, stop):
-        return "HOLD_EXISTING_IAM"
+    # The same job checks both names and the policy in the inspection session.
+    # CREATE cannot adopt an existing named IAM resource; never import or update.
+    if not fresh():
+        return "HOLD_IAM_ABSENCE_NOT_FRESH"
     result = invoke("cloudformation", "execute-change-set", "--stack-name", stack,
                     "--change-set-name", ids[p.CHANGE], "--client-request-token",
                     "stopped-apply-" + hashlib.sha256(ids[p.CHANGE].encode()).hexdigest()[:32])
@@ -308,10 +318,11 @@ def run():
                 stream.write("policy=" + value + "\n")
         elif phase == "bind":
             stack, ids, policy = discover(invoke, account)
-            bindings = {"stack": stack, "old": ids[p.OLD], "new": ids[p.CHANGE], "policy": policy}
+            bindings = {"stack": stack, "old": ids[p.OLD], "new": ids[p.CHANGE], "policy": policy,
+                        "checked_at": str(int(time.time()))}
             with open(output, "a") as stream:
                 for k, v in bindings.items():
-                    if k != "policy":
+                    if k not in ("policy", "checked_at"):
                         print("::add-mask::" + v)
                     stream.write(f"{k}={v}\n")
             print("STOPPED_BOOTSTRAP_SCOPE_VERIFIED")
@@ -320,7 +331,8 @@ def run():
             print(value)
             return int(value.startswith("HOLD"))
         elif phase == "apply":
-            value = apply(invoke, account, *(os.getenv("BOUND_" + k, "") for k in ("STACK", "OLD", "NEW")))
+            value = apply(invoke, account, *(os.getenv("BOUND_" + k, "") for k in ("STACK", "OLD", "NEW")),
+                          checked_at=os.getenv("BOUND_CHECKED_AT", ""))
             print(value)
             return int(value.startswith("HOLD"))
         else:

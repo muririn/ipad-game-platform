@@ -10,6 +10,8 @@ STACK = a.cf_arn(ACCOUNT) + "stack/" + a.p.STACK + "/aaaaaaaa-aaaa-aaaa-aaaa-aaa
 OLD = a.cf_arn(ACCOUNT) + "changeSet/" + a.p.OLD + "/bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
 NEW = a.cf_arn(ACCOUNT) + "changeSet/" + a.p.CHANGE + "/cccccccc-cccc-cccc-cccc-cccccccccccc"
 IDS = {a.p.OLD: OLD, a.p.CHANGE: NEW}
+NOW = 1797951600
+FRESH = dict(checked_at=str(NOW), now=lambda: NOW)
 
 def response(body=None, error=None):
     return SimpleNamespace(returncode=0 if error is None else 254,
@@ -34,6 +36,11 @@ class ApplyTests(unittest.TestCase):
         inspect = a.policy_for(ACCOUNT, STACK.rsplit("/", 1)[0] + "/*", a.template(), execute=False)
         self.assertNotIn("ExecuteChangeSet", inspect)
         self.assertNotIn("iam:CreateRole", inspect)
+        bare = [f"arn:aws:iam::{ACCOUNT}:role/ipad-game-static-publisher",
+                f"arn:aws:iam::{ACCOUNT}:role/ipad-game-runtime-ingest"]
+        added = [s for s in json.loads(inspect)["Statement"] if s["Action"] == "iam:GetRole"]
+        self.assertEqual(added, [{"Action":"iam:GetRole","Effect":"Allow","Resource":bare}])
+        self.assertTrue(all(b not in text for b in bare))
         with self.assertRaises(ValueError):
             a.policy_for(ACCOUNT, STACK.rsplit("/", 1)[0] + "/*", a.template(), execute=True)
 
@@ -49,14 +56,13 @@ class ApplyTests(unittest.TestCase):
             self.assertFalse(a.absence(Mock(return_value=response(error=denied)), roles, stop))
         self.assertTrue(a.absence(Mock(return_value=response(error="(NoSuchEntity)")), roles, stop))
 
-    def test_changed_target_and_existing_roles_block_before_any_write(self):
+    def test_changed_target_and_missing_freshness_block_before_any_write(self):
         invoke = Mock()
         with patch.object(a, "candidate", return_value=(STACK, IDS)):
-            self.assertEqual(a.apply(invoke, ACCOUNT, STACK, OLD, OLD), "HOLD_BINDING_CHANGED")
-            invoke.assert_not_called()
-            with patch.object(a, "absence", return_value=False):
-                self.assertEqual(a.apply(invoke, ACCOUNT, STACK, OLD, NEW), "HOLD_EXISTING_IAM")
-            invoke.assert_not_called()
+            self.assertEqual(a.apply(invoke, ACCOUNT, STACK, OLD, OLD, **FRESH), "HOLD_BINDING_CHANGED")
+            self.assertEqual(a.apply(invoke, ACCOUNT, STACK, OLD, NEW,
+                                     checked_at=str(NOW), now=lambda: NOW+121), "HOLD_IAM_ABSENCE_NOT_FRESH")
+        invoke.assert_not_called()
 
     def attempt(self, invoked, stopped):
         call = Mock(side_effect=invoked)
@@ -64,7 +70,7 @@ class ApplyTests(unittest.TestCase):
               patch.object(a, "absence", return_value=True),
               patch.object(a, "stopped_readback", return_value=stopped),
               patch.object(a, "old_preview_retired", return_value=True)):
-            result = a.apply(call, ACCOUNT, STACK, OLD, NEW, sleep=Mock())
+            result = a.apply(call, ACCOUNT, STACK, OLD, NEW, sleep=Mock(), **FRESH)
         return result, [c.args for c in call.call_args_list]
 
     def test_failure_does_not_execute_again_or_create_delete_anything(self):

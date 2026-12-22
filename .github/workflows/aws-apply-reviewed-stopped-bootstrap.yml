@@ -86,4 +86,5 @@ jobs:
           BOUND_STACK: ${{ steps.bind.outputs.stack }}
           BOUND_OLD: ${{ steps.bind.outputs.old }}
           BOUND_NEW: ${{ steps.bind.outputs.new }}
+          BOUND_CHECKED_AT: ${{ steps.bind.outputs.checked_at }}
         run: python3 -B infra/preflight/apply_stopped_release.py apply
