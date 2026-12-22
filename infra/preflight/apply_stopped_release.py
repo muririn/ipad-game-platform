@@ -67,6 +67,7 @@ def policy_for(account, stack_id, body, *, execute):
     if not execute:
         # GetRole takes a name, not a path. For a missing role, allow AWS to
         # authorize its pathless name without permitting reads of other roles.
+        out.append(allow("cloudformation:DescribeStackEvents", stack_id))
         out.append(allow("iam:GetRole", [a.split(":role/", 1)[0] + ":role/" + a.rsplit("/", 1)[-1]
                                          for a in role_arns]))
         out.append(allow(["cloudformation:ListStacks", "cloudtrail:LookupEvents"], "*",
@@ -325,9 +326,66 @@ def apply(invoke, account, expected_stack, expected_old, expected_new, sleep=tim
         return "HOLD_APPLIED_READBACK"
     return "HOLD_APPLY_PENDING"
 
+STACK_STATES = {"REVIEW_IN_PROGRESS", "CREATE_IN_PROGRESS", "CREATE_COMPLETE",
+                "CREATE_FAILED", "ROLLBACK_IN_PROGRESS", "ROLLBACK_FAILED", "ROLLBACK_COMPLETE"}
+
+def reason_code(reason):
+    r = reason.lower() if isinstance(reason, str) else ""
+    patterns = [("DENIED", r"accessdenied|access denied|not authorized|authorization|forbidden"),
+                ("NAME_CONFLICT", r"already exists|name conflict"),
+                ("QUOTA", r"quota|service limit|limit exceeded"), ("THROTTLED", r"throttl")]
+    category = next((code for code, pat in patterns if re.search(pat, r)), "OTHER")
+    action_names = ("CreateRole", "PutRolePolicy", "AttachRolePolicy", "TagRole", "CreatePolicy",
+                    "GetRole", "GetPolicy", "GetRolePolicy", "DeletePolicy", "DeleteRole")
+    actions = [a for a in action_names if re.search(r"\biam:" + a.lower() + r"\b", r)]
+    if category == "DENIED" and len(actions) == 1:
+        return category + "_" + re.sub(r"(?<=[a-z])(?=[A-Z])", "_", actions[0]).upper()
+    return category
+
+def readback_after_failed_apply(invoke, account):
+    arn = cf_arn(account)
+    identity = p.get_json(invoke, "sts", "get-caller-identity")
+    if (identity["Account"] != account
+            or identity["Arn"] != f"arn:aws:sts::{account}:assumed-role/ipad-game-github-developer/{INSPECT}"):
+        raise ValueError
+    query = f"StackSummaries[?StackName=='{p.STACK}' && StackStatus!='DELETE_COMPLETE'].[StackId,StackStatus]"
+    rows = p.get_json(invoke, "cloudformation", "list-stacks", "--query", query)
+    if not isinstance(rows, list) or len(rows) != 1 or len(rows[0]) != 2:
+        raise ValueError
+    stack, status = rows[0]
+    if not p.arn_matches(stack, arn + "stack/" + p.STACK + "/") or status not in STACK_STATES:
+        raise ValueError
+    events = p.get_json(invoke, "cloudformation", "describe-stack-events", "--stack-name", stack, "--max-items", "50")
+    records = events["StackEvents"]
+    if not isinstance(records, list) or any(e.get("StackId") != stack for e in records):
+        raise ValueError
+    outcome = ["READBACK_STACK_" + status]
+    if events.get("NextToken"):
+        outcome.append("READBACK_EVENTS_TRUNCATED")
+    for key in sorted(p.TYPES):
+        failures = {reason_code(e.get("ResourceStatusReason")) for e in records
+                    if e.get("LogicalResourceId") == key and e.get("ResourceType") == p.TYPES[key]
+                    and e.get("ResourceStatus") == "CREATE_FAILED"}
+        outcome.extend("READBACK_" + key.upper() + "_CREATE_FAILED_" + x for x in sorted(failures))
+    roles, stop = iam_targets(account, template())
+    checks = [(k, ("get-role", "--role-name", v.rsplit("/", 1)[1])) for k,v in roles.items()]
+    checks.append(("ReleaseStop", ("get-policy", "--policy-arn", stop)))
+    for name, args in checks:
+        r = invoke("iam", *args)
+        if r.returncode == 0:
+            value = "PRESENT"
+        elif re.search(r"\(NoSuchEntity\)", r.stderr):
+            value = "ABSENT"
+        else:
+            value = "UNPROVEN"
+        outcome.append("READBACK_" + name.upper() + "_" + value)
+    return outcome
+
+
+
 SAFE = {"sts": {"get-caller-identity"}, "cloudtrail": {"lookup-events"},
         "cloudformation": {"list-stacks", "list-change-sets", "list-stack-resources", "describe-change-set",
-                           "get-template", "describe-stacks", "execute-change-set"},
+                           "get-template", "describe-stacks", "describe-stack-events", "execute-change-set"},
         "iam": {"get-role", "get-policy", "get-policy-version", "list-role-policies",
                 "list-attached-role-policies", "get-role-policy"}}
 
@@ -395,6 +453,9 @@ def run():
             value = diagnose(invoke, account)
             print(value)
             return int(value.startswith("HOLD"))
+        elif phase == "readback":
+            for value in readback_after_failed_apply(invoke, account):
+                print(value)
         elif phase == "apply":
             value = apply(invoke, account, *(os.getenv("BOUND_" + k, "") for k in ("STACK", "OLD", "NEW")),
                           checked_at=os.getenv("BOUND_CHECKED_AT", ""))
