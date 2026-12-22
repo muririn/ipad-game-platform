@@ -148,6 +148,18 @@ def rect(browser, selector):
     return browser.js('const e=document.querySelector(arguments[0]);e.scrollIntoView({block:"center",inline:"center",behavior:"instant"});const r=e.getBoundingClientRect();return [r.left,r.top,r.width,r.height];', selector)
 
 
+def version_line(exe):
+    args = [exe, '--version']
+    try:
+        line = subprocess.check_output(args, text=True, timeout=5).strip()
+    except subprocess.TimeoutExpired:
+        print(f'{Path(exe).name} version probe timed out; retrying once', flush=True)
+        line = subprocess.check_output(args, text=True, timeout=15).strip()
+    if not line:
+        raise ValueError('Browser version probe returned no version')
+    return line
+
+
 def run_fixture(root, files, marker, viewports, scenario):
     if not isinstance(marker, bytes) or not marker:
         raise ValueError('invalid fixture marker')
@@ -158,7 +170,7 @@ def run_fixture(root, files, marker, viewports, scenario):
         driver=str(Path(os.environ['CHROMEWEBDRIVER'])/'chromedriver')
     assert chrome and driver and Path(driver).is_file(), 'preinstalled browser/driver required'
     for exe in (chrome,driver):
-        print(subprocess.check_output([exe,'--version'],text=True,timeout=5).strip(),flush=True)
+        print(version_line(exe),flush=True)
     with ThreadingHTTPServer(('127.0.0.1',0),handler) as server:
         thread=Thread(target=server.serve_forever,daemon=True)
         thread.start()

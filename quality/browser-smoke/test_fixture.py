@@ -1,11 +1,13 @@
 import tempfile
+from subprocess import CalledProcessError, TimeoutExpired
+from unittest.mock import call, patch
 import unittest
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 from urllib.error import HTTPError
 from urllib.request import Request
-from chromedriver_fixture import HTTP, fixture_handler, fixture_paths
+from chromedriver_fixture import HTTP, fixture_handler, fixture_paths, version_line
 
 class FixtureTest(unittest.TestCase):
     def test_rejects_path_and_symlink(self):
@@ -70,3 +72,24 @@ class FixtureTest(unittest.TestCase):
             with self.assertRaises(RuntimeError) as caught:
                 browser.raw('/status')
             self.assertEqual(str(caught.exception),'WebDriver HTTP 500: unknown error (net::ERR_CONNECTION_REFUSED)')
+
+    def test_version_probe_retries_only_once_on_timeout(self):
+        args=['/usr/bin/google-chrome','--version']
+        with patch('chromedriver_fixture.subprocess.check_output',side_effect=[TimeoutExpired(args,5),'Chromium 1\n']) as probe:
+            self.assertEqual(version_line(args[0]),'Chromium 1')
+            self.assertEqual(probe.call_args_list,[call(args,text=True,timeout=5),call(args,text=True,timeout=15)])
+        with patch('chromedriver_fixture.subprocess.check_output',side_effect=[TimeoutExpired(args,5),TimeoutExpired(args,15)]) as probe:
+            with self.assertRaises(TimeoutExpired):
+                version_line(args[0])
+            self.assertEqual(probe.call_count,2)
+        with patch('chromedriver_fixture.subprocess.check_output',side_effect=CalledProcessError(1,args)) as probe:
+            with self.assertRaises(CalledProcessError):
+                version_line(args[0])
+            probe.assert_called_once_with(args,text=True,timeout=5)
+        with patch('chromedriver_fixture.subprocess.check_output',return_value='  ') as probe:
+            with self.assertRaises(ValueError):
+                version_line(args[0])
+            probe.assert_called_once_with(args,text=True,timeout=5)
+        with patch('chromedriver_fixture.subprocess.check_output',return_value=' Chromium 2\n') as probe:
+            self.assertEqual(version_line(args[0]),'Chromium 2')
+            probe.assert_called_once_with(args,text=True,timeout=5)
