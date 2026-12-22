@@ -67,7 +67,7 @@ def trial(b,endpoint,width,height):
     close=canvas_png(b);rotate(b,28);assert state(b)['detent']==1 and not state(b)['heard'] and '途切' in live(b)
     wrong=canvas_png(b);assert wrong!=close
     x,y=wheel(b)
-    b.js(''' + "'window.pipeInput={primary:0,secondary:0,cancel:0};const c=document.querySelector("canvas");c.addEventListener("pointermove",e=>{if(e.isTrusted&&e.pointerType==="touch")window.pipeInput[e.isPrimary?"primary":"secondary"]++;});c.addEventListener("pointercancel",e=>{if(e.isTrusted)window.pipeInput.cancel++;});'" + ''')
+    b.js('window.pipeInput={primary:0,secondary:0,cancel:0};const c=document.querySelector("canvas");c.addEventListener("pointermove",e=>{if(e.isTrusted&&e.pointerType==="touch")window.pipeInput[e.isPrimary?"primary":"secondary"]++;});c.addEventListener("pointercancel",e=>{if(e.isTrusted)window.pipeInput.cancel++;});')
     fingers(b,'touchStart',[(1,x,y)])
     fingers(b,'touchStart',[(1,x,y),(2,x-46,y+28)])
     fingers(b,'touchMove',[(1,x,y),(2,x+48,y+28)])
