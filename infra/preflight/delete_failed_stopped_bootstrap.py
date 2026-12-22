@@ -1,0 +1,233 @@
+"""Remove the one owner-approved, failed bootstrap; never alter app stacks."""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+import apply_stopped_release as a
+import stopped_release_preview as p
+
+CHECK = "ipad-game-stopped-inspect"
+DELETE = "ipad-game-stopped-cleanup"
+TOKEN = "owner-approved-stopped-cleanup-51095338383"
+PREFIX = "HOLD_STOPPED_CLEANUP_"
+READ = ("DescribeStacks", "GetTemplate", "ListStackResources", "ListChangeSets")
+
+
+def scoped(account, stack, write=False):
+    root = a.cf_arn(account) + "stack/" + p.STACK + "/"
+    if not p.arn_matches(stack, root) and (write or stack != root + "*"):
+        raise ValueError
+    roles, stop = a.iam_targets(account, a.template())
+    paths = list(roles.values())
+    bare = [f"arn:aws:iam::{account}:role/" + v.rsplit("/", 1)[-1] for v in paths]
+
+    def grant(actions, targets, condition=None):
+        return {"Effect": "Allow", "Action": actions, "Resource": targets,
+                **({"Condition": condition} if condition else {})}
+
+    statements = [grant(["cloudformation:" + v for v in READ], stack),
+                  grant("iam:GetRole", paths + bare),
+                  grant(a.POLICY_READ + ["iam:ListPolicyVersions"], stop)]
+    if write:
+        statements.extend([
+            grant("cloudformation:DeleteStack", stack),
+            grant("iam:DeleteRolePolicy", paths + bare, a.FAS),
+            grant(["iam:DeletePolicy", "iam:ListPolicyVersions"], stop, a.FAS),
+        ])
+    data = json.dumps({"Version": "2012-10-17", "Statement": statements}, separators=(",", ":"))
+    if len(data) > 2048:
+        raise ValueError
+    return data
+
+
+def caller(invoke, account, session):
+    who = p.get_json(invoke, "sts", "get-caller-identity")
+    if (who["Account"] != account or
+            who["Arn"] != f"arn:aws:sts::{account}:assumed-role/ipad-game-github-developer/{session}"):
+        raise ValueError
+
+
+def missing(result, code):
+    return (result.returncode != 0 and
+            re.findall(r"^An error occurred \((\w+)\) when calling", result.stderr, re.M) == [code])
+
+
+def check(invoke, account, session, bound=None, mark=lambda _: None):
+    caller(invoke, account, session)
+    get = lambda svc, op, *args: p.get_json(invoke, svc, op, *args)
+    mark("STACK")
+    response = get("cloudformation", "describe-stacks", "--stack-name", bound or p.STACK)
+    rows = response["Stacks"]
+    if len(rows) != 1 or response.get("NextToken"):
+        raise ValueError
+    row, = rows
+    stack = row["StackId"]
+    if (not p.arn_matches(stack, a.cf_arn(account) + "stack/" + p.STACK + "/")
+            or stack != (bound or stack) or row["StackName"] != p.STACK
+            or row["StackStatus"] != "ROLLBACK_FAILED" or row.get("RoleARN")
+            or row.get("ParentId") is not None or row.get("RootId") not in (None, stack)
+            or row.get("EnableTerminationProtection") is not False
+            or not a.window_ok(p.OLD, row["CreationTime"])
+            or not p.parameters(row["Parameters"])):
+        raise ValueError
+    mark("TEMPLATE")
+    body = a.template()
+    original = get("cloudformation", "get-template", "--stack-name", stack, "--template-stage", "Original")
+    if p.strict_json(original["TemplateBody"]) != body:
+        raise ValueError
+    changes = get("cloudformation", "list-change-sets", "--stack-name", stack, "--no-paginate")
+    if changes["Summaries"] != [] or changes.get("NextToken"):
+        raise ValueError
+    mark("INVENTORY")
+    roles, policy = a.iam_targets(account, body)
+    inventory = get("cloudformation", "list-stack-resources", "--stack-name", stack, "--no-paginate")
+    resources = inventory["StackResourceSummaries"]
+    if inventory.get("NextToken") or not 1 <= len(resources) <= 3:
+        raise ValueError
+    seen = set()
+    for item in resources:
+        key = item["LogicalResourceId"]
+        physical = item.get("PhysicalResourceId")
+        if key in seen or item["ResourceType"] != p.TYPES.get(key):
+            raise ValueError
+        seen.add(key)
+        if key == "ReleaseStop":
+            if physical != policy or item["ResourceStatus"] not in {"CREATE_COMPLETE", "DELETE_FAILED"}:
+                raise ValueError
+        elif (key not in roles or physical not in (None, "", roles[key].rsplit("/", 1)[-1])
+              or item["ResourceStatus"] not in {"CREATE_FAILED", "DELETE_FAILED", "DELETE_COMPLETE"}):
+            raise ValueError
+    if "ReleaseStop" not in seen:
+        raise ValueError
+    mark("ABSENT_ROLES")
+    for arn in roles.values():
+        if not missing(invoke("iam", "get-role", "--role-name", arn.rsplit("/", 1)[-1]), "NoSuchEntity"):
+            raise ValueError
+    mark("UNUSED_POLICY")
+    meta = get("iam", "get-policy", "--policy-arn", policy)["Policy"]
+    if (meta["Arn"] != policy or type(meta["AttachmentCount"]) is not int or meta["AttachmentCount"] != 0
+            or type(meta.get("PermissionsBoundaryUsageCount")) is not int
+            or meta["PermissionsBoundaryUsageCount"] != 0):
+        raise ValueError
+    for usage in ("PermissionsPolicy", "PermissionsBoundary"):
+        links = get("iam", "list-entities-for-policy", "--policy-arn", policy,
+                    "--policy-usage-filter", usage, "--no-paginate")
+        if (links.get("NextToken") or links.get("Marker") or links.get("IsTruncated") is not False
+                or any(links[k] != [] for k in ("PolicyRoles", "PolicyGroups", "PolicyUsers"))):
+            raise ValueError
+    versions = get("iam", "list-policy-versions", "--policy-arn", policy, "--no-paginate")
+    if versions.get("NextToken") or versions.get("IsTruncated") or len(versions["Versions"]) != 1:
+        raise ValueError
+    version, = versions["Versions"]
+    if (version["IsDefaultVersion"] is not True or version["VersionId"] != meta["DefaultVersionId"]
+            or version["VersionId"] != "v1"):
+        raise ValueError
+    doc = get("iam", "get-policy-version", "--policy-arn", policy, "--version-id", "v1")["PolicyVersion"]
+    expected = a.resolve(body["Resources"]["ReleaseStop"]["Properties"]["PolicyDocument"], account)
+    if (doc["IsDefaultVersion"] is not True or doc["VersionId"] != "v1"
+            or not a.equivalent(doc["Document"], expected)):
+        raise ValueError
+    return stack, policy, meta["PolicyId"]
+
+
+def request(invoke, account, stack, policy_id, checked_at, now=time.time, mark=lambda _: None):
+    if not 0 <= now() - checked_at <= 120:
+        raise ValueError
+    confirmed_stack, _, current_id = check(invoke, account, DELETE, stack, mark)
+    if confirmed_stack != stack or current_id != policy_id or not 0 <= now() - checked_at <= 120:
+        raise ValueError
+    mark("DELETE_REQUEST")
+    result = invoke("cloudformation", "delete-stack", "--stack-name", stack,
+                    "--deletion-mode", "STANDARD", "--client-request-token", TOKEN)
+    if result.returncode:
+        raise ValueError
+    return "STOPPED_CLEANUP_REQUESTED"
+
+
+def read_after(invoke, account, stack, sleep=time.sleep, mark=lambda _: None):
+    caller(invoke, account, CHECK)
+    roles, policy = a.iam_targets(account, a.template())
+    for _ in range(25):
+        result = invoke("cloudformation", "describe-stacks", "--stack-name", stack)
+        vanished = missing(result, "ValidationError") and "does not exist" in result.stderr
+        if not vanished:
+            if result.returncode:
+                raise ValueError
+            rows = p.strict_json(result.stdout)["Stacks"]
+            if len(rows) != 1 or rows[0]["StackId"] != stack:
+                raise ValueError
+            state = rows[0]["StackStatus"]
+            if state in {"ROLLBACK_FAILED", "DELETE_IN_PROGRESS"}:
+                sleep(4)
+                continue
+            if state != "DELETE_COMPLETE":
+                return "HOLD_STOPPED_CLEANUP_STACK_NOT_DELETED"
+        mark("RESIDUAL_READBACK")
+        if missing(invoke("iam", "get-policy", "--policy-arn", policy), "NoSuchEntity") and all(
+                missing(invoke("iam", "get-role", "--role-name", arn.rsplit("/", 1)[-1]), "NoSuchEntity")
+                for arn in roles.values()):
+            return "STOPPED_CLEANUP_CONFIRMED"
+        sleep(4)
+    return "HOLD_STOPPED_CLEANUP_READBACK_PENDING"
+
+
+def main():
+    phase, = sys.argv[1:]
+    account = os.environ.get("EXPECTED_ACCOUNT", "")
+    stage = "BIND"
+
+    def mark(value):
+        nonlocal stage
+        stage = value
+
+    def invoke(service, verb, *args):
+        allowed = {"sts": {"get-caller-identity"},
+                   "cloudformation": {"describe-stacks", "get-template", "list-stack-resources",
+                                      "list-change-sets", "delete-stack"},
+                   "iam": {"get-role", "get-policy", "get-policy-version", "list-policy-versions",
+                           "list-entities-for-policy"}}
+        if verb not in allowed.get(service, ()) or (verb == "delete-stack" and phase != "remove"):
+            raise ValueError
+        return subprocess.run(["aws", "--no-cli-pager", "--no-cli-auto-prompt", "--region", p.REGION,
+                               "--output", "json", service, verb, *args], capture_output=True, text=True,
+                              timeout=12, env={**os.environ, "AWS_MAX_ATTEMPTS": "1"})
+
+    def output(**values):
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
+            for key, value in values.items():
+                if "\n" in str(value) or "\r" in str(value):
+                    raise ValueError
+                handle.write(f"{key}={value}\n")
+
+    try:
+        root = a.cf_arn(account) + "stack/" + p.STACK + "/"
+        if phase == "policy":
+            output(policy=scoped(account, root + "*"))
+            return
+        if phase == "bind":
+            stack, _, identity = check(invoke, account, CHECK, mark=mark)
+            print(f"::add-mask::{stack}\n::add-mask::{identity}")
+            output(stack=stack, policy_id=identity, checked_at=int(time.time()), policy=scoped(account, stack, True))
+            print("STOPPED_CLEANUP_GUARD_PASSED")
+            return
+        stack = os.environ["BOUND_STACK"]
+        if not p.arn_matches(stack, root):
+            raise ValueError
+        if phase == "remove":
+            print(request(invoke, account, stack, os.environ["BOUND_POLICY_ID"],
+                          int(os.environ["BOUND_CHECKED_AT"]), mark=mark))
+            return
+        if phase == "readback":
+            status = read_after(invoke, account, stack, mark=mark)
+            print(status)
+            sys.exit(0 if status == "STOPPED_CLEANUP_CONFIRMED" else 1)
+        raise ValueError
+    except (KeyError, ValueError, OSError, IndexError, TypeError, AttributeError, subprocess.TimeoutExpired):
+        sys.exit(PREFIX + stage)
+
+
+if __name__ == "__main__":
+    main()
