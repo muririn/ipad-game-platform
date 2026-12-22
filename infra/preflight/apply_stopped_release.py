@@ -336,7 +336,10 @@ def reason_code(reason):
                 ("QUOTA", r"quota|service limit|limit exceeded"), ("THROTTLED", r"throttl")]
     category = next((code for code, pat in patterns if re.search(pat, r)), "OTHER")
     action_names = ("CreateRole", "PutRolePolicy", "AttachRolePolicy", "TagRole", "CreatePolicy",
-                    "GetRole", "GetPolicy", "GetRolePolicy", "DeletePolicy", "DeleteRole")
+                    "GetRole", "GetPolicy", "GetRolePolicy", "DeletePolicy", "DeleteRole",
+                    "GetPolicyVersion", "ListPolicyVersions", "DeletePolicyVersion",
+                    "ListEntitiesForPolicy", "ListAttachedRolePolicies", "ListRolePolicies",
+                    "DetachRolePolicy", "DeleteRolePolicy", "UntagRole")
     actions = [a for a in action_names if re.search(r"\biam:" + a.lower() + r"\b", r)]
     if category == "DENIED" and len(actions) == 1:
         return category + "_" + re.sub(r"(?<=[a-z])(?=[A-Z])", "_", actions[0]).upper()
@@ -363,10 +366,11 @@ def readback_after_failed_apply(invoke, account):
     if events.get("NextToken"):
         outcome.append("READBACK_EVENTS_TRUNCATED")
     for key in sorted(p.TYPES):
-        failures = {reason_code(e.get("ResourceStatusReason")) for e in records
+        failures = {(e["ResourceStatus"], reason_code(e.get("ResourceStatusReason"))) for e in records
                     if e.get("LogicalResourceId") == key and e.get("ResourceType") == p.TYPES[key]
-                    and e.get("ResourceStatus") == "CREATE_FAILED"}
-        outcome.extend("READBACK_" + key.upper() + "_CREATE_FAILED_" + x for x in sorted(failures))
+                    and e.get("ResourceStatus") in ("CREATE_FAILED", "DELETE_FAILED")}
+        outcome.extend("READBACK_" + key.upper() + "_" + status + "_" + why
+                       for status, why in sorted(failures))
     roles, stop = iam_targets(account, template())
     checks = [(k, ("get-role", "--role-name", v.rsplit("/", 1)[1])) for k,v in roles.items()]
     checks.append(("ReleaseStop", ("get-policy", "--policy-arn", stop)))
@@ -374,6 +378,19 @@ def readback_after_failed_apply(invoke, account):
         r = invoke("iam", *args)
         if r.returncode == 0:
             value = "PRESENT"
+            if name == "ReleaseStop":
+                policy = p.strict_json(r.stdout)["Policy"]
+                if policy["Arn"] != stop:
+                    raise ValueError
+                entities = p.get_json(invoke, "iam", "list-entities-for-policy", "--policy-arn", stop,
+                                       "--max-items", "2")
+                lists = [entities[k] for k in ("PolicyGroups", "PolicyUsers", "PolicyRoles")]
+                if not all(isinstance(item, list) for item in lists):
+                    raise ValueError
+                observed = "UNKNOWN" if entities.get("NextToken") or entities.get("IsTruncated") else (
+                    "NONE" if all(not x for x in lists) and policy["AttachmentCount"] == 0
+                    else "PRESENT")
+                outcome.append("READBACK_RELEASESTOP_ATTACHMENTS_" + observed)
         elif re.search(r"\(NoSuchEntity\)", r.stderr):
             value = "ABSENT"
         else:
@@ -387,7 +404,7 @@ SAFE = {"sts": {"get-caller-identity"}, "cloudtrail": {"lookup-events"},
         "cloudformation": {"list-stacks", "list-change-sets", "list-stack-resources", "describe-change-set",
                            "get-template", "describe-stacks", "describe-stack-events", "execute-change-set"},
         "iam": {"get-role", "get-policy", "get-policy-version", "list-role-policies",
-                "list-attached-role-policies", "get-role-policy"}}
+                "list-attached-role-policies", "get-role-policy", "list-entities-for-policy"}}
 
 def diagnose(invoke, account):
     stage = "IDENTITY"

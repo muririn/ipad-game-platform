@@ -207,6 +207,24 @@ class ApplyTests(unittest.TestCase):
         self.assertEqual(workflow.count("if: inputs.confirmation == 'APPLY-STOPPED-51085913767'"), 3)
         self.assertEqual(workflow.count("if: inputs.confirmation == 'READBACK-STOPPED-51085913767'"), 1)
 
+    def test_readback_confirms_rollback_blocker_and_unused_stop_policy(self):
+        identity = {"Account":ACCOUNT, "Arn":
+                    f"arn:aws:sts::{ACCOUNT}:assumed-role/ipad-game-github-developer/{a.INSPECT}"}
+        _, stop = a.iam_targets(ACCOUNT, a.template())
+        call = Mock(side_effect=[response(identity), response([[STACK,"ROLLBACK_FAILED"]]),
+                                 response({"StackEvents":[{"StackId":STACK,"LogicalResourceId":"ReleaseStop",
+                                    "ResourceType":"AWS::IAM::ManagedPolicy","ResourceStatus":"DELETE_FAILED",
+                                    "ResourceStatusReason":"not authorized to perform iam:DeletePolicy on private"}]}),
+                                 response(error="(NoSuchEntity)"),response(error="(NoSuchEntity)"),
+                                 response({"Policy":{"Arn":stop,"AttachmentCount":0}}),
+                                 response({"PolicyGroups":[],"PolicyUsers":[],"PolicyRoles":[]})])
+        result = a.readback_after_failed_apply(call, ACCOUNT)
+        self.assertIn("READBACK_STACK_ROLLBACK_FAILED", result)
+        self.assertIn("READBACK_RELEASESTOP_DELETE_FAILED_DENIED_DELETE_POLICY", result)
+        self.assertIn("READBACK_RELEASESTOP_ATTACHMENTS_NONE", result)
+        self.assertIn("READBACK_RELEASESTOP_PRESENT", result)
+        self.assertNotIn("private", " ".join(result))
+
     def test_fails_closed_for_nested_or_substituted_stack(self):
         with self.assertRaises(ValueError):
             a.policy_for(ACCOUNT, STACK.replace(a.p.STACK, "unexpected"), a.template(), execute=True)
