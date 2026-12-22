@@ -1,6 +1,6 @@
 const repoId=1499292716;
 const verifyWorkflowId=456588732;
-const sha1=v=>typeof v==='string'&&/^[a-f0-9]{40}$/.test(v);
+const sha1=v=>typeof v==='string'&&/^[a-f0-9]{40}$/.test(v)&&!/^0{40}$/.test(v);
 const sha256=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
 const positive=v=>Number.isSafeInteger(v)&&v>0;
 const exact=(v,keys)=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&

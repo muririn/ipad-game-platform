@@ -81,3 +81,12 @@ test('a newer attempt tolerates no stale side even under the same authenticated 
  assert.equal(current.lambda.logicalName,'ipad-lambda-candidate-'+revision+'-2');
  assert.equal(current.uploadAttested,false);
 });
+
+test('an agreed all-zero Git revision is never a release version',()=>{
+ const args=fixture(), missing='0'.repeat(40);
+ args[0].revision=args[0].checkout=missing;
+ args[1].revision=args[1].binding.revision=missing;
+ args[2].binding.revision=missing;
+ args[2].sourceShaFile=missing+'\n';
+ assert.deepEqual(receipt(...args),{state:'hold',reason:'main_verify_context_unverified'});
+});
