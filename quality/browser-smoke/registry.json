@@ -14,5 +14,6 @@
   "walk_hub": "prototypes/story-rpg/walk-hub-3d/webgl_smoke.py",
   "tilt_board": "prototypes/tilt-3d/webgl_smoke.py",
   "bench_wedge": "prototypes/bench-wedge-3d/webgl_smoke.py",
-  "carry": "prototypes/story-rpg/carry-3d/webgl_smoke.py"
+  "carry": "prototypes/story-rpg/carry-3d/webgl_smoke.py",
+  "ferry_arrival": "prototypes/story-rpg/ferry-arrival-3d/webgl_smoke.py"
 }
