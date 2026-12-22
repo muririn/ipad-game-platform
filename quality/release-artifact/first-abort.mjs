@@ -19,8 +19,13 @@ export function stageFirstAbort({input, expectedHash, evidence}) {
   const cdns=resources.filter(([,r])=>r.Type==='AWS::CloudFront::Distribution');
   const cfg=cdns[0]?.[1].Properties?.DistributionConfig;
   const origin=cfg?.Origins?.[0];
-  if (cdns.length!==1 || cfg.Enabled!==true || cfg.Origins?.length!==1 || !origin?.OriginAccessControlId ||
-      !origin.S3OriginConfig || cfg.CacheBehaviors?.length || cfg.Aliases?.length ||
+  const emptyOrAbsent = value => value === undefined || (Array.isArray(value) && value.length === 0);
+  if (cdns.length!==1 || cfg?.Enabled!==true || !Array.isArray(cfg.Origins) || cfg.Origins.length!==1 ||
+      !origin?.OriginAccessControlId || !origin.S3OriginConfig || origin.CustomOriginConfig!==undefined ||
+      origin.VpcOriginConfig!==undefined || cfg.OriginGroups!==undefined ||
+      !emptyOrAbsent(cfg.CacheBehaviors) || !emptyOrAbsent(cfg.Aliases) ||
+      !emptyOrAbsent(cfg.DefaultCacheBehavior?.FunctionAssociations) ||
+      !emptyOrAbsent(cfg.DefaultCacheBehavior?.LambdaFunctionAssociations) ||
       cfg.DefaultCacheBehavior?.TargetOriginId!==origin.Id) throw new Error('HOLD: expected one enabled private static-only origin');
   cfg.Enabled=false;
   return JSON.stringify(current,null,2)+'\n';

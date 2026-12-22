@@ -21,9 +21,8 @@ const ok = (body = {}, statusCode = 200) => ({response: {statusCode,
 const id = ({PK,SK}) => [PK.S,SK.S].join('|');
 const clone = value => JSON.parse(JSON.stringify(value));
 
-function fixture(override, options = {}, resolveScoreOwner, runtimeConfig = config) {
+function fixture(override, options = {}, resolveScoreOwner, runtimeConfig = config, store = new Map()) {
   const calls = [];
-  const store = new Map();
   const client = DynamoDBDocumentClient.from(new DynamoDBClient({
     region:'ap-northeast-1', endpoint:'http://127.0.0.1:9', maxAttempts:1,
     credentials:{accessKeyId:'synthetic-fixture',secretAccessKey:'synthetic-fixture'},
@@ -271,4 +270,50 @@ test('opaque production release keeps saved games separate even with identical r
   const beforeAnonymousRead = calls.length;
   assert.deepEqual(await call('GET', save, null), {status:401, body:{code:'UNAUTHORIZED'}});
   assert.equal(calls.length, beforeAnonymousRead);
+});
+
+test('fresh runtime restores the latest save after replaying an old receipt', async () => {
+  const first = fixture();
+  const one = {expectedRevision: 0, requestId: 'restore001', payload: {checkpoint: 'first'}};
+  const two = {expectedRevision: 1, requestId: 'restore002', payload: {checkpoint: 'latest'}};
+  assert.deepEqual(await first.call('PUT', save, alice, one), {status: 200, body: {revision: 1, payload: one.payload}});
+  assert.deepEqual(await first.call('PUT', save, alice, two), {status: 200, body: {revision: 2, payload: two.payload}});
+
+  // Only persistent mock storage is shared; the second handler is independent.
+  const fresh = fixture(undefined, {}, undefined, config, first.store);
+  const snapshot = clone([...first.store]);
+  assert.deepEqual(await fresh.call('PUT', save, alice, one), {status: 200, body: {revision: 1, payload: one.payload}});
+  assert.deepEqual([...first.store], snapshot);
+  const beforeRead = fresh.calls.length;
+  assert.deepEqual(await fresh.call('GET', save, alice), {status: 200, body: {revision: 2, payload: two.payload}});
+  assert.deepEqual(await fresh.call('GET', save, bob), {status: 200, body: null});
+  assert.deepEqual(fresh.calls.slice(beforeRead).map(({op}) => op), ['GetItem', 'GetItem']);
+});
+
+test('equal scores at the same time rank by confirmed finish order and replay does not reorder', async t => {
+  t.mock.method(Date, 'now', () => 1800000000000);
+  const {call,store} = fixture();
+  const a = await call('POST',game+'/runs',alice);
+  const b = await call('POST',game+'/runs',bob);
+  assert.equal(a.status,201);
+  assert.equal(b.status,201);
+  const runs = [...store.values()].filter(row => row.SK.S === 'RUN');
+  assert.equal(runs.length,2);
+  // Pin only the mock store's generated seed; do not alter score or ranking rows.
+  for (const run of runs) run.seed = {N:'42'};
+  const first = finishBody(42,'Beta');
+  const second = finishBody(42,'Alpha');
+  const finish = (run,owner,body) => call('POST','/api/runs/'+run.body.runId+'/finish',owner,body);
+  const expectedFinish = {status:200,body:{score:first.score}};
+  assert.deepEqual(await finish(b,bob,first.body),expectedFinish);
+  assert.deepEqual(await finish(a,alice,second.body),expectedFinish);
+  const read = () => call('GET',game+'/ranking',alice);
+  const expected = {status:200,body:[
+    {rank:1,displayName:'Beta',score:first.score},
+    {rank:2,displayName:'Alpha',score:first.score},
+  ]};
+  assert.deepEqual(await read(),expected);
+  assert.deepEqual(await finish(a,alice,second.body),expectedFinish);
+  assert.deepEqual(await finish(b,bob,first.body),expectedFinish);
+  assert.deepEqual(await read(),expected);
 });

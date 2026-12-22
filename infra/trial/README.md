@@ -1,7 +1,6 @@
-# Time-boxed Breakout practice preview
+# 廃止済み Breakout 練習プレビュー
 
-This isolated Tokyo stack serves only one static page from a private S3 bucket. It is not the authenticated production app. It has no user records, rankings or public Lambda endpoint.
+この独立2D練習版は、アプリ棚とは別の旧試遊導線でした。
+現行ツリーではビルド入口・専用生成器を退役しています。新規作成・再ビルド・アップロード・署名リンクの再発行は行いません。
 
-Build with Node 24 from the repository: `npm ci`, then from `prototypes/breakout-practice` run `../../node_modules/.bin/vite build && python3 single.py && node verify.mjs`. Do not commit generated HTML, deployed resource IDs, credentials or signed links.
-
-Use the template to review a CREATE change set before executing it. Upload the checksum-pinned HTML to the output bucket as `play/breakout.html` with content type `text/html; charset=utf-8` and `Cache-Control: no-store`. Confirm anonymous GET returns 403 before issuing a link. An authorized operator may invoke the output Lambda with `{"action":"issue-three-hour-breakout-trial"}` when the player is ready. Check verified signed HTTPS GET returns 200 and bytes match the checked build before sharing privately. Signing never uses the operator credentials and only authorizes that object. S3 expires the URL at most 3 hours after signing; an open tab stops automatically after the signed deadline. Do not reissue unsigned/expired links without authorization. The single practice object ages out of the private bucket, and there is no standing machine. Do not extend, expose or reuse the preview for the authenticated product.
+残っているIaCテンプレートは過去の環境の構成確認と、正規の承認を得た実環境退役のために保持します。既存のS3オブジェクト、実配信、AWSリソースの実際の状態はこのソース変更では変わりません。実配信の退役は親 #354 で追跡します。実リソースID、認証情報、署名リンク、生成物をコミットしないでください。

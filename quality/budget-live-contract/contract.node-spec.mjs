@@ -1,3 +1,4 @@
+import {makeBudgetStop} from '../../ipad-f07-budget/budget-stop.ts';
 import {test} from 'node:test';
 import {deepEqual, equal, throws} from 'node:assert/strict';
 import {synthProposal, freezePlan} from './contract.mjs';
@@ -84,4 +85,13 @@ test('frozen drift is detected but never restores capacity: no-reservation is no
   deepEqual(drift.next,[{op:'set-reserved-concurrency',arn:a,value:0}]);
   equal(drift.releaseOpen,false);
   equal(freezePlan(account,1600,month,latched,poll,lower,null).status,'CHECK_STOP');
+});
+
+test('dedicated proposed stop topic is accepted by the runtime handler', () => {
+  const config = {accountId:account, topicArn:stopArn, targetFunctionArn:proposal.targetArns[0]};
+  const unused = async () => { throw new Error('unexpected adapter call'); };
+  const adapter = {isComplete:unused, ensureStopped:unused, complete:unused};
+  equal(typeof makeBudgetStop(config, adapter), 'function');
+  throws(() => makeBudgetStop({...config, topicArn:proposal.topics.warning.arn}, adapter), /dedicated project resources/);
+  throws(() => makeBudgetStop({...config, topicArn:stopArn.replace(account,'111111111111')}, adapter), /dedicated project resources/);
 });

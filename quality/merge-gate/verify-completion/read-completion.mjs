@@ -198,6 +198,10 @@ async function evaluateImpl(trigger, runnerCommit, client, receiptVerified) {
   const reread=await json(repo+'/git/ref/heads/main'), prNow=await json(repo+'/pulls/'+receipt.pr);
   requireFact(reread?.ref==='refs/heads/main' && reread.object?.sha===runnerCommit &&
     prNow.head?.sha===pr.head?.sha && prNow.base?.sha===pr.base?.sha && prNow.merge_commit_sha===pr.merge_commit_sha);
+  const finalRun=await json(repo+'/actions/runs/'+runId);
+  requireFact(finalRun.id===runId && finalRun.workflow_id===run.workflow_id &&
+    finalRun.run_attempt===run.run_attempt && finalRun.head_sha===run.head_sha &&
+    finalRun.event===run.event && finalRun.status==='completed' && finalRun.conclusion==='success');
   return decideVerifyCompletion({trigger,run,pr:prNow,main:runnerCommit,testedCommit,jobs,receipt,
     latest:{complete:true,id:latest.id,attempt:latest.run_attempt},
     changeSet:{complete:true,base:runnerCommit,head:run.head_sha,files},

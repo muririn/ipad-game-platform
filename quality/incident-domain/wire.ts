@@ -18,7 +18,9 @@ type DirectoryLine = Readonly<{
   body: string;
 }>;
 export type DirectorySnapshot = Readonly<{
-  destination: AuthenticatedDestination;
+  // Visibility must come from the same repository's current authenticated read,
+  // not from the configured expected identity or from an issue row.
+  destination: AuthenticatedDestination & Readonly<{ private: true; visibility: 'private' }>;
   // This is the result of direct repository pagination, not GitHub Search.
   // The caller must separately validate continuation, authorization and status.
   exhausted: boolean;
@@ -68,17 +70,21 @@ export function matchIssue(
 ): Reconciliation {
   if (!snapshot || !snapshot.destination || !validId(expected.repositoryId) || !validId(expected.appId) || !validId(expected.botUserId) ||
       typeof correlation !== 'string' || correlation.length !== 36 || !uuid.test(correlation) ||
+      snapshot.destination.private !== true || snapshot.destination.visibility !== 'private' ||
       expected.repositoryId !== snapshot.destination.repositoryId ||
       expected.appId !== snapshot.destination.appId ||
       expected.botUserId !== snapshot.destination.botUserId ||
       snapshot.exhausted !== true || !Array.isArray(snapshot.pages) ||
       snapshot.pages.length < 1 || snapshot.pages.length > PAGE_LIMIT) return never();
   const matches = new Set<number>();
+  const seen = new Set<number>();
   for (const page of snapshot.pages) {
     if (!Array.isArray(page) || page.length > PAGE_SIZE) return never();
     for (const row of page as ReadonlyArray<DirectoryLine>) {
       if (!row || row.repositoryId !== expected.repositoryId || !validId(row.issueNumber) ||
           typeof row.pullRequest !== 'boolean') return never();
+      if (seen.has(row.issueNumber)) return never();
+      seen.add(row.issueNumber);
       if (row.pullRequest || row.authorId !== expected.botUserId) continue;
       // Bot-authored rows without trustworthy app metadata fail closed.
       if (row.appId !== expected.appId || typeof row.body !== 'string' ||

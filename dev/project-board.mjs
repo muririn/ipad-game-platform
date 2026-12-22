@@ -36,7 +36,7 @@ export function classify(event, payload, dispatchOnMain = false) {
   } else if (event === 'workflow_run' && ['requested', 'completed'].includes(payload.action)) {
     const run = payload.workflow_run;
     if (run?.workflow_id === verifyWorkflowId && run.event === 'pull_request' && sameRepo(run.head_repository)) {
-      n = branchNumber(run.head_branch);
+      n = createBranchNumber(run.head_branch);
     }
   } else if (event === 'workflow_dispatch' && dispatchOnMain) {
     n = issueNumber(payload.inputs?.issue_number);
@@ -45,7 +45,16 @@ export function classify(event, payload, dispatchOnMain = false) {
 }
 
 // Protected main push: resolve associations through GitHub, not commit messages.
-export async function routeEvent(event, payload, dispatchOnMain, read) {
+export async function routeEvent(event, payload, dispatchOnMain, read, recordBranch = () => {}) {
+  if (event === 'workflow_dispatch') {
+    const n = classify(event, payload, dispatchOnMain);
+    if (n === undefined) return;
+    const branch = payload.inputs?.branch_name;
+    if (branch === undefined || branch === '') return n;
+    if (createBranchNumber(branch) !== n) throw new Error('Manual branch must match the selected issue');
+    recordBranch(branch);
+    return n;
+  }
   if (event !== 'push') return classify(event, payload, dispatchOnMain);
   if (!sameRepo(payload?.repository) || payload.ref !== 'refs/heads/main' ||
       payload.deleted || typeof payload.after !== 'string' || !/^[a-f0-9]{40}$/.test(payload.after) ||
@@ -54,15 +63,19 @@ export async function routeEvent(event, payload, dispatchOnMain, read) {
   if (!Array.isArray(pulls) || pulls.length >= 100) throw new Error('Incomplete merge association data');
   const matches = pulls.filter(pr => pr.merge_commit_sha === payload.after &&
     pr.state === 'closed' && Boolean(pr.merged_at) && matchingPull(pr, pr.head?.ref) &&
-    validNumber(branchNumber(pr.head.ref)));
-  if (matches.length === 1) return branchNumber(matches[0].head.ref);
+    validNumber(createBranchNumber(pr.head.ref)));
+  if (matches.length === 1) {
+    const branch = matches[0].head.ref;
+    recordBranch(branch);
+    return createBranchNumber(branch);
+  }
 }
 
-export function statusFromFacts(n, pulls, branchExists) {
-  if (!validNumber(n) || !Array.isArray(pulls) || pulls.length >= 100 || typeof branchExists !== 'boolean') {
+export function statusFromFacts(n, pulls, branchExists, branch = `issue-${n}`) {
+  if (!validNumber(n) || createBranchNumber(branch) !== n || !Array.isArray(pulls) || pulls.length >= 100 || typeof branchExists !== 'boolean') {
     throw new Error('Incomplete repository facts');
   }
-  const relevant = pulls.filter(pr => matchingPull(pr, `issue-${n}`));
+  const relevant = pulls.filter(pr => matchingPull(pr, branch));
   if (relevant.some(pr => pr.state === 'closed' && typeof pr.merged_at === 'string' && pr.merged_at.length > 0)) return 'Done';
   if (relevant.some(pr => pr.state === 'open')) return 'In Review';
   return branchExists ? 'In Progress' : 'Todo';
@@ -70,16 +83,18 @@ export function statusFromFacts(n, pulls, branchExists) {
 
 export function transition(current, desired) {
   if (!statuses.includes(desired)) throw new Error('Unexpected desired status');
-  // A manual Done card is not reopened by lagging events. Keep a manual hold
-  // while the issue has no active branch or PR.
-  if (current === 'Done' || current === desired || (current === 'ブロック中' && desired === 'Todo')) return;
-  if (current && !statuses.includes(current) && current !== 'ブロック中') return;
+  // The board card summarizes the issue, but a late event can see only one branch.
+  // Never move a card backwards based on incomplete per-branch lifecycle facts.
+  const currentRank = statuses.indexOf(current);
+  if (currentRank >= 0 && statuses.indexOf(desired) <= currentRank) return;
+  if (current === 'ブロック中' && desired === 'Todo') return;
+  if (current && currentRank < 0 && current !== 'ブロック中') return;
   return desired;
 }
 
 function nonEmpty(v) { return typeof v === 'string' && v.length > 0; }
 
-export async function synchronize({n, read, graphql, dryRun, createdBranch, openedIssue = false}) {
+export async function synchronize({n, read, graphql, dryRun, createdBranch, openedIssue = false, routedBranch, manual = false}) {
   if (!validNumber(n)) throw new Error('Invalid issue');
   const issue = await read(`/issues/${n}`);
   if (issue?.number !== n || issue.pull_request || issue.repository_url !== `${api}/repos/${repo}` || !nonEmpty(issue.node_id)) {
@@ -97,11 +112,15 @@ export async function synchronize({n, read, graphql, dryRun, createdBranch, open
     if (pulls.some(pr => pr.state === 'open' && matchingPull(pr, createdBranch))) return {desired: null, changed: false};
     desired = 'In Progress';
   } else {
-    const branch = `issue-${n}`;
+    const branch = routedBranch ?? `issue-${n}`;
+    if (createBranchNumber(branch) !== n) throw new Error('Unexpected routed branch scope');
     const pulls = await read(`/pulls?state=all&base=main&head=${encodeURIComponent(`${owner}:${branch}`)}&per_page=100`);
     const ref = await read(`/git/ref/heads/${branch}`, true);
     if (ref !== null && ref?.ref !== `refs/heads/${branch}`) throw new Error('Unexpected branch response');
-    desired = statusFromFacts(n, pulls, ref !== null);
+    if (manual && routedBranch && ref === null) throw new Error('Manual branch does not exist');
+    desired = statusFromFacts(n, pulls, ref !== null, branch);
+    // A stale event for a deleted/closed branch cannot downgrade parallel work.
+    if (routedBranch && desired === 'Todo') return {desired: null, changed: false};
   }
 
   const cfg = await graphql(`query Board($owner: String!, $number: Int!) {
@@ -154,12 +173,10 @@ export async function synchronize({n, read, graphql, dryRun, createdBranch, open
     }) { projectV2Item { id } }
   }`, {project: p.id, item: itemId, field: f.id, option: options[next]});
   if (result.updateProjectV2ItemFieldValue?.projectV2Item?.id !== itemId) throw new Error('Status update not confirmed');
-  if (createdBranch !== undefined) {
-    const confirmed = (await readItem()).node;
-    if (confirmed?.id !== itemId || confirmed.project?.id !== p.id || confirmed.content?.id !== issue.node_id ||
-        confirmed.isArchived !== false || confirmed.fieldValueByName?.name !== next) {
-      throw new Error('Created branch status readback failed');
-    }
+  const confirmed = (await readItem()).node;
+  if (confirmed?.id !== itemId || confirmed.project?.id !== p.id || confirmed.content?.id !== issue.node_id ||
+      confirmed.isArchived !== false || confirmed.fieldValueByName?.name !== next) {
+    throw new Error('Project status readback failed');
   }
   return {desired, changed: true};
 }
@@ -182,16 +199,21 @@ async function main() {
     if (!response.ok || /rel="next"/.test(response.headers.get('link') ?? '')) throw new Error('Repository read incomplete');
     return response.json();
   };
-  const n = await routeEvent(env.GITHUB_EVENT_NAME, payload, env.GITHUB_REF === 'refs/heads/main', read);
+  let routedBranch;
+  const n = await routeEvent(env.GITHUB_EVENT_NAME, payload, env.GITHUB_REF === 'refs/heads/main', read,
+    branch => { routedBranch = branch; });
+  if (n && env.GITHUB_EVENT_NAME === 'workflow_run') routedBranch = payload.workflow_run.head_branch;
   if (process.argv[2] === 'classify') {
     appendFileSync(env.GITHUB_OUTPUT, `issue=${n ?? ''}\n`);
     return;
   }
   if (!n || String(n) !== env.BOARD_ISSUE) throw new Error('Validated issue not confirmed');
+  const manual = env.GITHUB_EVENT_NAME === 'workflow_dispatch';
   if (!env.PROJECT_BOARD_TOKEN) {
     const summary = 'Project board: not applied (PROJECT_BOARD_TOKEN is not configured).';
-    process.stdout.write(`::notice::${summary}\n`);
+    process.stdout.write(`::warning::${summary}\n`);
     if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `${summary}\n`);
+    if (manual) throw new Error('Project board manual verification requires credentials');
     return;
   }
   const graphql = async (query, variables) => {
@@ -201,13 +223,21 @@ async function main() {
     if (decoded.errors?.length || !decoded.data) throw new Error('Project API access or configuration failed');
     return decoded.data;
   };
-  const dryRun = env.GITHUB_EVENT_NAME === 'workflow_dispatch' && String(payload.inputs?.dry_run) !== 'false';
+  const dryRun = manual && String(payload.inputs?.dry_run) !== 'false';
   const createdBranch = env.GITHUB_EVENT_NAME === 'create' ? payload.ref : undefined;
   const openedIssue = env.GITHUB_EVENT_NAME === 'issues' && payload.action === 'opened';
-  const result = await synchronize({n, read, graphql, dryRun, createdBranch, openedIssue});
+  const result = await synchronize({n, read, graphql, dryRun, createdBranch, openedIssue, routedBranch, manual});
   process.stdout.write(`#${n}: ${result.desired} (${dryRun ? 'dry run' : result.changed ? 'updated' : 'unchanged'})\n`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main().catch(() => { process.stderr.write('Project board sync stopped; check target, workflow inputs, credentials and Status options.\n'); process.exitCode = 1; });
+  main().catch(error => {
+    if (['Manual branch must match the selected issue', 'Manual branch does not exist'].includes(error?.message)) {
+      process.stderr.write(error.message + '\n');
+      process.exitCode = 1;
+      return;
+    }
+    process.stderr.write('Project board sync stopped; check target, workflow inputs, credentials and Status options.\n');
+    process.exitCode = 1;
+  });
 }

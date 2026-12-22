@@ -87,3 +87,9 @@ test('independent restore readback requires fresh exact version, previous bytes 
   assert.throws(()=>verifyRollbackReadback({...input,postRestore:postRestore.map(r=>r.key===stable[0]?{...r,sha256:'b'.repeat(64)}:r),restoreReceipts}),/exact prior bytes/);
   assert.throws(()=>verifyRollbackReadback({...input,postRestore:postRestore.filter(r=>r.key!==steps[0].key),restoreReceipts}),/Immutable object/);
 });
+
+test('rejects the unversioned null ID on observed objects', () => {
+  const input = fixture();
+  input.observed[0].version = 'null';
+  assert.throws(() => planRelease(input), /Invalid or unscoped observation/);
+});

@@ -245,7 +245,11 @@ export class DynamoScoreStorage {
 
   async top20(gameId: string, boardId: string) {
     const rows = await this.#queryRanking(gameId, boardId, 20);
-    return (rows.Items ?? []).slice(0, 20).map((row, index) =>
-      ({rank: index + 1, displayName: str(row, 'displayName'), score: num(row, 'publicScore')}));
+    return (rows.Items ?? []).slice(0, 20).map((row, index) => {
+      if (!row || typeof row.displayName !== 'string' || !row.displayName.trim() ||
+          typeof row.publicScore !== 'number' || !Number.isSafeInteger(row.publicScore) || row.publicScore < 0)
+        throw new StorageError('RANKING_UNAVAILABLE');
+      return {rank: index + 1, displayName: row.displayName, score: row.publicScore};
+    });
   }
 }

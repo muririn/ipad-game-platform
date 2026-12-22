@@ -37,6 +37,19 @@ test('first abort CLI changes one setting only, rejects uncertain scope and neve
   const withApi=JSON.parse(JSON.stringify(fixture));
   withApi.Resources.CloudFront.Properties.DistributionConfig.Origins.push({Id:'api'});
   assert.notEqual(run(withApi).status,0);
+  for (const mutate of [
+    config => { config.Origins[0].CustomOriginConfig={OriginProtocolPolicy:'https-only'}; },
+    config => { config.OriginGroups={Quantity:1,Items:[{Id:'linked'}]}; },
+    config => { config.DefaultCacheBehavior.FunctionAssociations=[{EventType:'viewer-request'}]; },
+    config => { config.DefaultCacheBehavior.LambdaFunctionAssociations=[{EventType:'origin-request'}]; },
+  ]) {
+    const ambiguous=JSON.parse(JSON.stringify(fixture));
+    mutate(ambiguous.Resources.CloudFront.Properties.DistributionConfig);
+    const attempt=run(ambiguous);
+    assert.notEqual(attempt.status,0);
+    assert.match(attempt.stderr,/expected one enabled private static-only origin/);
+    assert.equal(existsSync(out),false);
+  }
   writeFileSync(evidence,JSON.stringify({...claims,runtimeIngressHeld:false}));
   assert.notEqual(run().status,0);
   assert.equal(existsSync(out),false);

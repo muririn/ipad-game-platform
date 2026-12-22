@@ -1,0 +1,19 @@
+{
+  "warehouse": "prototypes/story-rpg/warehouse-3d/webgl_smoke.py",
+  "clock": "prototypes/story-rpg/clock-3d/webgl_smoke.py",
+  "balance": "prototypes/story-rpg/balance-3d/webgl_smoke.py",
+  "station_cover": "prototypes/station-cartridge-art/web_smoke.py",
+  "star_factory": "prototypes/star-factory-3d/webgl_smoke.py",
+  "firefly": "prototypes/firefly-3d/webgl_smoke.py",
+  "stitch": "prototypes/story-rpg/stitch-3d/webgl_smoke.py",
+  "snow_greenhouse": "prototypes/snow-greenhouse-3d/webgl_smoke.py",
+  "repair_cart": "prototypes/story-rpg/repair-cart-3d/webgl_smoke.py",
+  "rain_shelter": "prototypes/rail-rain-shelter-3d/webgl_smoke.py",
+  "speaking_pipe": "prototypes/story-rpg/speaking-pipe-3d/webgl_smoke.py",
+  "water_mirror": "prototypes/story-rpg/water-mirror-3d/webgl_smoke.py",
+  "walk_hub": "prototypes/story-rpg/walk-hub-3d/webgl_smoke.py",
+  "tilt_board": "prototypes/tilt-3d/webgl_smoke.py",
+  "bench_wedge": "prototypes/bench-wedge-3d/webgl_smoke.py",
+  "carry": "prototypes/story-rpg/carry-3d/webgl_smoke.py",
+  "ferry_arrival": "prototypes/story-rpg/ferry-arrival-3d/webgl_smoke.py"
+}

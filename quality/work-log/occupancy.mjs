@@ -35,7 +35,8 @@ export function occupancy(rows,start,end) {
     for(let i=1;i<breaks.length;i++) {
       const a=breaks[i-1],b=breaks[i],cross=s.filter(r=>r.a<b && a<r.b);
       const labels=new Set(cross.map(r=>r.label));
-      const label=labels.size===1?cross[0].label:'unknown';
+      const consistentRefs=cross.every(r=>r.refs.length===cross[0].refs.length && r.refs.every((n,i)=>n===cross[0].refs[i]));
+      const label=labels.size===1&&consistentRefs?cross[0].label:'unknown';
       total[label]+=b-a;
       run=label===last?run+b-a:b-a; last=label;
       if(label.startsWith('wait:') && (run>longest.seconds || (run===longest.seconds && label<longest.reason))) {

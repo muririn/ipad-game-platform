@@ -17,7 +17,7 @@ const signal = {aborted:false};
 const inRepo=(body)=>({
  repositoryId:expected.repositoryId,appId:expected.appId,authorId:expected.botUserId,pullRequest:false,body,issueNumber:8,
 });
-const snapshot=(rows=[],exhausted=true)=>({destination:expected,exhausted,pages:[rows]});
+const snapshot=(rows=[],exhausted=true)=>({destination:{...expected,private:true,visibility:'private'},exhausted,pages:[rows]});
 
 test('all 8 IaC transformer values are allowed; raw reasons, users and unknown codes are rejected', () => {
  for(const code of catalog) for (const severity of ['warning','error'])
@@ -121,7 +121,7 @@ test('stale dispatcher cannot create; a lost response needs unique multi-page re
  const releaseOldRead=Promise.withResolvers(),oldReading=Promise.withResolvers();
  const newPosting=Promise.withResolvers(),newResponse=Promise.withResolvers();
  const ok=()=>({status:200,json:async()=>repo});
- const run=request=>dispatchPrivateIssue({queue,lookup:async()=>({destination:expected,exhausted:true,pages}),expected,request,token,signal});
+ const run=request=>dispatchPrivateIssue({queue,lookup:async()=>({destination:{...expected,private:true,visibility:'private'},exhausted:true,pages}),expected,request,token,signal});
  try {
    await ingestClosedMetric({alarmHint:hint(),windowStart:start,now,metrics:{readClosedSum:async()=>1},queue});
    const old=run(async(_,{method})=>{

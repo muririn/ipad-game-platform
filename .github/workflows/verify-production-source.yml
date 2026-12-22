@@ -1,0 +1,32 @@
+name: Verify production source
+on:
+  workflow_run:
+    workflows: [Verify]
+    types: [completed]
+    branches: [main]
+permissions: {}
+jobs:
+  verify-source:
+    if: >-
+      github.repository_id == '1499292716' &&
+      github.ref == 'refs/heads/main' &&
+      github.event.workflow_run.workflow_id == 456588732 &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.id == 1499292716
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Test the release-source eligibility checks
+        run: python3 -B quality/release-artifact/test_verify_production_source.py
+      - name: Verify current main and its exact passing CI attempt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B quality/release-artifact/verify_production_source.py

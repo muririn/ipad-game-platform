@@ -26,6 +26,8 @@ test('same-run same-checkout bytes produce a deterministic synthetic receipt, no
  assert.ok(!JSON.stringify(exact).includes('archiveSha256'));
 });
 const cases=[
+ ['missing frontend half',x=>x[1]=undefined,'synthetic_frontend_unverified'],
+ ['missing Lambda half',x=>x[2]=undefined,'lambda_content_unverified'],
  ['PR source',x=>x[0].event='pull_request','main_verify_context_unverified'],
  ['public repository',x=>x[0].private=false,'main_verify_context_unverified'],
  ['non-main ref',x=>x[0].ref='refs/heads/other','main_verify_context_unverified'],
@@ -78,4 +80,13 @@ test('a newer attempt tolerates no stale side even under the same authenticated 
  assert.equal(current.frontend.logicalName,'ipad-pwa-synthetic-'+revision+'-2');
  assert.equal(current.lambda.logicalName,'ipad-lambda-candidate-'+revision+'-2');
  assert.equal(current.uploadAttested,false);
+});
+
+test('an agreed all-zero Git revision is never a release version',()=>{
+ const args=fixture(), missing='0'.repeat(40);
+ args[0].revision=args[0].checkout=missing;
+ args[1].revision=args[1].binding.revision=missing;
+ args[2].binding.revision=missing;
+ args[2].sourceShaFile=missing+'\n';
+ assert.deepEqual(receipt(...args),{state:'hold',reason:'main_verify_context_unverified'});
 });

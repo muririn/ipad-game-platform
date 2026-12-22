@@ -80,3 +80,41 @@ it('sends a single token request and never retries following timeout or explicit
   await rejectApi(second,other.send,1);
   expect(b.history.replaceState).toHaveBeenLastCalledWith(null,'','/');
 });
+
+async function pendingCallback(){
+  const f=await setup();
+  let reply;
+  f.send.mockImplementationOnce(()=>new Promise(resolve=>{reply=resolve;}));
+  const at=browser('/auth/callback?code=fixture&state='+f.state,f.tab);
+  const auth=startBrowserAuth(at,env,f.send);
+  expect(auth.state()).toBe('pending');
+  expect(f.values.size).toBe(0);
+  return {...f,at,auth,reply};
+}
+it('does not restart the exchange on hide, show, or pageshow during the callback',async()=>{
+  const {at,auth,send,reply}=await pendingCallback();
+  at.document=Object.assign(new globalThis.EventTarget(),{hidden:true});
+  at.document.dispatchEvent(new globalThis.Event('visibilitychange'));
+  at.document.hidden=false;
+  at.document.dispatchEvent(new globalThis.Event('visibilitychange'));
+  at.dispatchEvent(new globalThis.Event('pageshow'));
+  expect(auth.state()).toBe('pending');
+  expect(send.mock.calls[0][1].signal.aborted).toBe(false);
+  await rejectApi(auth,send,1);
+  reply(new globalThis.Response(null,{status:400}));
+  await auth.completion;
+  expect(auth.state()).toBe('loginFailed');
+  expect(send).toHaveBeenCalledTimes(1);
+});
+it('stays signed out after leaving a pending callback even if exchange replies late',async()=>{
+  const {at,auth,send,reply}=await pendingCallback();
+  at.dispatchEvent(new globalThis.Event('pagehide'));
+  at.dispatchEvent(new globalThis.Event('pageshow'));
+  await auth.completion;
+  expect(send.mock.calls[0][1].signal.aborted).toBe(true);
+  reply(globalThis.Response.json({access_token:'fixture.only.token',id_token:'another.fake.token',expires_in:3600,token_type:'Bearer'}));
+  await Promise.resolve();
+  expect(auth.state()).toBe('loggedOut');
+  await rejectApi(auth,send,1);
+  expect(at.history.replaceState.mock.calls).toEqual([[null,'','/auth/callback']]);
+});

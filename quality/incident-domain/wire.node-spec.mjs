@@ -10,7 +10,7 @@ const row = (fields) => ({
   pullRequest: false, body: '## Observation\nCorrelation: ' + correlation + '\n## Handling',
   ...fields,
 });
-const scan = (...pages) => ({ destination, exhausted: true, pages });
+const scan = (...pages) => ({ destination: { ...destination, private: true, visibility: 'private' }, exhausted: true, pages });
 
 test('queue carries only a bounded canonical pointer, neither content nor identity', () => {
   const pointer = makePointer(fingerprint, 256);
@@ -32,7 +32,7 @@ test('complete destination- and app-bound scan matches exact reserved marker onl
     row({ issueNumber: 403, body: 'prefix Correlation: ' + correlation }),
   ]));
   assert.deepEqual(observed, { complete: true, matches: [{ number: 400, correlation, managed: true }] });
-  assert.deepEqual(matchIssue(destination, correlation, scan([row({})], [row({})])).matches, observed.matches);
+  assert.deepEqual(matchIssue(destination, correlation, scan([row({})], [row({ issueNumber: 405, pullRequest: true })])), observed);
   assert.equal(matchIssue(destination, correlation, scan([row({}), row({ issueNumber: 404 })])).matches.length, 2);
 });
 
@@ -41,7 +41,7 @@ test('unknown metadata, bad repository or incomplete/oversized pagination cannot
     null,
     scan([null]),
     { ...scan([]), exhausted: false },
-    { ...scan([]), destination: { ...destination, repositoryId: 123 } },
+    { ...scan([]), destination: { ...scan([]).destination, repositoryId: 123 } },
     scan([row({ appId: 999 })]),
     scan([row({ repositoryId: 123 })]),
     scan([row({ body: 'x'.repeat(2049) })]),
@@ -59,4 +59,29 @@ test('owner-notice content, routing boundary and repeat keys stay static', () =>
   assert.equal(ownerNotice('private@example.test', 'incident'), undefined);
   assert.equal(ownerNotice(correlation, 'example.test token'), undefined);
   assert.doesNotMatch(JSON.stringify(notice), /@|https?:|recipient|authorization|message/);
+});
+
+
+test('directory reconciliation requires independently observed private visibility', () => {
+  const snapshot = scan([row({})]);
+  for (const observed of [
+    destination,
+    { ...snapshot.destination, private: false, visibility: 'public' },
+    { ...snapshot.destination, visibility: 'internal' },
+    { ...snapshot.destination, private: undefined },
+    { ...snapshot.destination, visibility: undefined },
+  ]) {
+    assert.deepEqual(matchIssue(destination, correlation, { ...snapshot, destination: observed }),
+      { complete: false, matches: [] });
+  }
+  assert.equal(matchIssue(destination, correlation, snapshot).matches.length, 1);
+});
+
+test('overlapping repository pages cannot establish a complete scan', () => {
+  for (const first of [row({}), row({ authorId: 304 }), row({ pullRequest: true })]) {
+    for (const second of [first, { ...first, body: 'changed' }]) {
+      assert.deepEqual(matchIssue(destination, correlation, scan([first], [second])),
+        { complete: false, matches: [] });
+    }
+  }
 });

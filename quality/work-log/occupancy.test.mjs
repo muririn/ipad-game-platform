@@ -53,3 +53,30 @@ test('observed handoff and launch are distinct wait reasons, not allocation gaps
   assert.equal(result.total.missed,0);
   assert.deepEqual(result.longest,{reason:'wait:handoff',seconds:7});
 });
+
+test('only the conflicting overlap becomes unknown, including nested rows',()=>{
+ const a=span(0,'active',0,20), b=span(0,'active',10,30,{issue:117});
+ const nested=span(0,'active',12,18,{issue:99});
+ const result=occupancy([a,{...a},b,nested],t(0),t(30));
+ assert.deepEqual(result,occupancy([nested,b,a],t(0),t(30)));
+ assert.equal(result.total.active,20);
+ assert.equal(result.total.unknown,160);
+ assert.deepEqual(result.evidence,['#117','#220']);
+ const touching=occupancy([a,span(0,'active',20,30,{issue:117})],t(0),t(30));
+ assert.equal(touching.total.active,30);
+ assert.equal(touching.total.unknown,150);
+});
+
+test('identical missed-work receipts count once but reversed reference roles conflict',()=>{
+ const a=span(0,'idle',0,10,{readyIssue:117});
+ const b=span(0,'idle',0,10,{issue:117,readyIssue:220});
+ const duplicate=occupancy([a,{...a}],t(0),t(30));
+ assert.deepEqual(duplicate,occupancy([a],t(0),t(30)));
+ assert.equal(duplicate.total.missed,10);
+ assert.deepEqual(duplicate.evidence,['#117','#220']);
+ const conflict=occupancy([a,b],t(0),t(30));
+ assert.deepEqual(conflict,occupancy([b,a],t(0),t(30)));
+ assert.equal(conflict.total.missed,0);
+ assert.equal(conflict.total.unknown,180);
+ assert.deepEqual(conflict.evidence,[]);
+});

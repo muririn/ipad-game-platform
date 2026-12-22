@@ -2,7 +2,7 @@
 export const REGION = 'ap-northeast-1';
 export const BUDGET = 'ipad-game-monthly';
 export const COST_TAG = 'user:Project$ipad-game';
-const topicNames = Object.freeze({warning:'ipad-game-budget-warnings', stop:'ipad-game-budget-stop-100'});
+const topicNames = Object.freeze({warning:'ipad-game-budget-warnings', stop:'ipad-game-platform-budget-stop-100'});
 const lambdaNames = Object.freeze(['ipad-game-platform-live-api']);
 const accountValid = (account) => typeof account === 'string' && /^[0-9]{12}$/.test(account);
 const monthValid = (month) => typeof month === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(month);
