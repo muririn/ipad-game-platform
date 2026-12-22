@@ -19,7 +19,7 @@ jobs:
       github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/main' &&
       github.run_attempt == 1 &&
-      (inputs.confirmation == 'CLEANUP-STOPPED-51095338383' || inputs.confirmation == 'DIAGNOSE-CLEANUP-51095338383')
+      (inputs.confirmation == 'CLEANUP-STOPPED-51095338383' || inputs.confirmation == 'DIAGNOSE-CLEANUP-51095338383' || inputs.confirmation == 'CHECK-CLEANUP-51095338383')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -61,6 +61,11 @@ jobs:
         env:
           EXPECTED_ACCOUNT: ${{ steps.inspect.outputs.account }}
         run: python3 -B infra/preflight/delete_failed_stopped_bootstrap.py diagnose
+      - name: Run all cleanup safeguards without any AWS writes
+        if: inputs.confirmation == 'CHECK-CLEANUP-51095338383'
+        env:
+          EXPECTED_ACCOUNT: ${{ steps.inspect.outputs.account }}
+        run: python3 -B infra/preflight/delete_failed_stopped_bootstrap.py check
       - name: Bind the exact failed stack and unused IAM policy with no writes
         if: inputs.confirmation == 'CLEANUP-STOPPED-51095338383'
         id: bind
