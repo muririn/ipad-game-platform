@@ -37,9 +37,10 @@ def whole_number(value):
     return type(value) in (int, float) and math.isfinite(value) and value >= 1 and int(value) == value
 
 
-def observe(account, aws=invoke, emit=lambda _: None):
+def observe(account, aws=invoke, emit=lambda _: None, *, session=SESSION):
     require(isinstance(account, str) and re.fullmatch(r"[0-9]{12}", account), "ACCOUNT")
-    expected = f"arn:aws:sts::{account}:assumed-role/ipad-game-github-developer/{SESSION}"
+    require(session in (SESSION, "ipad-game-tokyo-quota-1001-once"), "SESSION_SCOPE")
+    expected = f"arn:aws:sts::{account}:assumed-role/ipad-game-github-developer/{session}"
     first = aws("sts", "get-caller-identity")
     require(first.get("Account") == account and first.get("Arn") == expected and first.get("UserId"), "CALLER_SCOPE")
     try:
