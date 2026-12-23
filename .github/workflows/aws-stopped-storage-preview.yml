@@ -1,0 +1,77 @@
+name: Preview held Tokyo storage (no execute)
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: held-storage-bootstrap
+  cancel-in-progress: false
+jobs:
+  preview:
+    if: >-
+      github.repository_id == '1499292716' &&
+      github.actor_id == '51231871' &&
+      github.triggering_actor == 'muririn' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: '.nvmrc'
+      - name: Build and verify the held storage candidate without AWS credentials
+        id: bundle
+        run: |
+          set -euo pipefail
+          python3 -B infra/preflight/test_stopped_storage_preview.py
+          cd infra/storage
+          npm ci
+          npm test
+          node first-release.mjs "$RUNNER_TEMP/first-storage"
+          sha="$(sha256sum "$RUNNER_TEMP/first-storage/storage.template.json" | cut -d' ' -f1)"
+          [[ "$sha" =~ ^[0-9a-f]{64}$ ]]
+          printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
+      - name: Bind reads and one CreateChangeSet to the expected account
+        id: scope
+        env:
+          SMOKE_ROLE_ARN: ${{ secrets.AWS_OIDC_SMOKE_ROLE_ARN }}
+        run: |
+          set -euo pipefail
+          [[ "$SMOKE_ROLE_ARN" =~ ^arn:aws:iam::([0-9]{12}):role/[A-Za-z0-9_+=,.@/-]+$ ]]
+          account="${BASH_REMATCH[1]}"
+          role="arn:aws:iam::$account:role/ipad-game-github-developer"
+          printf '::add-mask::%s\n::add-mask::%s\n' "$account" "$role"
+          policy="$(jq -cn --arg c "arn:aws:cloudformation:ap-northeast-1:$account:stack/ipad-game-app-storage/*" \
+            --arg b "arn:aws:s3:::ipad-game-web-$account-ap-northeast-1" \
+            --arg d "arn:aws:dynamodb:ap-northeast-1:$account:table/ipad-game-data" '
+            {Version:"2012-10-17",Statement:[
+              {Effect:"Allow",Action:"cloudformation:ListStacks",Resource:"*",Condition:{StringEquals:{"aws:RequestedRegion":"ap-northeast-1"}}},
+              {Effect:"Allow",Action:["cloudformation:DescribeChangeSet","cloudformation:GetTemplate","cloudformation:DescribeStacks","cloudformation:ListStackResources","cloudformation:ListChangeSets"],Resource:$c},
+              {Effect:"Allow",Action:"cloudformation:CreateChangeSet",Resource:$c,Condition:{StringEquals:{"cloudformation:ChangeSetName":"first-storage-held-v1"},Null:{"cloudformation:RoleArn":"true"}}},
+              {Effect:"Allow",Action:"s3:ListBucket",Resource:$b},
+              {Effect:"Allow",Action:"dynamodb:DescribeTable",Resource:$d}
+            ]}')"
+          printf 'account=%s\nrole=%s\npolicy=%s\n' "$account" "$role" "$policy" >> "$GITHUB_OUTPUT"
+      - name: Request the existing developer role for this preview only
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e
+        with:
+          role-to-assume: ${{ steps.scope.outputs.role }}
+          allowed-account-ids: ${{ steps.scope.outputs.account }}
+          aws-region: ap-northeast-1
+          role-duration-seconds: 900
+          role-session-name: ipad-game-storage-preview
+          mask-aws-account-id: true
+          unset-current-credentials: true
+          inline-session-policy: ${{ steps.scope.outputs.policy }}
+      - name: Verify then create and read back the held storage change set only
+        env:
+          EXPECTED_ACCOUNT: ${{ steps.scope.outputs.account }}
+          EXPECTED_TEMPLATE_SHA256: ${{ steps.bundle.outputs.sha }}
+        run: python3 -B infra/preflight/stopped_storage_preview.py "$RUNNER_TEMP/first-storage"

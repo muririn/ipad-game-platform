@@ -1,0 +1,150 @@
+"""Create and verify held Tokyo storage change set; never execute or delete."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+
+import account_preflight as guard
+
+REGION = "ap-northeast-1"
+STACK = "ipad-game-app-storage"
+TABLE = "ipad-game-data"
+CHANGE = "first-storage-held-v1"
+RESOURCES = {
+    "Cdn9963B1AD": "AWS::CloudFront::Distribution",
+    "CdnOrigin1S3OriginAccessControl6AC0AEFC": "AWS::CloudFront::OriginAccessControl",
+    "Data": "AWS::DynamoDB::Table",
+    "Web3C8945DB": "AWS::S3::Bucket",
+    "WebPolicy83ABEB90": "AWS::S3::BucketPolicy",
+}
+STACK_NAMES = {STACK, "IpadGameStorage", "ipad-game-app-runtime",
+               "ipad-game-app-observability", "ipad-game-budget-guard"}
+OPERATIONS = {
+    ("sts", "get-caller-identity"), ("dynamodb", "describe-table"), ("s3api", "head-bucket"),
+    *(("cloudformation", name) for name in ("list-stacks", "create-change-set",
+      "describe-change-set", "get-template", "describe-stacks", "list-stack-resources")),
+}
+
+
+def require(ok, code):
+    if not ok:
+        raise guard.Hold(code)
+
+
+def call(service, operation, *, absent=None, paginate=False, **kw):
+    require((service, operation) in OPERATIONS, "OPERATION_OUTSIDE_PREVIEW")
+    args = ["aws", "--region", REGION, "--no-cli-pager", "--no-cli-auto-prompt",
+            "--output", "json", service, operation]
+    if not paginate:
+        args += ["--no-paginate"]
+    if kw:
+        args += ["--cli-input-json", json.dumps(kw)]
+    response = subprocess.run(args, capture_output=True, text=True, timeout=90, check=False,
+                              env={**os.environ, "AWS_MAX_ATTEMPTS": "1"})
+    if response.returncode:
+        if absent and not response.stdout.strip() and re.fullmatch(absent, response.stderr.strip()):
+            return None
+        raise guard.Hold("AWS_" + operation.upper().replace("-", "_") + "_UNCONFIRMED")
+    require(not response.stderr.strip(), "AWS_CLI_DIAGNOSTIC")
+    return json.loads(response.stdout, object_pairs_hook=guard._unique) if response.stdout.strip() else {}
+
+
+def artifact(raw, manifest, pin, account):
+    require(re.fullmatch(r"[0-9a-f]{64}", pin) and len(raw) <= 51200 and
+            hashlib.sha256(raw).hexdigest() == pin, "CANDIDATE_DIGEST")
+    want = dict(schemaVersion=1, stackName=STACK, region=REGION, templateFile="storage.template.json",
+                templateSha256=pin, operation="candidate-only", ingress="held", awsExecuted=False)
+    require(len(manifest) <= 4096 and guard.digest(json.loads(manifest, object_pairs_hook=guard._unique)) ==
+            guard.digest(want), "CANDIDATE_MANIFEST")
+    body = json.loads(raw, object_pairs_hook=guard._unique)
+    require(set(body) == {"Resources", "Outputs"}, "TEMPLATE_ROOT")
+    rows = guard.template(account, STACK, body)
+    require({k: v["Type"] for k, v in rows.items()} == RESOURCES, "RESOURCE_SET")
+    edge = rows["Cdn9963B1AD"]["Properties"]["DistributionConfig"]
+    require(edge["Enabled"] is False and not edge.get("WebACLId") and len(edge["Origins"]) == 1
+            and not edge.get("CacheBehaviors") and
+            set(body["Outputs"]) == {"HeldDistributionHostname", "ReleaseBucket", "ReleaseDistributionId"},
+            "INGRESS_NOT_HELD")
+    return body
+
+
+def preview(raw, manifest, pin, account, run, aws=call, sleep=time.sleep):
+    require(re.fullmatch(r"[0-9]{12}", account) and re.fullmatch(r"[0-9]+-[0-9]+", run)
+            and len(run) <= 48, "ACCOUNT_OR_RUN")
+    body = artifact(raw, manifest, pin, account)
+    identity = aws("sts", "get-caller-identity")
+    require(identity["Account"] == account and identity["Arn"] ==
+            f"arn:aws:sts::{account}:assumed-role/ipad-game-github-developer/ipad-game-storage-preview",
+            "IDENTITY_MISMATCH")
+    rows = aws("cloudformation", "list-stacks", paginate=True)
+    require(not rows.get("NextToken") and all(r["StackName"] not in STACK_NAMES or r["StackStatus"] == "DELETE_COMPLETE"
+            for r in rows["StackSummaries"]), "STACK_EXISTS_OR_IN_PROGRESS")
+    require(aws("dynamodb", "describe-table", TableName=TABLE,
+                absent=r"An error occurred \(ResourceNotFoundException\) when calling the DescribeTable operation: [^\r\n]+") is None,
+            "TABLE_EXISTS")
+    require(aws("s3api", "head-bucket", Bucket=f"ipad-game-web-{account}-{REGION}", ExpectedBucketOwner=account,
+                absent=r"An error occurred \(404\) when calling the HeadBucket operation: Not Found") is None,
+            "BUCKET_EXISTS")
+    result = aws("cloudformation", "create-change-set", StackName=STACK, ChangeSetName=CHANGE, ChangeSetType="CREATE",
+                 TemplateBody=raw.decode("utf-8"), ClientToken="held-storage-" + run,
+                 IncludeNestedStacks=False, ImportExistingResources=False)
+    cid, sid = result["Id"], result["StackId"]
+    stem = f"arn:aws:cloudformation:{REGION}:{account}:"
+    require(guard.stack_id(account, STACK, sid) and re.fullmatch(
+        stem + f"changeSet/{CHANGE}/" + r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", cid), "PREVIEW_IDENTITY")
+    for _ in range(40):
+        report = aws("cloudformation", "describe-change-set", StackName=sid, ChangeSetName=cid)
+        if report["Status"] not in {"CREATE_PENDING", "CREATE_IN_PROGRESS"}:
+            break
+        sleep(3)
+    require(report["Status"] == "CREATE_COMPLETE" and report["ExecutionStatus"] == "AVAILABLE"
+            and report["ChangeSetId"] == cid and report["ChangeSetName"] == CHANGE
+            and report["StackId"] == sid and report["StackName"] == STACK
+            and report.get("RootChangeSetId") in (None, cid)
+            and not any(report.get(key) for key in ("NextToken", "IncludeNestedStacks", "ImportExistingResources",
+            "ParentChangeSetId", "RoleARN", "RoleArn", "Parameters", "Capabilities")), "CHANGE_SET_SCOPE")
+    seen = {}
+    for change in report["Changes"]:
+        row = change["ResourceChange"]
+        logical = row["LogicalResourceId"]
+        require(change["Type"] == "Resource" and row["Action"] == "Add" and logical not in seen
+                and row.get("Replacement") in (None, "False")
+                and not change.get("HookInvocationCount") and not any(row.get(k) for k in (
+                    "PhysicalResourceId", "ChangeSetId", "HookInvocationCount", "PolicyAction", "BeforeContext")),
+                "NON_ADD_CHANGE")
+        seen[logical] = row["ResourceType"]
+    require(seen == RESOURCES, "CHANGE_SET_RESOURCES")
+    actual = aws("cloudformation", "get-template", StackName=sid, ChangeSetName=cid, TemplateStage="Original")
+    original = actual["TemplateBody"]
+    if isinstance(original, str):
+        original = json.loads(original, object_pairs_hook=guard._unique)
+    require("Original" in actual["StagesAvailable"] and guard.digest(original) == guard.digest(body),
+            "ORIGINAL_TEMPLATE_MISMATCH")
+    stack, = aws("cloudformation", "describe-stacks", StackName=sid)["Stacks"]
+    require(stack["StackName"] == STACK and stack["StackId"] == sid and stack["StackStatus"] == "REVIEW_IN_PROGRESS"
+            and stack.get("RootId") in (None, sid)
+            and not any(stack.get(k) for k in ("Outputs", "RoleARN", "ParentId")), "PREVIEW_STACK_NOT_HELD")
+    contents = aws("cloudformation", "list-stack-resources", StackName=sid)
+    require(not contents.get("NextToken") and contents["StackResourceSummaries"] == [], "UNEXPECTED_STACK_RESOURCE")
+    return "HELD_STORAGE_PREVIEW_VERIFIED_FIVE_ADD_ZERO_DEPLOYED"
+
+
+if __name__ == "__main__":
+    try:
+        artifact_dir, = sys.argv[1:]
+        directory = Path(artifact_dir)
+        require(directory.is_absolute(), "ARTIFACT_PATH")
+        print(preview((directory / "storage.template.json").read_bytes(),
+                      (directory / "storage.manifest.json").read_bytes(),
+                      os.environ["EXPECTED_TEMPLATE_SHA256"], os.environ["EXPECTED_ACCOUNT"],
+                      os.environ["GITHUB_RUN_ID"] + "-" + os.environ["GITHUB_RUN_ATTEMPT"]))
+    except guard.Hold as error:
+        print(f"HOLD {error}")
+        sys.exit(2)
+    except (KeyError, TypeError, ValueError, IndexError, OSError, subprocess.SubprocessError):
+        print("HOLD PREVIEW_NOT_CONFIRMED")
+        sys.exit(2)
