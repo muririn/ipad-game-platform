@@ -53,3 +53,50 @@ test('alternate feet with one planted, keep upper body steady, and honor reduced
   assert.deepEqual(capture(Math.PI / 2, false, 1, 'yui'), ['yui']);
   assert.ok(capture(Math.PI / 2, false, -1)[1][2] < 20 && a[1][2] > 20);
 });
+
+function pointerPad(capture) {
+  const touch = source.match(/^const pressed=new Set\(\);let drag=null,axis=\[0,0\];\n[\s\S]*?(?=^const navKeys=)/m);
+  assert.ok(touch, 'station input handlers');
+  const position = new Map();
+  const pad = {getBoundingClientRect: () => ({left: 0, top: 0, width: 100, height: 100})};
+  if (capture) pad.setPointerCapture = capture;
+  const context = {state: 'play', moving: 2, pad,
+    nub: {style: {setProperty: (key, value) => position.set(key, value)}}};
+  new Script(touch[0] + '\n;globalThis.snapshot=()=>({drag,axis});').runInNewContext(context);
+  return {pad, position, snapshot() {
+    const {drag, axis} = context.snapshot();
+    return [drag, ...axis];
+  }};
+}
+const pointer = (pointerId, clientX=100, clientY=50) => ({pointerId, clientX, clientY});
+
+test('capture failure leaves the pad free for the next finger', () => {
+  const p = pointerPad((id) => { if (id === 1) throw Error('pointer no longer active'); });
+  p.pad.onpointerdown(pointer(1));
+  assert.deepEqual(p.snapshot(), [null,0,0]);
+  assert.equal(p.position.size, 0, 'failed capture did not move the pad');
+  p.pad.onpointerdown(pointer(2));
+  assert.deepEqual(p.snapshot(), [2,1,0]);
+  p.pad.onpointermove(pointer(1,0));
+  p.pad.onpointerup(pointer(1));
+  p.pad.onpointercancel(pointer(1));
+  assert.deepEqual(p.snapshot(), [2,1,0]);
+  p.pad.onpointermove(pointer(2,0));
+  assert.deepEqual(p.snapshot(), [2,-1,0]);
+  p.pad.onlostpointercapture(pointer(2));
+  assert.deepEqual(p.snapshot(), [null,0,0]);
+  assert.equal(p.position.get('--jx'), '0px');
+});
+
+test('uses normal press and cancel when pointer capture is unavailable', () => {
+  const p = pointerPad();
+  p.pad.onpointerdown(pointer(1));
+  p.pad.onpointerdown(pointer(2,0));
+  assert.deepEqual(p.snapshot(), [1,1,0]);
+  p.pad.onpointercancel(pointer(1));
+  assert.deepEqual(p.snapshot(), [null,0,0]);
+  p.pad.onpointerdown(pointer(3,0));
+  assert.deepEqual(p.snapshot(), [3,-1,0]);
+  p.pad.onpointerup(pointer(3));
+  assert.deepEqual(p.snapshot(), [null,0,0]);
+});
