@@ -23,3 +23,9 @@ The first live diagnostic (#583) returned code 254 with an unclassified default
 error for both modes. #586 pins [the documented CLI JSON error format](https://docs.aws.amazon.com/cli/latest/userguide/cli-usage-error-format.html)
 to classify the service Code without outputting the Message. This is still not
 an apply gate or permission to provision.
+
+The live structured diagnostic (#586, run 51364478445) confirmed absence in
+both input modes. In #588, the preview checks only the scoped DynamoDB
+DescribeTable via that structured classifier. S3 and CloudFormation gates
+are unchanged; an ambiguous result anywhere still holds. A preview is not an
+execution or permission to enable a distribution.

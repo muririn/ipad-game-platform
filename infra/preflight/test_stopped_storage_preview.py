@@ -103,22 +103,33 @@ class PreviewTests(unittest.TestCase):
             p.call("cloudformation", "execute-change-set")
         invoke.assert_not_called()
 
-    def test_legacy_and_enhanced_cli_errors_are_classified_without_guessing(self):
-        absent = r"An error occurred \(ResourceNotFoundException\) when calling the DescribeTable operation: [^\r\n]+"
-        body = "An error occurred (ResourceNotFoundException) when calling the DescribeTable operation: no table"
-        for error in (body, "aws: [ERROR]: " + body):
-            with self.subTest(error=error), patch.object(p.subprocess, "run", return_value=SimpleNamespace(
-                    returncode=254, stdout="", stderr=error)):
-                self.assertIsNone(p.call("dynamodb", "describe-table", absent=absent))
-        for error, state in (
-            (body.replace("DescribeTable", "DeleteTable"), "UNCONFIRMED"),
-            (body + "\nwarning", "UNCONFIRMED"),
-            ("aws: [ERROR]: An error occurred (AccessDeniedException) when calling the DescribeTable operation: denied", "DENIED"),
-            ("could not connect", "UNCONFIRMED"),
+    def test_structured_describe_accepts_only_exact_absence(self):
+        response = SimpleNamespace(returncode=254, stdout="", stderr=json.dumps(
+            {"Code": "ResourceNotFoundException", "Message": "private"}))
+        with patch.object(p.subprocess, "run", return_value=response) as invoke:
+            self.assertIsNone(p.call("dynamodb", "describe-table", TableName=p.TABLE))
+        args = invoke.call_args.args[0]
+        self.assertIn("ap-northeast-1", args)
+        self.assertEqual(args[args.index("--cli-error-format") + 1], "json")
+        self.assertEqual(json.loads(args[args.index("--cli-input-json") + 1]), {"TableName": p.TABLE})
+
+    def test_structured_describe_denial_or_ambiguous_output_holds(self):
+        for code, rc, out, extra, reason in (
+            ("AccessDeniedException", 254, "", "", "DENIED"),
+            ("OtherFailure", 254, "", "", "UNCONFIRMED"),
+            ("other:ResourceNotFoundException", 254, "", "", "UNCONFIRMED"),
+            ("ResourceNotFoundException", 255, "", "", "UNCONFIRMED"),
+            ("ResourceNotFoundException", 254, "present", "", "UNCONFIRMED"),
+            ("ResourceNotFoundException", 254, "", " warning", "UNCONFIRMED"),
         ):
-            with self.subTest(error=error), patch.object(p.subprocess, "run", return_value=SimpleNamespace(
-                    returncode=254, stdout="", stderr=error)), self.assertRaisesRegex(Hold, state):
-                p.call("dynamodb", "describe-table", absent=absent)
+            error = json.dumps({"Code": code, "Message": "private"}) + extra
+            with self.subTest(code=code, rc=rc, out=out, extra=extra), patch.object(
+                p.subprocess, "run", return_value=SimpleNamespace(returncode=rc, stdout=out, stderr=error)
+            ), self.assertRaisesRegex(Hold, reason):
+                p.call("dynamodb", "describe-table", TableName=p.TABLE)
+        with patch.object(p.subprocess, "run") as invoke, self.assertRaisesRegex(Hold, "TABLE_LOOKUP_SCOPE"):
+            p.call("dynamodb", "describe-table", TableName="other")
+        invoke.assert_not_called()
 
     def test_bucket_404_is_exact_and_403_is_not_absence(self):
         pattern = r"An error occurred \(404\) when calling the HeadBucket operation: Not Found"
