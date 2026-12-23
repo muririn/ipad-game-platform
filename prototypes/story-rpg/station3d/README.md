@@ -4,7 +4,40 @@ This directory is **portable source for a quarantined preview**, not a deploymen
 
 ## Reproduction
 
-From this directory, with Python 3.10+:
+**Use the exact historical source for an archived build.** The current branch
+is for development, not the producer of the approved historical overlay. For
+the #273 overlay, use Git commit
+`1ac08ee635ed05592ba2dd7c4d0c85a7ab1c2dde` in a separate detached worktree
+outside the current worktree:
+
+```sh
+git worktree add --detach /path/to/archived-station 1ac08ee635ed05592ba2dd7c4d0c85a7ab1c2dde
+cd /path/to/archived-station/prototypes/story-rpg/station3d
+python3 -B - <<'PYTHON'
+from hashlib import sha256
+from compose import STATION, standalone
+
+actual = sha256(standalone(None).encode("utf-8")).hexdigest()
+if actual != STATION:
+    raise SystemExit(f"archive source mismatch: {actual}")
+print(actual)
+PYTHON
+```
+
+This check needs only public source and prints a digest, not HTML. The
+historical commit matched the pinned digest
+`8a65d419dc5e28788bafbf0dc75012caa7b7bf1b8aeccd57d5c306b64f113c23`.
+The same check on development commit
+`e43448469036a402e7bba98d6f4db9a8eaf8c68b` instead produced
+`701ab02e71fe019727455a913be87d0f2b1ea43bc79bc1d207122549ae90ea39`.
+Do not change a historical pin to make a development checkout pass. This
+check does not verify the authorized v46 input, final overlay or CSP, the
+published version, or any device. Work on a separate development profile is
+tracked in #283.
+
+With Python 3.10+, run the historical compose command from the archived
+worktree only when you already have the authorized v46 input. Keep the
+input and output outside all Git worktrees:
 
     python -m unittest discover -p 'test_*.py'
     python compose.py --v46 /authorized/export-v46.html --out /scratch/station-preview-local.html
