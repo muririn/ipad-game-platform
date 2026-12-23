@@ -5,6 +5,10 @@ from tempfile import TemporaryDirectory
 import subprocess
 import sys
 from hashlib import sha256
+from unittest.mock import patch
+from contextlib import redirect_stdout
+from io import StringIO
+import compose as composer
 
 # The optional ticket is a Boolean marker, never an authentication token.
 # Permit only the existing literal key and exact reads/write of the marker.
@@ -50,6 +54,51 @@ class Contract(unittest.TestCase):
                     self.assertEqual(baseline.read_bytes(),b'<h1>not the authorized export</h1>')
                     self.assertEqual(present.read_bytes(),sentinel)
                     self.assertFalse(missing.exists())
+
+    def test_final_overlay_verification_preserves_outputs(self):
+        fixture=('<!doctype html><html><head><meta http-equiv="Content-Security-Policy" '
+                 'content="script-src self; style-src self;"><style>body{margin:0}</style>'
+                 '</head><body><main><section><div><button id="confirm-new" type="button">'
+                 '記録を残したまま新しく始める</button></div></section></main></body></html>')
+        initial=fixture.encode()
+        station=composer.standalone(fixture)
+        recovered=composer.recover(fixture,station)
+        expected=composer.defend(recovered).encode()
+        pins=dict(V46=sha256(initial).hexdigest(), STATION=sha256(station.encode()).hexdigest(),
+                  RECOVERY=sha256(recovered.encode()).hexdigest())
+        with TemporaryDirectory() as td:
+            directory=Path(td)
+            baseline=directory/'input.html'
+            baseline.write_bytes(initial)
+            existing=directory/'existing.html'
+            existing.write_bytes(bytes((0,255,42)))
+            new=directory/'new.html'
+
+            def snapshot():
+                return {f.name:f.read_bytes() for f in directory.iterdir()}
+
+            def run(target):
+                with patch.object(sys,'argv',['compose.py','--v46',str(baseline),'--out',str(target)]):
+                    composer.main()
+
+            before=snapshot()
+            with patch.multiple(composer,**pins,OVERLAY='0'*64), redirect_stdout(StringIO()) as output:
+                for target in (existing,new):
+                    with self.subTest(target=target.name):
+                        with self.assertRaisesRegex(ValueError,'^defensive overlay digest mismatch$'):
+                            run(target)
+                        self.assertEqual(snapshot(),before)
+                self.assertEqual(output.getvalue(),'')
+
+            with patch.multiple(composer,**pins,OVERLAY=sha256(expected).hexdigest()):
+                with redirect_stdout(StringIO()):
+                    run(new)
+                self.assertEqual(snapshot(),{**before,new.name:expected})
+                self.assertIn(b'id="confirm-new"',new.read_bytes())
+                self.assertIn(b'id="station-launch-note"',new.read_bytes())
+                with self.assertRaises(FileExistsError):
+                    run(new)
+                self.assertEqual(snapshot(),{**before,new.name:expected})
 
     def test_source_contains_no_embedded_art_or_saved_tokens(self):
         for p in d.iterdir():
