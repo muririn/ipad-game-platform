@@ -43,3 +43,17 @@ the complete project name as the API Prefix and bounds paginated results.
 Any returned name, partial page, ambiguity, or denial halts the workflow.
 Even both reads do not guarantee global S3 name availability. This does not
 add permission to execute a change set or provision a bucket.
+
+### #594: read-only correlation before initial application
+
+Run the owner-only main `Audit held storage preview (read only)` once. It
+expects preview GitHub run 51367931592 attempt 1, fixed source ref and
+candidate SHA-256. CloudTrail lookup spans 15:24:09–15:24:34 UTC on Dec 23,
+2026 (the observed preview step plus a few seconds). It binds the complete
+CloudFormation IDs to a single matching successful token, then compares
+the deployed service's Original view against local IaC and verifies the
+review shell is empty and unapplied. The workflow has no AWS write permission
+and emits only a fixed result. Unknown/duplicate evidence must hold; do not
+create another preview or reuse the old approved bootstrap for IAM resources.
+This audit is not an apply authorization, a cost review, or an approval to
+publish. Track those separately in #566 and #529.
