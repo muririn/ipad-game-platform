@@ -77,3 +77,19 @@ The first live quota history probe held with incomplete pages (#601).
 then checks the actual provider response before reading only that quota's
 history. A successful target confirmation and a complete history are
 separate fixed statuses. This does not submit a request or prove approval.
+
+### #605 owner-authorized request for Tokyo 1,001
+
+The owner-only main dispatch `Request Tokyo Lambda concurrency 1001 (one time)`
+accepts exactly the fixed phrase shown in the form. The temporary session
+is limited to Tokyo and the exact account-level Lambda quota ARN. The
+workflow reads the current quota and history again before calling
+RequestServiceQuotaIncrease exactly once with CLI retries disabled. It
+cannot grant a service-linked role, change IAM, change a Support plan,
+set reservations, configure an AWS resource, or deploy software.
+The standard Service Quotas path can open a quota support case
+([AWS CLI](https://docs.aws.amazon.com/cli/latest/reference/service-quotas/request-service-quota-increase.html)).
+An accepted response may be pending and does not change the verified
+runtime headroom. Denial or an incomplete/uncertain response must not be
+retried; first use the dedicated read-only history workflow and record its
+outcome without publishing case IDs, raw quota values, or credentials.

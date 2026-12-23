@@ -1,0 +1,63 @@
+name: Request Tokyo Lambda concurrency 1001 (one time)
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        type: string
+        description: Enter REQUEST-TOKYO-LAMBDA-1001
+        required: true
+permissions: {}
+concurrency:
+  group: tokyo-lambda-quota-1001-once
+  cancel-in-progress: false
+jobs:
+  inventory:
+    if: >-
+      github.repository_id == '1499292716' &&
+      github.actor_id == '51231871' &&
+      github.triggering_actor == 'muririn' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      inputs.confirmation == 'REQUEST-TOKYO-LAMBDA-1001'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check the read and one-shot request contracts
+        run: |
+          python3 -B infra/preflight/test_read_lambda_quota_request.py
+          python3 -B infra/preflight/test_request_tokyo_quota_once.py
+      - name: Limit session to one Tokyo quota ARN
+        id: scope
+        env:
+          SMOKE_ROLE_ARN: ${{ secrets.AWS_OIDC_SMOKE_ROLE_ARN }}
+        run: |
+          set -euo pipefail
+          [[ "$SMOKE_ROLE_ARN" =~ ^arn:aws:iam::([0-9]{12}):role/[A-Za-z0-9_+=,.@/-]+$ ]]
+          account="${BASH_REMATCH[1]}"
+          role="arn:aws:iam::$account:role/ipad-game-github-developer"
+          printf '::add-mask::%s\n::add-mask::%s\n' "$account" "$role"
+          policy="$(jq -cn --arg q "arn:aws:servicequotas:ap-northeast-1:$account:lambda/L-B99A9384" '{Version:"2012-10-17",Statement:[{Effect:"Allow",Action:["servicequotas:GetServiceQuota","servicequotas:ListRequestedServiceQuotaChangeHistoryByQuota","servicequotas:RequestServiceQuotaIncrease"],Resource:$q,Condition:{StringEquals:{"aws:RequestedRegion":"ap-northeast-1","servicequotas:service":"lambda"}}}]}')"
+          printf 'account=%s\nrole=%s\npolicy=%s\n' "$account" "$role" "$policy" >> "$GITHUB_OUTPUT"
+      - name: Request the short-lived scoped Service Quotas session
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e
+        with:
+          role-to-assume: ${{ steps.scope.outputs.role }}
+          allowed-account-ids: ${{ steps.scope.outputs.account }}
+          aws-region: ap-northeast-1
+          role-duration-seconds: 900
+          role-session-name: ipad-game-tokyo-quota-1001-once
+          mask-aws-account-id: true
+          unset-current-credentials: true
+          inline-session-policy: ${{ steps.scope.outputs.policy }}
+      - name: Read history again, then submit at most once
+        env:
+          EXPECTED_ACCOUNT: ${{ steps.scope.outputs.account }}
+          OWNER_QUOTA_CONFIRMATION: ${{ inputs.confirmation }}
+        run: python3 -B infra/preflight/request_tokyo_quota_once.py
