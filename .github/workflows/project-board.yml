@@ -15,7 +15,7 @@ on:
         type: string
         required: true
       branch_name:
-        description: Existing issue branch (optional; defaults to issue-number)
+        description: Existing issue branch (optional; defaults to feature/<issue number>)
         type: string
         required: false
       dry_run:

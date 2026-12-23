@@ -14,10 +14,14 @@ function issueNumber(v) {
   if (typeof v !== 'string' || !/^[1-9][0-9]{0,9}$/.test(v)) return;
   return Number(v);
 }
-const branchNumber = ref => typeof ref === 'string' ? issueNumber(/^issue-([1-9][0-9]{0,9})$/.exec(ref)?.[1]) : undefined;
+const canonicalBranch = n => `feature/${n}`;
+const featureBranchNumber = ref => typeof ref === 'string'
+  ? issueNumber(/^feature\/([1-9][0-9]{0,9})$/.exec(ref)?.[1]) : undefined;
+const legacyBranchNumber = ref => typeof ref === 'string'
+  ? issueNumber(/^issue-([1-9][0-9]{0,9})$/.exec(ref)?.[1]) : undefined;
 const slugBranchNumber = ref => typeof ref === 'string' && ref.length <= 96
   ? issueNumber(/^issue-([1-9][0-9]{0,9})-[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.exec(ref)?.[1]) : undefined;
-const createBranchNumber = ref => branchNumber(ref) ?? slugBranchNumber(ref);
+const createBranchNumber = ref => featureBranchNumber(ref) ?? legacyBranchNumber(ref) ?? slugBranchNumber(ref);
 const sameRepo = r => r?.id === repoId && r.full_name === repo;
 
 function matchingPull(pr, branch) {
@@ -71,7 +75,7 @@ export async function routeEvent(event, payload, dispatchOnMain, read, recordBra
   }
 }
 
-export function statusFromFacts(n, pulls, branchExists, branch = `issue-${n}`) {
+export function statusFromFacts(n, pulls, branchExists, branch = canonicalBranch(n)) {
   if (!validNumber(n) || createBranchNumber(branch) !== n || !Array.isArray(pulls) || pulls.length >= 100 || typeof branchExists !== 'boolean') {
     throw new Error('Incomplete repository facts');
   }
@@ -112,7 +116,7 @@ export async function synchronize({n, read, graphql, dryRun, createdBranch, open
     if (pulls.some(pr => pr.state === 'open' && matchingPull(pr, createdBranch))) return {desired: null, changed: false};
     desired = 'In Progress';
   } else {
-    const branch = routedBranch ?? `issue-${n}`;
+    const branch = routedBranch ?? canonicalBranch(n);
     if (createBranchNumber(branch) !== n) throw new Error('Unexpected routed branch scope');
     const pulls = await read(`/pulls?state=all&base=main&head=${encodeURIComponent(`${owner}:${branch}`)}&per_page=100`);
     const ref = await read(`/git/ref/heads/${branch}`, true);

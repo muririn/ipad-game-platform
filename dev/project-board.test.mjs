@@ -10,7 +10,7 @@ import {classify, routeEvent, statusFromFacts, synchronize, transition} from './
 
 const repository = {id: 1499292716, full_name: 'muririn/ipad-game-platform'};
 const pr = (set = {}) => ({
-  head: {repo: repository, ref: 'issue-117'},
+  head: {repo: repository, ref: 'feature/117'},
   base: {repo: repository, ref: 'main'}, state: 'open', merged_at: null, ...set,
 });
 const merged = pr({state: 'closed', merged_at: '2026-01-01T01:00:00Z'});
@@ -19,8 +19,8 @@ const fixture = ({pulls = [], branch = true, status = 'Todo', account = 'muririn
   let current = status;
   const reads = vi.fn(async path => {
     if (path === '/issues/117') return {number: 117, node_id: 'issue-id', repository_url: 'https://api.github.com/repos/muririn/ipad-game-platform'};
-    if (path.startsWith('/pulls?state=all&base=main&head=muririn%3Aissue-117&per_page=100')) return pulls;
-    if (path === '/git/ref/heads/issue-117') return branch ? {ref: 'refs/heads/issue-117'} : null;
+    if (path.startsWith('/pulls?state=all&base=main&head=muririn%3Afeature%2F117&per_page=100')) return pulls;
+    if (path === '/git/ref/heads/feature/117') return branch ? {ref: 'refs/heads/feature/117'} : null;
     throw new Error('Unexpected endpoint');
   });
   const calls = vi.fn(async (query, variables) => {
@@ -67,7 +67,8 @@ describe('project board lifecycle', () => {
     expect(classify('issues', {repository, action: 'edited', issue: {number: 117}})).toBeUndefined();
     expect(classify('create', {repository, ref_type: 'branch', ref: 'issue-117'})).toBe(117);
     expect(classify('create', {repository, ref_type: 'branch', ref: 'issue-117-review'})).toBe(117);
-    for (const ref of ['issue-0117','issue-117-123','main','issue-0','issue-117\n']) {
+    expect(classify('create', {repository, ref_type: 'branch', ref: 'feature/117'})).toBe(117);
+    for (const ref of ['feature/0117','feature/0','feature/117-fix','feature/117/1','feature/117\n','refs/heads/feature/117','issue-0117','issue-117-123','main','issue-0','issue-117\n']) {
       expect(classify('create', {repository, ref_type: 'branch', ref})).toBeUndefined();
     }
     expect(classify('create', {repository, ref_type: 'tag', ref: 'issue-117'})).toBeUndefined();
@@ -75,7 +76,7 @@ describe('project board lifecycle', () => {
   });
 
   it('recognizes the existing Verify workflow for same-repo PRs only', () => {
-    const run = {workflow_id: 456588732, event: 'pull_request', head_repository: repository, head_branch: 'issue-117'};
+    const run = {workflow_id: 456588732, event: 'pull_request', head_repository: repository, head_branch: 'feature/117'};
     const e = workflow_run => ({repository, action: 'requested', workflow_run});
     expect(classify('workflow_run', e(run))).toBe(117);
     expect(classify('workflow_run', {...e(run), action: 'completed'})).toBe(117);
@@ -131,6 +132,20 @@ describe('project board lifecycle', () => {
     }
   });
 
+  it('reconciles the same feature card through review and confirmed merge without moving backwards', async () => {
+    const pulls = [];
+    const f = fixture({pulls});
+    expect(await f.run()).toEqual({desired: 'In Progress', changed: true});
+    pulls.push(pr());
+    expect(await f.run()).toEqual({desired: 'In Review', changed: true});
+    pulls[0] = merged;
+    expect(await f.run()).toEqual({desired: 'Done', changed: true});
+    pulls.pop();
+    expect(await f.run()).toEqual({desired: 'In Progress', changed: false});
+    expect(f.calls.mock.calls.filter(([query]) => query.startsWith('mutation SetStatus'))
+      .map(([, fields]) => [fields.item, fields.option])).toEqual([['card', '1'], ['card', '2'], ['card', '3']]);
+  });
+
   it('does not mutate on dry run, account mismatch, or absent status configuration', async () => {
     const readOnly = fixture();
     expect(await readOnly.run(true)).toEqual({desired: 'In Progress', changed: false});
@@ -163,8 +178,8 @@ function createFixture({initial = 'Todo', branch = slug, open = true, live = tru
   const operations = [];
   const read = async path => {
     if (path === '/issues/117') return {number: 117, node_id: 'issue-id', state: open ? 'open' : 'closed', repository_url: 'https://api.github.com/repos/muririn/ipad-game-platform'};
-    if (path === '/git/ref/heads/' + (openedIssue ? 'issue-117' : branch)) return !openedIssue && live ? {ref: 'refs/heads/' + branch} : null;
-    if (path === '/pulls?state=' + (openedIssue ? 'all' : 'open') + '&base=main&head=' + encodeURIComponent('muririn:' + (openedIssue ? 'issue-117' : branch)) + '&per_page=100') return pulls;
+    if (path === '/git/ref/heads/' + (openedIssue ? 'feature/117' : branch)) return !openedIssue && live ? {ref: 'refs/heads/' + branch} : null;
+    if (path === '/pulls?state=' + (openedIssue ? 'all' : 'open') + '&base=main&head=' + encodeURIComponent('muririn:' + (openedIssue ? 'feature/117' : branch)) + '&per_page=100') return pulls;
     throw new Error('Unanticipated repository read');
   };
   const graphql = async (query, variables) => {
@@ -185,7 +200,7 @@ function createFixture({initial = 'Todo', branch = slug, open = true, live = tru
 
 describe('branch creation reconciliation', () => {
   it('promotes one exact branch create and reads back the new column; duplicate does not write', async () => {
-    for (const branch of ['issue-117', slug]) {
+    for (const branch of ['feature/117', 'issue-117', slug]) {
       const f = createFixture({branch});
       assert.deepEqual(await f.run(), {desired: 'In Progress', changed: true});
       assert.equal(f.operations.filter(op => op === 'query Item').length, 2);
@@ -299,14 +314,14 @@ it('keeps progress when a lagging event sees no branch, but permits a verified m
 describe('manual branch reconciliation', () => {
   const branch = 'issue-117-board-repair';
   const event = branch_name => ({repository, inputs: {issue_number: '117', branch_name}});
-  it.each([[undefined, undefined], ['', undefined], ['issue-117', 'issue-117'], [branch, branch]])('routes %s only on main', async (value, expected) => {
+  it.each([[undefined, undefined], ['', undefined], ['feature/117', 'feature/117'], ['issue-117', 'issue-117'], [branch, branch]])('routes %s only on main', async (value, expected) => {
     const record = vi.fn();
     expect(await routeEvent('workflow_dispatch', event(value), false, undefined, record)).toBeUndefined();
     expect(record).not.toHaveBeenCalled();
     expect(await routeEvent('workflow_dispatch', event(value), true, undefined, record)).toBe(117);
     expect(record.mock.calls).toEqual(expected ? [[expected]] : []);
   });
-  it.each(['issue-118-board-repair', 'refs/heads/issue-117', 'issue-117-Bad', null, 117])('rejects out-of-scope input %s before recording', async value => {
+  it.each(['feature/118', 'feature/117-extra', 'issue-118-board-repair', 'refs/heads/issue-117', 'issue-117-Bad', null, 117])('rejects out-of-scope input %s before recording', async value => {
     const record = vi.fn();
     await expect(routeEvent('workflow_dispatch', event(value), true, undefined, record)).rejects.toThrow('Manual branch must match the selected issue');
     expect(record).not.toHaveBeenCalled();
