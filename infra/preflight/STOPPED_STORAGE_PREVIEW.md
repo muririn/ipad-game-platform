@@ -35,3 +35,11 @@ one metadata-only HeadBucket request with the expected owner to the existing
 diagnostic; it does not change the preview gate. A 403, 400, or unclassified
 result is not evidence of absence. A HeadBucket result cannot prove global
 bucket-name availability. Do not publish the name or AWS CLI error message.
+
+For #592, the observed S3 404 is only a precursor to an account-owned bucket
+inventory. The owner/main preview role session temporarily allows the
+account-level read `s3:ListAllMyBuckets` through Tokyo; the CLI always sends
+the complete project name as the API Prefix and bounds paginated results.
+Any returned name, partial page, ambiguity, or denial halts the workflow.
+Even both reads do not guarantee global S3 name availability. This does not
+add permission to execute a change set or provision a bucket.

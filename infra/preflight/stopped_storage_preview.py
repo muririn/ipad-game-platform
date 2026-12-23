@@ -9,6 +9,7 @@ import sys
 import time
 
 import account_preflight as guard
+from storage_table_diagnostic import bucket_category as structured_bucket_category
 from storage_table_diagnostic import category as structured_table_category
 
 REGION = "ap-northeast-1"
@@ -25,7 +26,7 @@ RESOURCES = {
 STACK_NAMES = {STACK, "IpadGameStorage", "ipad-game-app-runtime",
                "ipad-game-app-observability", "ipad-game-budget-guard"}
 OPERATIONS = {
-    ("sts", "get-caller-identity"), ("dynamodb", "describe-table"), ("s3api", "head-bucket"),
+    ("sts", "get-caller-identity"), ("dynamodb", "describe-table"), ("s3api", "head-bucket"), ("s3api", "list-buckets"),
     *(("cloudformation", name) for name in ("list-stacks", "create-change-set",
       "describe-change-set", "get-template", "describe-stacks", "list-stack-resources")),
 }
@@ -44,6 +45,18 @@ def call(service, operation, *, absent=None, paginate=False, **kw):
     if is_table_check:
         require(kw == {"TableName": TABLE} and absent is None and not paginate, "TABLE_LOOKUP_SCOPE")
         args += ["--cli-error-format", "json"]
+    is_bucket_check = (service, operation) == ("s3api", "head-bucket")
+    is_inventory = (service, operation) == ("s3api", "list-buckets")
+    if is_bucket_check:
+        require(set(kw) == {"Bucket", "ExpectedBucketOwner"} and isinstance(kw["ExpectedBucketOwner"], str)
+                and re.fullmatch(r"[0-9]{12}", kw["ExpectedBucketOwner"])
+                and kw["Bucket"] == f"ipad-game-web-{kw['ExpectedBucketOwner']}-{REGION}"
+                and absent is None and not paginate, "BUCKET_LOOKUP_SCOPE")
+        args += ["--cli-error-format", "json"]
+    if is_inventory:
+        require(set(kw) == {"Prefix"} and re.fullmatch(r"ipad-game-web-[0-9]{12}-ap-northeast-1", kw["Prefix"])
+                and paginate and absent is None, "BUCKET_INVENTORY_SCOPE")
+        args += ["--page-size", "25", "--max-items", "100"]
     if not paginate:
         args += ["--no-paginate"]
     if kw:
@@ -56,6 +69,11 @@ def call(service, operation, *, absent=None, paginate=False, **kw):
             if outcome == "ABSENCE_DIAGNOSTIC":
                 return None
             raise guard.Hold("AWS_DESCRIBE_TABLE_DENIED" if outcome == "DENIED" else "AWS_DESCRIBE_TABLE_UNCONFIRMED")
+        if is_bucket_check:
+            outcome = structured_bucket_category(response)
+            if outcome == "HEAD_NOT_FOUND":
+                return None
+            raise guard.Hold("AWS_HEAD_BUCKET_DENIED" if outcome == "DENIED" else "AWS_HEAD_BUCKET_UNCONFIRMED")
         error = response.stderr.strip().removeprefix("aws: [ERROR]: ")
         if absent and not response.stdout.strip() and re.fullmatch(absent, error):
             return None
@@ -98,9 +116,12 @@ def preview(raw, manifest, pin, account, run, aws=call, sleep=time.sleep):
     require(not rows.get("NextToken") and all(r["StackName"] not in STACK_NAMES or r["StackStatus"] == "DELETE_COMPLETE"
             for r in rows["StackSummaries"]), "STACK_EXISTS_OR_IN_PROGRESS")
     require(aws("dynamodb", "describe-table", TableName=TABLE) is None, "TABLE_EXISTS")
-    require(aws("s3api", "head-bucket", Bucket=f"ipad-game-web-{account}-{REGION}", ExpectedBucketOwner=account,
-                absent=r"An error occurred \(404\) when calling the HeadBucket operation: Not Found") is None,
-            "BUCKET_EXISTS")
+    bucket = f"ipad-game-web-{account}-{REGION}"
+    require(aws("s3api", "head-bucket", Bucket=bucket, ExpectedBucketOwner=account) is None, "BUCKET_EXISTS")
+    inventory = aws("s3api", "list-buckets", Prefix=bucket, paginate=True)
+    require(isinstance(inventory, dict) and set(inventory) <= {"Buckets", "Owner", "Prefix", "ContinuationToken", "NextToken"}
+            and not inventory.get("ContinuationToken") and not inventory.get("NextToken")
+            and inventory.get("Prefix", bucket) == bucket and inventory.get("Buckets") == [], "BUCKET_INVENTORY_NOT_EMPTY_OR_UNCONFIRMED")
     result = aws("cloudformation", "create-change-set", StackName=STACK, ChangeSetName=CHANGE, ChangeSetType="CREATE",
                  TemplateBody=raw.decode("utf-8"), ClientToken="held-storage-" + run,
                  IncludeNestedStacks=False, ImportExistingResources=False)
