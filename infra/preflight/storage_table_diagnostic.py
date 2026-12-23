@@ -8,7 +8,13 @@ import subprocess
 ENV = {**os.environ, "AWS_MAX_ATTEMPTS": "1"}
 OPTIONS = ["--region", "ap-northeast-1", "--no-cli-pager", "--no-cli-auto-prompt"]
 TABLE = "ipad-game-data"
-ERROR = re.compile(r"(?m)^(?:aws: \[ERROR\]: )?An error occurred \(([A-Za-z0-9_]+)\) when calling the DescribeTable operation:")
+def unique_pairs(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate field")
+        result[key] = value
+    return result
 
 
 def execute(*args):
@@ -20,12 +26,21 @@ def category(result):
         return "PRESENT" if result.stdout.strip() and not result.stderr.strip() else "UNCONFIRMED"
     if result.stdout.strip():
         return "UNCONFIRMED"
-    matches = ERROR.findall(result.stderr)
-    if matches == ["ResourceNotFoundException"]:
+    if result.returncode != 254 or len(result.stderr) > 16384:
+        return "UNCONFIRMED"
+    try:
+        error = json.loads(result.stderr, object_pairs_hook=unique_pairs)
+    except (ValueError, RecursionError):
+        return "UNCONFIRMED"
+    if not isinstance(error, dict) or not isinstance(error.get("Message"), str):
+        return "UNCONFIRMED"
+    code = error.get("Code")
+    if code == "ResourceNotFoundException":
         return "ABSENCE_DIAGNOSTIC"
-    if len(matches) == 1 and matches[0] in {"AccessDenied", "AccessDeniedException", "UnauthorizedOperation"}:
+    if code in ("AccessDenied", "AccessDeniedException", "UnauthorizedOperation"):
         return "DENIED"
-    return "UNCONFIRMED"
+    return "OTHER_SERVICE_ERROR" if isinstance(code, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,95}", code) else "UNCONFIRMED"
+
 
 
 def main():
@@ -47,7 +62,7 @@ def main():
                       "--query", "Table.TableStatus", "--output", "text"],
     }
     for label, argv in calls.items():
-        result = execute(*argv)
+        result = execute(*argv, "--cli-error-format", "json")
         print(label, category(result), "EXIT", result.returncode)
     return 0
 

@@ -18,3 +18,8 @@ DescribeTable on the named table; STS checks the session's identity. It does not
 create a change set, read items or print raw errors. A workflow success just
 means the diagnostic ran. `ABSENCE_DIAGNOSTIC` is an observation, not permission
 to deploy. Compare both result lines before changing the preview's hold logic.
+
+The first live diagnostic (#583) returned code 254 with an unclassified default
+error for both modes. #586 pins [the documented CLI JSON error format](https://docs.aws.amazon.com/cli/latest/userguide/cli-usage-error-format.html)
+to classify the service Code without outputting the Message. This is still not
+an apply gate or permission to provision.
