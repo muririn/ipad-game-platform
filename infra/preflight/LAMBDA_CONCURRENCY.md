@@ -59,3 +59,14 @@ does not reserve slots, request quota, use request-level metrics, or allow
 a runtime deployment; repeat the protected evidence check immediately
 before an authorized release change. No raw account ARN, observed quotas,
 or caller information are published.
+
+### #601 quota request history before considering submission
+
+The owner-only main workflow `Read Tokyo Lambda quota history (read only)`
+identifies the account-level, non-global Lambda concurrent-executions quota
+in Tokyo, then classifies existing requests at the 1,001 target. It holds
+on incomplete pagination, missing metadata, mismatched caller or undefined
+request status. Any open request blocks a duplicate, and a previous
+approval not reflected in the current value is not permission to resubmit.
+Only a fixed classification is public. AWS request identifiers, quota
+values and caller metadata are not logged. No AWS write permission is used.
