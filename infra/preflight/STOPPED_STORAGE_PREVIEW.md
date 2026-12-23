@@ -57,3 +57,17 @@ and emits only a fixed result. Unknown/duplicate evidence must hold; do not
 create another preview or reuse the old approved bootstrap for IAM resources.
 This audit is not an apply authorization, a cost review, or an approval to
 publish. Track those separately in #566 and #529.
+
+### #596: recurring cost-path inventory for the held phase
+
+Owner-only main workflow `Read held storage recording cost scope` reports
+fixed classifications for paid Config recorder inventory, account-visible
+CloudTrail trails (including shadow trails), existing trail log destinations,
+and Event Data Stores in Tokyo and the global control-plane region. It does
+not query Cost Explorer, fetch logs, scan events, or change AWS.
+A present recorder, trail, or store is only a possible charge path, not proof
+it is active or bills these five resources. Missing/denied/partial output
+holds. Successful empty inventory covers these types and regions only, and
+does not attest costs, unrestricted operation, or a hard monthly ceiling.
+Record the held-period estimate and residual cost conditions privately before
+#566; keep #565/#567/#568 checks separate for production use.

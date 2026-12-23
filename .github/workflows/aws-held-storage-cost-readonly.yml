@@ -1,0 +1,54 @@
+name: Read held storage recording cost scope
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: held-storage-cost-read
+  cancel-in-progress: false
+jobs:
+  inventory:
+    if: >-
+      github.repository_id == '1499292716' &&
+      github.actor_id == '51231871' &&
+      github.triggering_actor == 'muririn' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check the narrow collector contract
+        run: python3 -B infra/preflight/test_held_storage_audit_cost.py
+      - name: Limit AWS session to metadata reads
+        id: scope
+        env:
+          SMOKE_ROLE_ARN: ${{ secrets.AWS_OIDC_SMOKE_ROLE_ARN }}
+        run: |
+          set -euo pipefail
+          [[ "$SMOKE_ROLE_ARN" =~ ^arn:aws:iam::([0-9]{12}):role/[A-Za-z0-9_+=,.@/-]+$ ]]
+          account="${BASH_REMATCH[1]}"
+          role="arn:aws:iam::$account:role/ipad-game-github-developer"
+          printf '::add-mask::%s\n::add-mask::%s\n' "$account" "$role"
+          policy='{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["config:ListConfigurationRecorders","cloudtrail:DescribeTrails","cloudtrail:ListEventDataStores"],"Resource":"*","Condition":{"StringEquals":{"aws:RequestedRegion":["ap-northeast-1","us-east-1"]}}}]}'
+          printf 'account=%s\nrole=%s\npolicy=%s\n' "$account" "$role" "$policy" >> "$GITHUB_OUTPUT"
+      - name: Request read-only recording metadata session
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e
+        with:
+          role-to-assume: ${{ steps.scope.outputs.role }}
+          allowed-account-ids: ${{ steps.scope.outputs.account }}
+          aws-region: ap-northeast-1
+          role-duration-seconds: 900
+          role-session-name: ipad-game-held-storage-cost-read
+          mask-aws-account-id: true
+          unset-current-credentials: true
+          inline-session-policy: ${{ steps.scope.outputs.policy }}
+      - name: Read recording structures, no usage queries or writes
+        env:
+          EXPECTED_ACCOUNT: ${{ steps.scope.outputs.account }}
+        run: python3 -B infra/preflight/held_storage_audit_cost.py
