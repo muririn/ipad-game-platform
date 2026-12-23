@@ -6,6 +6,23 @@ import subprocess
 import sys
 from hashlib import sha256
 
+# The optional ticket is a Boolean marker, never an authentication token.
+# Permit only the existing literal key and exact reads/write of the marker.
+TICKET_KEY_DECL = "const ticketKey='empty-seat-station3d:optional-ticket:v1';"
+TICKET_ACCESS = (
+    "try{ticketFound=globalThis.localStorage?.getItem(ticketKey)==='1';}catch{/* Storage is optional. */}",
+    " try{globalThis.localStorage?.setItem(ticketKey,'1');saved=globalThis.localStorage?.getItem(ticketKey)==='1';}catch{/* Report unavailable storage below. */}",
+)
+
+def without_optional_ticket_marker(name, source):
+    if name != 'game.js':
+        return source
+    lines = source.splitlines()
+    if lines.count(TICKET_KEY_DECL) != 1 or any(lines.count(line) != 1 for line in TICKET_ACCESS):
+        raise AssertionError('Optional ticket marker no longer matches the reviewed key/read/write contract')
+    return '\n'.join(line for line in lines if line not in TICKET_ACCESS)
+
+
 class Contract(unittest.TestCase):
     def test_rejects_a_non_v46_document_before_source_transform(self):
         with self.assertRaisesRegex(ValueError,'v46 input digest mismatch'):
@@ -40,10 +57,24 @@ class Contract(unittest.TestCase):
                 continue
             contents=p.read_text(encoding='utf-8')
             self.assertNotIn('base64,',contents,p.name)
-            self.assertNotIn('localStorage',contents,p.name)
+            self.assertNotIn('localStorage',without_optional_ticket_marker(p.name,contents),p.name)
             self.assertNotIn('fetch(',contents,p.name)
             self.assertNotIn('https://',contents,p.name)
             self.assertNotIn('<iframe',contents,p.name)
+
+    def test_ticket_marker_exception_is_exact(self):
+        source=(d/'game.js').read_text(encoding='utf-8')
+        self.assertNotIn('localStorage',without_optional_ticket_marker('game.js',source))
+        self.assertIn('localStorage',without_optional_ticket_marker('portal.js',source))
+        for changed in (
+            source.replace('optional-ticket:v1','auth-token:v1'),
+            source.replace("setItem(ticketKey,'1')","setItem(ticketKey,token)"),
+            source+'\n'+TICKET_ACCESS[0],
+        ):
+            with self.assertRaises(AssertionError):
+                without_optional_ticket_marker('game.js',changed)
+        added=source+"\nlocalStorage.setItem('session',token);"
+        self.assertIn('localStorage',without_optional_ticket_marker('game.js',added))
 
     def test_git_root_ignores_empty_marker_but_guards_real_and_linked_worktrees(self):
         with TemporaryDirectory() as td:
