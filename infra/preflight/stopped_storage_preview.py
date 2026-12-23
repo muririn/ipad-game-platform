@@ -46,9 +46,13 @@ def call(service, operation, *, absent=None, paginate=False, **kw):
     response = subprocess.run(args, capture_output=True, text=True, timeout=90, check=False,
                               env={**os.environ, "AWS_MAX_ATTEMPTS": "1"})
     if response.returncode:
-        if absent and not response.stdout.strip() and re.fullmatch(absent, response.stderr.strip()):
+        error = response.stderr.strip().removeprefix("aws: [ERROR]: ")
+        if absent and not response.stdout.strip() and re.fullmatch(absent, error):
             return None
-        raise guard.Hold("AWS_" + operation.upper().replace("-", "_") + "_UNCONFIRMED")
+        code = "DENIED" if re.match(
+            r"An error occurred \((?:AccessDenied|AccessDeniedException|UnauthorizedOperation|403)\)", error
+        ) else "UNCONFIRMED"
+        raise guard.Hold("AWS_" + operation.upper().replace("-", "_") + "_" + code)
     require(not response.stderr.strip(), "AWS_CLI_DIAGNOSTIC")
     return json.loads(response.stdout, object_pairs_hook=guard._unique) if response.stdout.strip() else {}
 
