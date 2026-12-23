@@ -3,7 +3,7 @@ const MAX_ATTEMPTS = 3;
 const commits = /^[a-f0-9]{40}$/;
 const checks = ['lint', 'types', 'unit', 'build', 'replayCompatibility'] as const;
 const areas = {
-  gameUi: ['src/Breakout.tsx', 'src/breakout-clock.ts'],
+  gameUi: ['src/breakout-clock.ts'],
   gameRules: ['src/breakout-rules.ts', 'src/breakout.test.ts'],
 } as const;
 type Area = keyof typeof areas;

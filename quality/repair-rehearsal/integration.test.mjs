@@ -6,7 +6,7 @@ import { simulate } from '../release-sim/gate.mjs';
 import { createOfflineRehearsal, initialSnapshot } from './policy.ts';
 
 const base = 'a'.repeat(40);
-const paths = [{path: 'src/Breakout.tsx', operation: 'modify'}];
+const paths = [{path: 'src/breakout-clock.ts', operation: 'modify'}];
 const checks = {lint: 'pass', types: 'pass', unit: 'pass', build: 'pass', replayCompatibility: 'pass'};
 const delivery = (n) => 'eeeeeeee-1111-4111-8111-' + String(n).padStart(12, '0');
 const candidate = (generation, head) => ({
