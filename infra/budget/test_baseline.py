@@ -1,3 +1,4 @@
+from monitor_only import project_monitor_only
 """No AWS, dependencies, account IDs, or subscriber addresses."""
 import copy
 import json
@@ -134,6 +135,53 @@ class Baseline(unittest.TestCase):
                 budget["CalculatedSpend"]["ActualSpend"][field] = wrong
             _, runtime, _ = self.invoke(budget=budget, error=ValueError)
             runtime.put_function_concurrency.assert_not_called()
+
+
+class MonitorOnly(unittest.TestCase):
+    def test_copies_only_the_three_monitor_resources_without_replacing_notifications(self):
+        monitor = project_monitor_only(TEMPLATE)
+        self.assertEqual(monitor["Resources"], {
+            key: RESOURCES[key] for key in ("ThresholdTopic", "ThresholdTopicPolicy", "MonthlyBudget")
+        })
+        self.assertEqual(monitor["Resources"]["MonthlyBudget"]["DependsOn"], "ThresholdTopicPolicy")
+        budget = monitor["Resources"]["MonthlyBudget"]["Properties"]
+        self.assertEqual(budget["Budget"], {
+            "BudgetName": "ipad-game-monthly-cost-guard", "BudgetType": "COST", "TimeUnit": "MONTHLY",
+            "BudgetLimit": {"Amount": 16, "Unit": "USD"}, "CostTypes": {"IncludeTax": False},
+            "CostFilters": TAG,
+        })
+        self.assertNotIn("Outputs", monitor)
+
+    def test_requires_active_tag_not_coverage_and_masks_email(self):
+        monitor = project_monitor_only(TEMPLATE)
+        self.assertEqual(set(monitor["Parameters"]), {"AlertEmail", "ProjectCostAllocationTagActive"})
+        self.assertEqual(monitor["Parameters"]["ProjectCostAllocationTagActive"]["AllowedValues"], ["true"])
+        self.assertIs(monitor["Parameters"]["AlertEmail"]["NoEcho"], True)
+        self.assertNotIn("Default", monitor["Parameters"]["AlertEmail"])
+        self.assertEqual(monitor["Conditions"], {"ScopeReady": {"Fn::And": [
+            {"Fn::Equals": [{"Ref": "AWS::Region"}, "ap-northeast-1"]},
+            {"Fn::Equals": [{"Ref": "ProjectCostAllocationTagActive"}, "true"]},
+        ]}})
+
+    def test_rejects_unmasked_or_default_address_and_resource_type_drift(self):
+        for invalid in ({"NoEcho": False}, {"Default": "placeholder"}, {"Type": "Number"}):
+            with self.subTest(invalid=invalid):
+                modified = copy.deepcopy(TEMPLATE)
+                modified["Parameters"]["AlertEmail"].update(invalid)
+                with self.assertRaisesRegex(ValueError, "required NoEcho"):
+                    project_monitor_only(modified)
+        modified = copy.deepcopy(TEMPLATE)
+        modified["Resources"]["ThresholdTopic"]["Type"] = "AWS::SNS::Subscription"
+        with self.assertRaisesRegex(ValueError, "Unexpected monitor-only resource"):
+            project_monitor_only(modified)
+
+    def test_projection_does_not_mutate_or_alias_baseline(self):
+        baseline = copy.deepcopy(TEMPLATE)
+        first, second = project_monitor_only(baseline), project_monitor_only(baseline)
+        self.assertEqual(json.dumps(first), json.dumps(second))
+        first["Resources"]["MonthlyBudget"]["Properties"]["Budget"]["BudgetLimit"]["Amount"] = 0
+        self.assertEqual(baseline, TEMPLATE)
+        self.assertEqual(second["Resources"]["MonthlyBudget"]["Properties"]["Budget"]["BudgetLimit"]["Amount"], 16)
 
 
 if __name__ == "__main__":
