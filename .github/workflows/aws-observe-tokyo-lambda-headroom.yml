@@ -1,0 +1,54 @@
+name: Observe Tokyo Lambda headroom (read only)
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: tokyo-lambda-headroom
+  cancel-in-progress: false
+jobs:
+  inventory:
+    if: >-
+      github.repository_id == '1499292716' &&
+      github.actor_id == '51231871' &&
+      github.triggering_actor == 'muririn' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check the Lambda observation contract
+        run: python3 -B infra/preflight/test_observe_lambda_headroom.py
+      - name: Limit AWS session to metadata reads
+        id: scope
+        env:
+          SMOKE_ROLE_ARN: ${{ secrets.AWS_OIDC_SMOKE_ROLE_ARN }}
+        run: |
+          set -euo pipefail
+          [[ "$SMOKE_ROLE_ARN" =~ ^arn:aws:iam::([0-9]{12}):role/[A-Za-z0-9_+=,.@/-]+$ ]]
+          account="${BASH_REMATCH[1]}"
+          role="arn:aws:iam::$account:role/ipad-game-github-developer"
+          printf '::add-mask::%s\n::add-mask::%s\n' "$account" "$role"
+          policy='{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"lambda:GetAccountSettings","Resource":"*","Condition":{"StringEquals":{"aws:RequestedRegion":"ap-northeast-1"}}}]}'
+          printf 'account=%s\nrole=%s\npolicy=%s\n' "$account" "$role" "$policy" >> "$GITHUB_OUTPUT"
+      - name: Request read-only Lambda metadata session
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e
+        with:
+          role-to-assume: ${{ steps.scope.outputs.role }}
+          allowed-account-ids: ${{ steps.scope.outputs.account }}
+          aws-region: ap-northeast-1
+          role-duration-seconds: 900
+          role-session-name: ipad-game-tokyo-lambda-headroom
+          mask-aws-account-id: true
+          unset-current-credentials: true
+          inline-session-policy: ${{ steps.scope.outputs.policy }}
+      - name: Read available quota and unreserved capacity
+        env:
+          EXPECTED_ACCOUNT: ${{ steps.scope.outputs.account }}
+        run: python3 -B infra/preflight/observe_lambda_headroom.py

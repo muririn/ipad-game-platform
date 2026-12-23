@@ -45,3 +45,17 @@ An already-live reservation is already reflected in remaining unreserved
 capacity and must not be counted again as pending or credited as new
 headroom. Regional quota, remaining headroom, and real concurrent workload
 are different values. Do not use the unapproved Tokyo request for 1,001.
+
+### #599 owner-only Tokyo observation
+
+The owner/main `Observe Tokyo Lambda headroom (read only)` workflow uses a
+temporary session granting only `lambda:GetAccountSettings` in Tokyo and
+checks its STS identity on either side of one observation. Public logs show
+only 1,001 quota-target classification and four capacity scenarios using
+the documented general floor of 100. Below that conservative threshold
+does not by itself prove the provider rejects this account: a fresh scoped
+floor observation can change the protected gate's decision. The snapshot
+does not reserve slots, request quota, use request-level metrics, or allow
+a runtime deployment; repeat the protected evidence check immediately
+before an authorized release change. No raw account ARN, observed quotas,
+or caller information are published.
