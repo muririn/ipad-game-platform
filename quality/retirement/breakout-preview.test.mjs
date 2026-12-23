@@ -14,7 +14,8 @@ test('retired standalone preview cannot be built or mounted from the current sou
   }
 });
 test('historical replay and repair policy remain available',()=>{
-  for(const file of ['src/breakout-rules.ts','src/Breakout.tsx','src/breakout-restore-confirmation.test.ts',
+  assert.equal(existsSync(path('src/Breakout.tsx')),false);
+  for(const file of ['src/breakout-rules.ts','src/breakout-save-continuity.ts','src/breakout-save-continuity.test.ts',
     'quality/repair-rehearsal/policy.ts','infra/trial/breakout-signed-preview.yaml'])
     assert.equal(existsSync(path(file)),true,file);
 });

@@ -3,8 +3,7 @@ import {createOfflineRehearsal, initialSnapshot} from './policy.ts';
 
 const issue = 26;
 const subject = {issue, area: 'gameUi'} as const;
-const change = {path: 'src/Breakout.tsx', operation: 'modify'} as const;
-const path2 = {path: 'src/breakout-clock.ts', operation: 'modify'} as const;
+const change = {path: 'src/breakout-clock.ts', operation: 'modify'} as const;
 const proposal = (generation = 1, head = String(generation).repeat(40)) => ({
   kind: 'proposal', generation, base: 'a'.repeat(40), head, changes: [change], risk: 'none',
 } as const);
@@ -44,10 +43,15 @@ describe('F12 offline repair-attempt policy', () => {
   });
 
   it('declares revision CAS and dedupes tied, reordered proposals', () => {
-    const harness = createOfflineRehearsal(subject);
-    const original = initialSnapshot(issue, subject.area);
-    const viewA = harness.decide(original, harness.sample({...proposal(), changes: [path2, change]}));
-    const viewB = harness.decide(original, harness.sample(proposal(1, 'b'.repeat(40))));
+    const ruleSubject = {issue, area: 'gameRules'} as const;
+    const harness = createOfflineRehearsal(ruleSubject);
+    const original = initialSnapshot(issue, ruleSubject.area);
+    const rule = {path: 'src/breakout-rules.ts', operation: 'modify'} as const;
+    const path2 = {path: 'src/breakout.test.ts', operation: 'modify'} as const;
+    const candidate = (generation = 1, head = String(generation).repeat(40)) =>
+      ({...proposal(generation, head), changes: [rule]});
+    const viewA = harness.decide(original, harness.sample({...candidate(), changes: [path2, rule]}));
+    const viewB = harness.decide(original, harness.sample(candidate(1, 'b'.repeat(40))));
     let stored = original;
     const cas = ({status, expectedRevision, snapshot}: typeof viewA) => {
       if (status !== 'reserved' || expectedRevision !== stored.revision) return false;
@@ -56,9 +60,9 @@ describe('F12 offline repair-attempt policy', () => {
     };
     expect(cas(viewA)).toBe(true);
     expect(cas(viewB)).toBe(false);
-    expect(harness.decide(stored, harness.sample({...proposal(), changes: [change, path2]})).status).toBe('duplicate');
-    expect(harness.decide(stored, harness.sample(proposal(1, 'b'.repeat(40)))).status).toBe('rejected');
-    expect(harness.decide(stored, harness.sample(proposal(2))).status).toBe('busy');
+    expect(harness.decide(stored, harness.sample({...candidate(), changes: [rule, path2]})).status).toBe('duplicate');
+    expect(harness.decide(stored, harness.sample(candidate(1, 'b'.repeat(40)))).status).toBe('rejected');
+    expect(harness.decide(stored, harness.sample(candidate(2))).status).toBe('busy');
     expect(stored.attempts).toHaveLength(1);
   });
 
@@ -72,7 +76,7 @@ describe('F12 offline repair-attempt policy', () => {
     });
 
   it.each([
-    '.github/workflows/verify.yml', 'src/auth/pkce.ts', 'infra/stack.ts', 'src/../src/Breakout.tsx',
+    'src/Breakout.tsx', '.github/workflows/verify.yml', 'src/auth/pkce.ts', 'infra/stack.ts', 'src/../src/Breakout.tsx',
     'src/breakout.tsx', 'package-lock.json', 'server/handler.ts', 'src/breakout-rules.ts',
   ])('falls closed for %s or an area mismatch', (path) => {
     const harness = createOfflineRehearsal(subject);
@@ -106,7 +110,14 @@ describe('F12 offline repair-attempt policy', () => {
     const forbidden = harness.decide(s, harness.sample({...ci(), changes: [{...change, path: 'src/auth/pkce.ts'}]}));
     expect(forbidden).toMatchObject({status: 'human-handoff', snapshot: {handoff: 'ci-scope'}});
     expect(harness.decide(forbidden.snapshot, harness.sample(proposal(2))).status).toBe('human-handoff');
-    expect(harness.decide(s, harness.sample({...ci(), changes: [change, path2]})).status).toBe('human-handoff');
+    const rules = {issue, area: 'gameRules'} as const;
+    const ruleHarness = createOfflineRehearsal(rules);
+    const rule = {...change, path: 'src/breakout-rules.ts'};
+    const ruled = ruleHarness.decide(initialSnapshot(issue, rules.area),
+      ruleHarness.sample({...proposal(), changes: [rule]})).snapshot;
+    expect(ruleHarness.decide(ruled, ruleHarness.sample({
+      ...ci(), changes: [rule, {...change, path: 'src/breakout.test.ts'}],
+    }))).toMatchObject({status: 'human-handoff', snapshot: {handoff: 'ci-scope'}});
   });
 
   it('isolates issue and area, rejects corrupt durable state, and requires replay evidence for rules', () => {
