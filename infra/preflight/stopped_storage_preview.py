@@ -9,6 +9,7 @@ import sys
 import time
 
 import account_preflight as guard
+from storage_table_diagnostic import category as structured_table_category
 
 REGION = "ap-northeast-1"
 STACK = "ipad-game-app-storage"
@@ -39,6 +40,10 @@ def call(service, operation, *, absent=None, paginate=False, **kw):
     require((service, operation) in OPERATIONS, "OPERATION_OUTSIDE_PREVIEW")
     args = ["aws", "--region", REGION, "--no-cli-pager", "--no-cli-auto-prompt",
             "--output", "json", service, operation]
+    is_table_check = (service, operation) == ("dynamodb", "describe-table")
+    if is_table_check:
+        require(kw == {"TableName": TABLE} and absent is None and not paginate, "TABLE_LOOKUP_SCOPE")
+        args += ["--cli-error-format", "json"]
     if not paginate:
         args += ["--no-paginate"]
     if kw:
@@ -46,6 +51,11 @@ def call(service, operation, *, absent=None, paginate=False, **kw):
     response = subprocess.run(args, capture_output=True, text=True, timeout=90, check=False,
                               env={**os.environ, "AWS_MAX_ATTEMPTS": "1"})
     if response.returncode:
+        if is_table_check:
+            outcome = structured_table_category(response)
+            if outcome == "ABSENCE_DIAGNOSTIC":
+                return None
+            raise guard.Hold("AWS_DESCRIBE_TABLE_DENIED" if outcome == "DENIED" else "AWS_DESCRIBE_TABLE_UNCONFIRMED")
         error = response.stderr.strip().removeprefix("aws: [ERROR]: ")
         if absent and not response.stdout.strip() and re.fullmatch(absent, error):
             return None
@@ -87,9 +97,7 @@ def preview(raw, manifest, pin, account, run, aws=call, sleep=time.sleep):
     rows = aws("cloudformation", "list-stacks", paginate=True)
     require(not rows.get("NextToken") and all(r["StackName"] not in STACK_NAMES or r["StackStatus"] == "DELETE_COMPLETE"
             for r in rows["StackSummaries"]), "STACK_EXISTS_OR_IN_PROGRESS")
-    require(aws("dynamodb", "describe-table", TableName=TABLE,
-                absent=r"An error occurred \(ResourceNotFoundException\) when calling the DescribeTable operation: [^\r\n]+") is None,
-            "TABLE_EXISTS")
+    require(aws("dynamodb", "describe-table", TableName=TABLE) is None, "TABLE_EXISTS")
     require(aws("s3api", "head-bucket", Bucket=f"ipad-game-web-{account}-{REGION}", ExpectedBucketOwner=account,
                 absent=r"An error occurred \(404\) when calling the HeadBucket operation: Not Found") is None,
             "BUCKET_EXISTS")
