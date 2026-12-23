@@ -29,3 +29,19 @@ cannot verify the origin itself. Never infer the floor from a low quota or ask
 for a write solely to learn it. Account settings must be within five minutes;
 scoped floor evidence expires after 24 hours. PASS is capacity-only, not
 proof of Lambda write permissions, CloudFormation acceptance or release approval.
+
+### #569 protected capacity adapter
+
+`check_release_headroom` binds same Tokyo/account evidence to the expected
+session ARN before and after the observation, requires a chronological
+read interval and a maximum age of five minutes. The caller must pin the
+reviewed runtime/budget sources and resolve actual ScopeReady/FreezeEnabled
+parameters using authorized evidence. This adapter does not collect AWS
+data. The previous CLI is still an offline compatibility check.
+
+A pending new FreezeRuntime in the same operation adds one to the
+runtime reservation (held 0 or nominal 4); monitor-only does not.
+An already-live reservation is already reflected in remaining unreserved
+capacity and must not be counted again as pending or credited as new
+headroom. Regional quota, remaining headroom, and real concurrent workload
+are different values. Do not use the unapproved Tokyo request for 1,001.
