@@ -40,7 +40,7 @@ export function buildReport(input) {
     ...(event.type === 'fetched' ? {observation:independentObservation(event.observation)} : {})});
   if (!result.accepted) throw new Error('Invalid checkpoint');
   const end = iso(at);
-  return {version:1,at,checkpoint:checkpoint(result.state),health:result.display,notice:result.state.notice,
+  return {version:1,at,checkpoint:checkpoint(result.state),health:result.display,currentDisplay:presentCurrentHealth({health:result.display}),notice:result.state.notice,
     windows:{minutes30:summarizeContinuity(events,iso(at-30*minute),end),hours24:summarizeContinuity(events,iso(at-1440*minute),end)}};
 }
 // Atomic, create-only publication: input and all checks finish before writing;
@@ -62,4 +62,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     process.stderr.write('Continuity report rejected; no output overwritten.\n');
     process.exitCode = 1;
   }
+}
+
+// Project the report's current health for display. No time or window arithmetic here.
+export function presentCurrentHealth(report) {
+  const health = report?.health;
+  if (health?.state === 'observed' && Number.isInteger(health.active) && health.active >= 0 && health.active <= 6) {
+    return {label: `稼働 ${health.active} / 6`, active: health.active};
+  }
+  if (health?.state === 'unknown' && health.reason === 'update_delayed') return {label:'不明（更新遅延）'};
+  if (health?.state === 'unknown' && health.reason === 'collection_failed') return {label:'不明（取得失敗）'};
+  return {label:'不明（欠測）'};
 }
