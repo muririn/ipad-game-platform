@@ -9,3 +9,12 @@
 ### #564 AWS CLI不在判定の確認
 
 同じPython検査で従来・新しいエラー形式、操作違い、アクセス拒否、通信エラーをテストする。旧runの結果は未確定のまま記録する。最新mainから一度だけプレビューをやり直し、条件不明なら実行しない。生のAWSエラーは公開ログに残さない。
+
+### Two inconclusive table checks (#583)
+
+Use the owner-only main-branch `Diagnose Tokyo storage table (read only)` workflow
+to compare the preview and inventory CLI invocations. Its session allows only
+DescribeTable on the named table; STS checks the session's identity. It does not
+create a change set, read items or print raw errors. A workflow success just
+means the diagnostic ran. `ABSENCE_DIAGNOSTIC` is an observation, not permission
+to deploy. Compare both result lines before changing the preview's hold logic.
