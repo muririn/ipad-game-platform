@@ -103,6 +103,32 @@ class PreviewTests(unittest.TestCase):
             p.call("cloudformation", "execute-change-set")
         invoke.assert_not_called()
 
+    def test_legacy_and_enhanced_cli_errors_are_classified_without_guessing(self):
+        absent = r"An error occurred \(ResourceNotFoundException\) when calling the DescribeTable operation: [^\r\n]+"
+        body = "An error occurred (ResourceNotFoundException) when calling the DescribeTable operation: no table"
+        for error in (body, "aws: [ERROR]: " + body):
+            with self.subTest(error=error), patch.object(p.subprocess, "run", return_value=SimpleNamespace(
+                    returncode=254, stdout="", stderr=error)):
+                self.assertIsNone(p.call("dynamodb", "describe-table", absent=absent))
+        for error, state in (
+            (body.replace("DescribeTable", "DeleteTable"), "UNCONFIRMED"),
+            (body + "\nwarning", "UNCONFIRMED"),
+            ("aws: [ERROR]: An error occurred (AccessDeniedException) when calling the DescribeTable operation: denied", "DENIED"),
+            ("could not connect", "UNCONFIRMED"),
+        ):
+            with self.subTest(error=error), patch.object(p.subprocess, "run", return_value=SimpleNamespace(
+                    returncode=254, stdout="", stderr=error)), self.assertRaisesRegex(Hold, state):
+                p.call("dynamodb", "describe-table", absent=absent)
+
+    def test_bucket_404_is_exact_and_403_is_not_absence(self):
+        pattern = r"An error occurred \(404\) when calling the HeadBucket operation: Not Found"
+        header = "aws: [ERROR]: An error occurred (404) when calling the HeadBucket operation: Not Found"
+        with patch.object(p.subprocess, "run", return_value=SimpleNamespace(returncode=254, stdout="", stderr=header)):
+            self.assertIsNone(p.call("s3api", "head-bucket", absent=pattern))
+        with patch.object(p.subprocess, "run", return_value=SimpleNamespace(
+                returncode=254, stdout="", stderr=header.replace("404", "403"))), self.assertRaisesRegex(Hold, "DENIED"):
+            p.call("s3api", "head-bucket", absent=pattern)
+
     def test_ingress_and_digest_are_not_optional(self):
         body, raw, manifest, pin = fixture()
         with self.assertRaisesRegex(Hold, "CANDIDATE_DIGEST"):
