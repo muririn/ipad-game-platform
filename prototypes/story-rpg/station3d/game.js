@@ -238,7 +238,7 @@ canvas.onclick=e=>{
 const pressed=new Set();let drag=null,axis=[0,0];
 function setAxis(e){const b=pad.getBoundingClientRect(),dx=e.clientX-b.left-b.width/2,dy=e.clientY-b.top-b.height/2,n=Math.max(Math.hypot(dx,dy),b.width*.29);axis=[dx/n,dy/n];nub.style.setProperty('--jx',axis[0]*b.width*.24+'px');nub.style.setProperty('--jy',axis[1]*b.height*.24+'px');}
 function clear(){moving=0;drag=null;axis=[0,0];pressed.clear();nub.style.setProperty('--jx','0px');nub.style.setProperty('--jy','0px');}
-pad.onpointerdown=e=>{if(state!=='play'||drag!==null)return;drag=e.pointerId;pad.setPointerCapture?.(drag);setAxis(e);};
+pad.onpointerdown=e=>{if(state!=='play'||drag!==null)return;try{pad.setPointerCapture?.(e.pointerId);}catch{return;}drag=e.pointerId;setAxis(e);};
 pad.onpointermove=e=>{if(e.pointerId===drag)setAxis(e);};
 pad.onpointerup=pad.onpointercancel=pad.onlostpointercapture=e=>{if(e.pointerId===drag)clear();};
 const navKeys=new Set(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','w','a','s','d']);
