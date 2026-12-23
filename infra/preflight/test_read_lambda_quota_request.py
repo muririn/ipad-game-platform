@@ -5,7 +5,7 @@ from account_preflight import Hold
 import read_lambda_quota_request as r
 
 ACCOUNT = "123456789012"
-CODE = "L-SYNTHETIC"
+CODE = r.QUOTA_CODE
 
 
 def fixture(rows=(), *, quota=10, global_quota=False, next_token=None):
@@ -16,7 +16,7 @@ def fixture(rows=(), *, quota=10, global_quota=False, next_token=None):
                  "GlobalQuota": global_quota, "QuotaAppliedAtLevel": "ACCOUNT", "Value": quota, "Adjustable": True}
     hist = {"RequestedQuotas": [{"ServiceCode": "lambda", "QuotaCode": CODE,
                                 "Status": s, "DesiredValue": val} for s, val in rows], "NextToken": next_token}
-    return Mock(side_effect=[caller, {"Quotas": [quota_doc]}, hist, caller])
+    return Mock(side_effect=[caller, {"Quota": quota_doc}, hist, caller])
 
 
 class QuotaRequestRead(TestCase):
@@ -40,6 +40,18 @@ class QuotaRequestRead(TestCase):
                     fixture([("PENDING", float("inf"))]), fixture(quota=True)):
             with self.assertRaises(Hold):
                 r.observe(ACCOUNT, aws)
+
+    def test_service_quota_is_direct_and_incomplete_history_is_distinct(self):
+        aws = fixture(next_token="not-the-end")
+        phases = []
+        with self.assertRaisesRegex(Hold, "QUOTA_HISTORY_PAGES_INCOMPLETE"):
+            r.observe(ACCOUNT, aws, phases.append)
+        self.assertEqual(phases, ["TOKYO_LAMBDA_QUOTA_CURRENT_SCOPE_CONFIRMED"])
+        self.assertEqual(aws.call_args_list[1].args,
+                         ("service-quotas", "get-service-quota", "--service-code", "lambda", "--quota-code", CODE))
+        auth = Mock(side_effect=[fixture().side_effect.__next__(), Hold("QUOTA_READ_UNCONFIRMED")])
+        with self.assertRaisesRegex(Hold, "QUOTA_CURRENT_READ_UNCONFIRMED"):
+            r.observe(ACCOUNT, auth)
 
     def test_does_not_submit(self):
         with patch.object(r.subprocess, "run") as request, self.assertRaisesRegex(Hold, "READ_SCOPE"):
