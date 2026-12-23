@@ -134,6 +134,10 @@ def preview(raw, manifest, pin, account, run, aws=call, sleep=time.sleep):
         if report["Status"] not in {"CREATE_PENDING", "CREATE_IN_PROGRESS"}:
             break
         sleep(3)
+    return verify_held(aws, sid, cid, report, body)
+
+
+def verify_held(aws, sid, cid, report, body):
     require(report["Status"] == "CREATE_COMPLETE" and report["ExecutionStatus"] == "AVAILABLE"
             and report["ChangeSetId"] == cid and report["ChangeSetName"] == CHANGE
             and report["StackId"] == sid and report["StackName"] == STACK
