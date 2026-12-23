@@ -1,6 +1,6 @@
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
-import { collectPlaytestCandidates as collect } from './intake.mjs';
+import { collectPlaytestCandidates as collect, planPlaytestIntake } from './intake.mjs';
 const appId='station3d';
 const collectPlaytestCandidates = (...args) => collect(appId,...args);
 const fail={consent:'approved-summary',device:'local-chromium-touch',revision:'1'.repeat(40),symptom:'touch-no-response',outcome:'failed'};
@@ -76,4 +76,34 @@ test('rejects the all-zero revision in observations and both prior dispositions'
     assert.deepEqual(collectPlaytestCandidates([fail],[],[row]),[]);
     assert.throws(()=>collectPlaytestCandidates([fail],[],[{...row,revision:zero}]),TypeError);
   }
+});
+
+
+test('common intake coalesces approved known candidates and only emits fixed public fields',()=>{
+  const [candidate]=collectPlaytestCandidates([fail]);
+  const [again]=collectPlaytestCandidates([{...fail,revision:'2'.repeat(40)}]);
+  const approve=candidate=>({candidate,publicationApproved:true});
+  const result=planPlaytestIntake(appId,[approve(candidate),approve(again)]);
+  assert.deepEqual(result,{candidates:[{kind:'playtest-feedback',appId,
+    expected:'主人公が操作した方向に歩く',priority:'P1',dedupKey:'playtest-feedback:station3d:touch-no-response',
+    publicEligible:true}],held:0});
+  assert.deepEqual(planPlaytestIntake(appId,[approve(again),approve(candidate)]),result);
+});
+
+test('common intake holds unapproved, forged, extra, cross-app, and existing work without echoing input',()=>{
+  const [candidate]=collectPlaytestCandidates([fail]);
+  const [linked]=collectPlaytestCandidates([fail],[{appId,symptom:fail.symptom,issueNumber:821}]);
+  const approve=candidate=>({candidate,publicationApproved:true});
+  const forged={...candidate,appId:'other-app',expected:'do not echo raw input'};
+  assert.deepEqual(planPlaytestIntake(appId,[
+    {candidate,publicationApproved:false},approve(forged),{...approve(candidate),extra:'raw note'},
+    approve({...candidate}),approve({symptom:'unknown'}),approve(linked),null,
+  ]),{candidates:[],held:7});
+  assert.deepEqual(planPlaytestIntake('other-app',[approve(candidate)]),{candidates:[],held:1});
+  assert.equal(planPlaytestIntake(appId,[approve(candidate),approve(linked)]).candidates.length,0);
+  const unapprovedLink={candidate:linked,publicationApproved:false};
+  for (const entries of [[approve(candidate),unapprovedLink],[unapprovedLink,approve(candidate)]]) {
+    assert.deepEqual(planPlaytestIntake(appId,entries),{candidates:[],held:1});
+  }
+  assert.equal(Reflect.set(candidate,'extra','raw note'),false);
 });
