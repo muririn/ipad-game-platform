@@ -39,7 +39,7 @@ def fake(body):
     return {
         "get-caller-identity": dict(Account=ACCOUNT, Arn=f"arn:aws:sts::{ACCOUNT}:assumed-role/ipad-game-github-developer/ipad-game-storage-preview"),
         "list-stacks": dict(StackSummaries=[]),
-        "describe-table": None, "head-bucket": None,
+        "describe-table": None, "head-bucket": None, "list-buckets": {"Buckets": []},
         "create-change-set": dict(Id=CHANGE, StackId=STACK),
         "describe-change-set": dict(Status="CREATE_COMPLETE", ExecutionStatus="AVAILABLE", ChangeSetId=CHANGE,
             ChangeSetName=p.CHANGE, StackId=STACK, StackName=p.STACK, Changes=[
@@ -57,6 +57,8 @@ class PreviewTests(unittest.TestCase):
         responses, operations = fake(body), []
         def aws(_, operation, **kw):
             operations.append(operation)
+            if operation == "list-buckets":
+                self.assertEqual(kw, dict(Prefix=f"ipad-game-web-{ACCOUNT}-{p.REGION}", paginate=True))
             if operation == "create-change-set":
                 self.assertEqual((kw["ChangeSetType"], kw["ImportExistingResources"]), ("CREATE", False))
             return responses[operation]
@@ -70,7 +72,12 @@ class PreviewTests(unittest.TestCase):
         body, raw, manifest, pin = fixture()
         for key, value in (("get-caller-identity", dict(Account="999", Arn="other")),
                            ("list-stacks", dict(StackSummaries=[dict(StackName=p.STACK, StackStatus="CREATE_COMPLETE")])),
-                           ("describe-table", {}), ("head-bucket", {})):
+                           ("describe-table", {}), ("head-bucket", {}),
+                           ("list-buckets", {"Buckets": [], "NextToken": "unobserved"}),
+                           ("list-buckets", {"Buckets": [], "ContinuationToken": "unobserved"}),
+                           ("list-buckets", {"Buckets": [], "Prefix": "other"}),
+                           ("list-buckets", {"Buckets": [{"Name": "unexpected"}]}),
+                           ("list-buckets", {"Buckets": [], "Unexpected": []})):
             with self.subTest(key=key):
                 responses = fake(body)
                 responses[key] = value
@@ -131,14 +138,33 @@ class PreviewTests(unittest.TestCase):
             p.call("dynamodb", "describe-table", TableName="other")
         invoke.assert_not_called()
 
-    def test_bucket_404_is_exact_and_403_is_not_absence(self):
-        pattern = r"An error occurred \(404\) when calling the HeadBucket operation: Not Found"
-        header = "aws: [ERROR]: An error occurred (404) when calling the HeadBucket operation: Not Found"
-        with patch.object(p.subprocess, "run", return_value=SimpleNamespace(returncode=254, stdout="", stderr=header)):
-            self.assertIsNone(p.call("s3api", "head-bucket", absent=pattern))
+    def test_headonly_404_accepts_next_read_not_a_write(self):
+        scope = dict(Bucket=f"ipad-game-web-{ACCOUNT}-{p.REGION}", ExpectedBucketOwner=ACCOUNT)
+        for code, status in (("404", None), ("403", "DENIED"), ("400", "UNCONFIRMED"), ("301", "UNCONFIRMED")):
+            with self.subTest(code=code), patch.object(p.subprocess, "run", return_value=SimpleNamespace(
+                    returncode=254, stdout="", stderr=json.dumps({"Code": code, "Message": "private"}))) as invoke:
+                if status:
+                    with self.assertRaisesRegex(Hold, status):
+                        p.call("s3api", "head-bucket", **scope)
+                else:
+                    self.assertIsNone(p.call("s3api", "head-bucket", **scope))
+                args = invoke.call_args.args[0]
+                self.assertIn("--cli-error-format", args)
+                self.assertEqual(json.loads(args[args.index("--cli-input-json") + 1]), scope)
+
+    def test_owned_account_inventory_requires_named_prefix_and_bounded_pagination(self):
+        prefix = f"ipad-game-web-{ACCOUNT}-{p.REGION}"
         with patch.object(p.subprocess, "run", return_value=SimpleNamespace(
-                returncode=254, stdout="", stderr=header.replace("404", "403"))), self.assertRaisesRegex(Hold, "DENIED"):
-            p.call("s3api", "head-bucket", absent=pattern)
+                returncode=0, stdout='{"Buckets":[]}', stderr="")) as invoke:
+            self.assertEqual(p.call("s3api", "list-buckets", Prefix=prefix, paginate=True), {"Buckets": []})
+        args = invoke.call_args.args[0]
+        self.assertIn("--page-size", args)
+        self.assertIn("--max-items", args)
+        self.assertNotIn("--no-paginate", args)
+        self.assertEqual(json.loads(args[args.index("--cli-input-json") + 1]), {"Prefix": prefix})
+        with patch.object(p.subprocess, "run") as invoke, self.assertRaisesRegex(Hold, "BUCKET_INVENTORY_SCOPE"):
+            p.call("s3api", "list-buckets", paginate=True)
+        invoke.assert_not_called()
 
     def test_ingress_and_digest_are_not_optional(self):
         body, raw, manifest, pin = fixture()
