@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawn,spawnSync} from 'node:child_process';
 import process from 'node:process';
-import {buildReport} from './continuity-report.mjs';
+import {buildReport,presentCurrentHealth} from './continuity-report.mjs';
 
 const at=Date.UTC(2026,11,22,4,0), slots=Array.from({length:6},(_,slot)=>({slot,at,state:'idle'}));
 const report=(more={})=>({at,event:{type:'fetched',observation:{at,slots}},events:[],previous:null,...more});
@@ -29,6 +29,7 @@ test('real offline CLI: restart with stored checkpoint, invalid input, competing
     assert.equal(run(first).status,0);
     const firstBytes=readFileSync(first,'utf8');
     const saved=JSON.parse(firstBytes), later=at+60_000;
+    assert.deepEqual(saved.currentDisplay,{label:'不明（取得失敗）'});
     put(report({at:later,event:{type:'fetched',observation:{at:later,slots:slots.map(row=>({...row,at:later}))}},previous:saved.checkpoint}));
     const results=await Promise.all([0,1].map(()=>new Promise(resolve=>{
       const child=spawn(process.execPath,['dev/continuity-report.mjs',input,second],{stdio:'ignore'});
@@ -74,6 +75,7 @@ test('real CLI verifies six distinct slots at one snapshot before reporting zero
   try {
     const all=run('all',slots);
     assert.deepEqual(all.health,{state:'observed',active:0});
+    assert.deepEqual(all.currentDisplay,{label:'稼働 0 / 6',active:0});
     assert.deepEqual(run('reverse',[...slots].reverse()),all);
     assert.equal(all.windows.minutes30.total.idle,0);
     for(const [name,rows] of [
@@ -88,4 +90,19 @@ test('real CLI verifies six distinct slots at one snapshot before reporting zero
       assert.equal(actual.windows.minutes30.total.unknown,10800);
     }
   } finally {rmSync(dir,{recursive:true,force:true});}
+});
+
+test('current display distinguishes observed zero, stale observations, retrieval failure and missing samples',()=>{
+  const fresh=buildReport(report());
+  const atLimit=buildReport(report({at:at+40*60_000,event:{type:'tick'},previous:fresh.checkpoint}));
+  const delayed=buildReport(report({at:at+40*60_000+1000,event:{type:'tick'},previous:fresh.checkpoint}));
+  const failed=buildReport(report({event:{type:'fetch_failed'}}));
+  const missing=buildReport(report({event:{type:'fetched',observation:{at,slots:slots.slice(0,5)}}}));
+  assert.deepEqual(presentCurrentHealth(fresh),{label:'稼働 0 / 6',active:0});
+  assert.deepEqual(presentCurrentHealth(atLimit),{label:'稼働 0 / 6',active:0});
+  assert.deepEqual(delayed.currentDisplay,{label:'不明（更新遅延）'});
+  assert.deepEqual(presentCurrentHealth(delayed),delayed.currentDisplay);
+  assert.deepEqual(presentCurrentHealth(failed),{label:'不明（取得失敗）'});
+  assert.deepEqual(missing.currentDisplay,{label:'不明（欠測）'});
+  assert.deepEqual(presentCurrentHealth(undefined),{label:'不明（欠測）'});
 });
