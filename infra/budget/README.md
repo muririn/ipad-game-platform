@@ -27,3 +27,17 @@
 実適用は別の作業。東京の同名スタックと予算の不在、専用キーActive、受信者の非公開経路を確認してから変更セットを作る。権限エラーは不存在にしない。変更セットで `ThresholdTopic` / `ThresholdTopicPolicy` / `MonthlyBudget` の追加3件だけを確認し、同一スタック・予算名・タグ条件・閾値・Actionなしを読み戻す。 `AlertEmail` はNoEchoのみではBudgets側の閲覧権限を制限しないため、値を公開入力やGitHubのログに載せない。
 
 通知到達・実費のタグ計上・停止/復旧は別の確認。専用ロールは停止したままにする。いずれも確認した後、停止用baselineは同じスタックへの更新として検討する。予算が置換・削除される差分は中止。 [CloudFormationの仕様](https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-budgets-budget.html#cfn-budgets-budget-notificationswithsubscribers) では通知設定の変更は置換なので、この段階で再定義しない。
+
+### 通知専用設定の読戻し（#567）
+
+通知専用ステージを適用した場合、同じアカウントと予算を指定した
+[予算](https://docs.aws.amazon.com/cli/latest/reference/budgets/describe-budget.html)、
+[閾値](https://docs.aws.amazon.com/cli/latest/reference/budgets/describe-notifications-for-budget.html)、
+[各閾値の購読先](https://docs.aws.amazon.com/cli/latest/reference/budgets/describe-subscribers-for-notification.html)、
+[予算アクション](https://docs.aws.amazon.com/cli/latest/reference/budgets/describe-budget-actions-for-budget.html)
+の読み取り結果を `monitor_readback.check_monitor` で突き合わせる。不完全なページや
+異なる購読先を合格にしない。期待する宛先は保護された入力、SNSの値は同じ
+変更セットで作ったトピックの読戻しから渡す。生レスポンスは公開ログやPRへ出さない。
+公開可能な結果は定型の判定だけ。設定確認はメール到達・実費計上を証明しない。
+
+再現用の合成検査: `python3 -B -m unittest discover -s infra/budget`。
