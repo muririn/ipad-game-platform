@@ -11,6 +11,8 @@ const outcomeKinds = new Set(['failed','passed','not-tested']);
 const revision = /^(?!0{40}$)[0-9a-f]{40}$/;
 const shape = (v, keys) => v !== null && typeof v === 'object' && !Array.isArray(v)
   && Object.keys(v).length === keys.length && keys.every(k => Object.hasOwn(v,k));
+const previewRecords = new WeakMap();
+
 export function collectPlaytestCandidates(appId, observations, openIssues = [], dispositions = []) {
   if (typeof appId !== 'string' || !Object.hasOwn(catalog,appId)) throw new TypeError('invalid app');
   const cases = catalog[appId];
@@ -51,7 +53,49 @@ export function collectPlaytestCandidates(appId, observations, openIssues = [], 
     const evidence=[...g.values()].sort((a,b)=>(a.device+a.revision).localeCompare(b.device+b.revision,'en'));
     if (!evidence.some(row=>row.outcomes.includes('failed'))) return [];
     for (const item of evidence) item.outcomes.sort();
-    return [{category:'product-feedback', appId, symptom, ...cases[symptom], evidence,
-      action:existing.has(symptom)?'link-existing':'draft-only', issueNumber:existing.get(symptom)??null}];
+    const {title,steps,expected,priority} = cases[symptom];
+    const candidate = Object.freeze({category:'product-feedback', appId, symptom,
+      title, steps:Object.freeze([...steps]), expected, priority,
+      evidence:Object.freeze(evidence.map(item=>Object.freeze({...item,outcomes:Object.freeze(item.outcomes)}))),
+      action:existing.has(symptom)?'link-existing':'draft-only', issueNumber:existing.get(symptom)??null});
+    previewRecords.set(candidate, Object.freeze({
+      kind:'playtest-feedback', appId, expected, priority, dedupKey:`playtest-feedback:${appId}:${symptom}`, publicEligible:true,
+    }));
+    return [candidate];
   });
+}
+
+
+// Same-process bridge: it accepts actual preview results, not serialized copies.
+// publicationApproved is an explicit decision supplied by the caller, not an authorization check.
+// This function neither posts nor assigns; only the fixed catalog projection can leave it.
+export function planPlaytestIntake(appId, entries) {
+  const candidates = new Map();
+  const linked = new Set();
+  let held = 0;
+  if (typeof appId !== 'string' || !Object.hasOwn(catalog,appId) || !Array.isArray(entries) || entries.length > 100) {
+    return {candidates:[],held:1};
+  }
+  for (const entry of entries) {
+    const fields = shape(entry,['candidate','publicationApproved']) && Reflect.ownKeys(entry).length === 2
+      ? Object.getOwnPropertyDescriptors(entry) : null;
+    const candidate = fields?.candidate?.value;
+    const record = previewRecords.get(candidate);
+    if (!record || record.appId !== appId) {
+      held++;
+      continue;
+    }
+    if (candidate.action === 'link-existing') {
+      linked.add(record.dedupKey);
+      held++;
+      continue;
+    }
+    if (fields.publicationApproved.value !== true) {
+      held++;
+      continue;
+    }
+    candidates.set(record.dedupKey,record);
+  }
+  return {candidates:[...candidates.values()].filter(({dedupKey})=>!linked.has(dedupKey))
+    .sort((a,b)=>a.dedupKey.localeCompare(b.dedupKey,'en')),held};
 }
