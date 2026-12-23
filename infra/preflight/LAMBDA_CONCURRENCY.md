@@ -70,3 +70,10 @@ request status. Any open request blocks a duplicate, and a previous
 approval not reflected in the current value is not permission to resubmit.
 Only a fixed classification is public. AWS request identifiers, quota
 values and caller metadata are not logged. No AWS write permission is used.
+
+The first live quota history probe held with incomplete pages (#601).
+#603 uses the exact account-level quota `L-B99A9384` indicated in the
+[official AWS toolkit](https://github.com/aws/agent-toolkit-for-aws/blob/main/skills/core-skills/aws-serverless/references/concurrency.md),
+then checks the actual provider response before reading only that quota's
+history. A successful target confirmation and a complete history are
+separate fixed statuses. This does not submit a request or prove approval.
