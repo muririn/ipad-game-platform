@@ -21,26 +21,45 @@ def execute(*args):
     return subprocess.run(["aws", *args], check=False, capture_output=True, text=True, timeout=35, env=ENV)
 
 
+def structured_code(result):
+    if result.returncode != 254 or len(result.stderr) > 16384:
+        return None
+    try:
+        error = json.loads(result.stderr, object_pairs_hook=unique_pairs)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(error, dict) or not isinstance(error.get("Message"), str):
+        return None
+    return error.get("Code")
+
+
 def category(result):
     if result.returncode == 0:
         return "PRESENT" if result.stdout.strip() and not result.stderr.strip() else "UNCONFIRMED"
     if result.stdout.strip():
         return "UNCONFIRMED"
-    if result.returncode != 254 or len(result.stderr) > 16384:
-        return "UNCONFIRMED"
-    try:
-        error = json.loads(result.stderr, object_pairs_hook=unique_pairs)
-    except (ValueError, RecursionError):
-        return "UNCONFIRMED"
-    if not isinstance(error, dict) or not isinstance(error.get("Message"), str):
-        return "UNCONFIRMED"
-    code = error.get("Code")
+    code = structured_code(result)
     if code == "ResourceNotFoundException":
         return "ABSENCE_DIAGNOSTIC"
     if code in ("AccessDenied", "AccessDeniedException", "UnauthorizedOperation"):
         return "DENIED"
     return "OTHER_SERVICE_ERROR" if isinstance(code, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,95}", code) else "UNCONFIRMED"
 
+
+
+def bucket_category(result):
+    if result.returncode == 0:
+        return "PRESENT" if not result.stderr.strip() else "UNCONFIRMED"
+    if result.stdout.strip():
+        return "UNCONFIRMED"
+    code = structured_code(result)
+    if code == "404":
+        return "HEAD_NOT_FOUND"
+    if code == "403":
+        return "DENIED"
+    if code == "400":
+        return "BAD_REQUEST"
+    return "UNCONFIRMED"
 
 
 def main():
@@ -64,6 +83,11 @@ def main():
     for label, argv in calls.items():
         result = execute(*argv, "--cli-error-format", "json")
         print(label, category(result), "EXIT", result.returncode)
+    bucket = f"ipad-game-web-{account}-ap-northeast-1"
+    result = execute(*OPTIONS, "--output", "json", "s3api", "head-bucket",
+                     "--bucket", bucket, "--expected-bucket-owner", account,
+                     "--cli-error-format", "json")
+    print("BUCKET", bucket_category(result), "EXIT", result.returncode)
     return 0
 
 

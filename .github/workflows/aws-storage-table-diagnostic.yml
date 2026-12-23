@@ -38,7 +38,7 @@ jobs:
           account="${BASH_REMATCH[1]}"
           role="arn:aws:iam::$account:role/ipad-game-github-developer"
           printf '::add-mask::%s\n::add-mask::%s\n' "$account" "$role"
-          policy="$(jq -cn --arg d "arn:aws:dynamodb:ap-northeast-1:$account:table/ipad-game-data"             '{Version:"2012-10-17",Statement:[{Effect:"Allow",Action:"dynamodb:DescribeTable",Resource:$d}]}')"
+          policy="$(jq -cn --arg d "arn:aws:dynamodb:ap-northeast-1:$account:table/ipad-game-data" --arg b "arn:aws:s3:::ipad-game-web-$account-ap-northeast-1" '{Version:"2012-10-17",Statement:[{Effect:"Allow",Action:"dynamodb:DescribeTable",Resource:$d},{Effect:"Allow",Action:"s3:ListBucket",Resource:$b}]}')"
           printf 'account=%s\nrole=%s\npolicy=%s\n' "$account" "$role" "$policy" >> "$GITHUB_OUTPUT"
       - name: Request the existing developer role for this preview only
         uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e
@@ -51,7 +51,7 @@ jobs:
           mask-aws-account-id: true
           unset-current-credentials: true
           inline-session-policy: ${{ steps.scope.outputs.policy }}
-      - name: Compare the two metadata-only call formats
+      - name: Compare table formats and read one bucket status
         env:
           EXPECTED_ACCOUNT: ${{ steps.scope.outputs.account }}
         run: python3 -B infra/preflight/storage_table_diagnostic.py

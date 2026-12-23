@@ -29,3 +29,9 @@ both input modes. In #588, the preview checks only the scoped DynamoDB
 DescribeTable via that structured classifier. S3 and CloudFormation gates
 are unchanged; an ambiguous result anywhere still holds. A preview is not an
 execution or permission to enable a distribution.
+
+After #588, #560 passed the table check and stopped at HeadBucket. #590 adds
+one metadata-only HeadBucket request with the expected owner to the existing
+diagnostic; it does not change the preview gate. A 403, 400, or unclassified
+result is not evidence of absence. A HeadBucket result cannot prove global
+bucket-name availability. Do not publish the name or AWS CLI error message.

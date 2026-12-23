@@ -2,7 +2,7 @@ from subprocess import CompletedProcess
 import json
 import unittest
 
-from storage_table_diagnostic import category
+from storage_table_diagnostic import bucket_category, category
 
 
 def err(code, *, stderr=None, stdout="", rc=254):
@@ -24,6 +24,16 @@ class DiagnosticTest(unittest.TestCase):
         self.assertEqual(category(err("wrong:ResourceNotFoundException")), "UNCONFIRMED")
         self.assertEqual(category(err("ResourceNotFoundException", stdout="present")), "UNCONFIRMED")
         self.assertEqual(category(err("ResourceNotFoundException", rc=255)), "UNCONFIRMED")
+
+    def test_headbucket_distinguishes_status_and_never_guesses(self):
+        self.assertEqual(bucket_category(err("404")), "HEAD_NOT_FOUND")
+        self.assertEqual(bucket_category(err("403")), "DENIED")
+        self.assertEqual(bucket_category(err("400")), "BAD_REQUEST")
+        for unknown in (404, "NoSuchBucket", "AccessDeniedException", "x:404"):
+            self.assertEqual(bucket_category(err(unknown)), "UNCONFIRMED")
+        self.assertEqual(bucket_category(err("404", stdout="present")), "UNCONFIRMED")
+        self.assertEqual(bucket_category(err("404", rc=255)), "UNCONFIRMED")
+        self.assertEqual(bucket_category(CompletedProcess([], 0, "", "")), "PRESENT")
 
     def test_present_shapes(self):
         self.assertEqual(category(CompletedProcess([], 0, "ACTIVE", "")), "PRESENT")
