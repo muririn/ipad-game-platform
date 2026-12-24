@@ -4,3 +4,5 @@ node_modules/
 /cdk.runtime-artifacts-candidate.out/
 
 /cdk.budget-tag-seed.out/
+
+/cdk.held-runtime-artifacts-candidate.out/
