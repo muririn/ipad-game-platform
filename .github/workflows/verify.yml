@@ -2,7 +2,7 @@ name: Verify
 on:
   pull_request:
     branches: [main]
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, edited]
   push:
     branches: [main]
 permissions:
@@ -21,6 +21,9 @@ jobs:
         with:
           node-version-file: '.nvmrc'
           cache: npm
+      - name: Keep operational issues open
+        if: github.event_name == 'pull_request' && github.repository == 'muririn/ipad-game-platform'
+        run: node quality/merge-gate/operational-issue-close.mjs
       - run: npm ci
       - name: Lint
         run: npm run lint

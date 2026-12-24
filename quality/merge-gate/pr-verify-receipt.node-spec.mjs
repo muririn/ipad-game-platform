@@ -84,8 +84,9 @@ test('Verify runs on readiness while draft and unrelated events cannot issue a b
  assert.match(yaml, /run: node --test quality\/merge-gate\/pr-verify-receipt\.node-spec\.mjs/);
  const trigger=yaml.split('\n  pull_request:\n')[1]?.split('\n  push:\n')[0];
  assert.match(trigger,/branches: \[main\]/);
+ assert.match(yaml, /name: Keep operational issues open\n {8}if: github\.event_name == 'pull_request' && github\.repository == 'muririn\/ipad-game-platform'\n {8}run: node quality\/merge-gate\/operational-issue-close\.mjs/);
  const events=trigger.match(/types: \[([^\]]+)\]/)?.[1].split(', ');
- assert.deepEqual(events,['opened','synchronize','reopened','ready_for_review']);
+ assert.deepEqual(events,['opened','synchronize','reopened','ready_for_review','edited']);
  const gate=job.match(/\n {4}if: >-\n([\s\S]*?)\n {4}runs-on:/)?.[1]
   .split('&&').map(t=>t.trim());
  assert.deepEqual(gate,[
