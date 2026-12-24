@@ -7,7 +7,7 @@ import {tagGameBilling} from './budget-scope.mjs';
 import {attachAuthenticatedEdge, noCacheOriginErrors, validatedGatewayHost} from './edge-phase2.mjs';
 
 // Default keeps the original stack/table identity. Opt in only for verified greenfield installs.
-export function makeStack(app, {freshProject = false, apiRegionalHost, callbackGuardOnly = false, includeRuntimeArtifacts = false, holdFirstIngress = false} = {}) {
+export function makeStack(app, {freshProject = false, apiRegionalHost, callbackGuardOnly = false, includeRuntimeArtifacts = false, holdFirstIngress = false, heldRuntimeArtifacts = false} = {}) {
   if (typeof callbackGuardOnly !== 'boolean' || (callbackGuardOnly && apiRegionalHost !== undefined)) {
     throw new TypeError('Conflicting edge phase options');
   }
@@ -19,6 +19,9 @@ export function makeStack(app, {freshProject = false, apiRegionalHost, callbackG
   }
   if (typeof holdFirstIngress !== 'boolean' || (holdFirstIngress && (!freshProject || authenticatedEdge || includeRuntimeArtifacts))) {
     throw new TypeError('Held ingress is limited to new standalone storage');
+  }
+  if (typeof heldRuntimeArtifacts !== 'boolean' || (heldRuntimeArtifacts && !holdFirstIngress)) {
+    throw new TypeError('Held runtime artifacts require the held ingress phase');
   }
   const stack = new Stack(app, 'IpadGameStorage', {
     ...(freshProject ? {stackName: 'ipad-game-app-storage'} : {}),
@@ -74,7 +77,7 @@ export function makeStack(app, {freshProject = false, apiRegionalHost, callbackG
   new CfnOutput(stack, 'ReleaseDistributionId', {value: cdn.distributionId});
   if (holdFirstIngress) new CfnOutput(stack, 'HeldDistributionHostname', {value:cdn.distributionDomainName});
   else new CfnOutput(stack, 'ReleaseUrl', {value: `https://${cdn.distributionDomainName}`});
-  if (includeRuntimeArtifacts) {
+  if (includeRuntimeArtifacts || heldRuntimeArtifacts) {
     const artifacts = new Bucket(stack, 'RuntimeArtifacts', {
       bucketName: `ipad-game-lambda-artifacts-${Aws.ACCOUNT_ID}-ap-northeast-1`,
       blockPublicAccess: BlockPublicAccess.BLOCK_ALL, encryption: BucketEncryption.S3_MANAGED,
