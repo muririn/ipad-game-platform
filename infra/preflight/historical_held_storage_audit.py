@@ -20,14 +20,19 @@ READ_ERRORS = {
     ("cloudtrail", "lookup-events"): "HISTORICAL_CLOUDTRAIL_READ_FAILED",
     ("cloudformation", "describe-change-set"): "HISTORICAL_CLOUDFORMATION_READ_FAILED",
 }
+AUDIT_GROUPS = {
+    "EVENT": "HISTORICAL_AUDIT_EVENT_MISMATCH",
+    "REQUEST": "HISTORICAL_AUDIT_REQUEST_MISMATCH",
+    "RESPONSE": "HISTORICAL_AUDIT_RESPONSE_MISMATCH",
+}
 OUTCOMES = {
     key: key for key in (*READ_ERRORS.values(), "HISTORICAL_GITHUB_READ_FAILED",
-        "HISTORICAL_PROVENANCE", "HISTORICAL_AUDIT_RECORD_INVALID", "HISTORICAL_CHANGESET_INVALID")
+        "HISTORICAL_PROVENANCE", "HISTORICAL_AUDIT_RECORD_MALFORMED", "HISTORICAL_CHANGESET_INVALID",
+        *AUDIT_GROUPS.values())
 }
 OUTCOMES.update({
     "CLI_WORKFLOW_SCOPE": "HISTORICAL_WORKFLOW_SCOPE_INVALID",
     "FRESH_ACCOUNT": "HISTORICAL_ACCOUNT_INVALID",
-    "FRESH_AUDIT_SCOPE": "HISTORICAL_AUDIT_RECORD_INVALID",
     "FRESH_STACK_BOUND": "HISTORICAL_CHANGESET_INVALID",
     "FRESH_AWS_TIMESTAMP": "HISTORICAL_CHANGESET_INVALID",
     "FRESH_AUDIT_NOT_VISIBLE": "HISTORICAL_AUDIT_NOT_VISIBLE",
@@ -73,9 +78,13 @@ def diagnose(env, get=cli.github, read=cli.aws):
     try:
         binding.aws_binding(read_only, env["EXPECTED_ACCOUNT"], RUN, ATTEMPT,
                             (binding.aws_stamp(START), binding.aws_stamp(END)))
+    except guard.Hold as exc:
+        if last_read == ("cloudtrail", "lookup-events") and str(exc) in {"AUDIT_TIMESTAMP", "DUPLICATE_FIELD"}:
+            raise guard.Hold("HISTORICAL_AUDIT_RECORD_MALFORMED") from None
+        raise
     except (AttributeError, KeyError, TypeError, ValueError):
         if last_read == ("cloudtrail", "lookup-events"):
-            raise guard.Hold("HISTORICAL_AUDIT_RECORD_INVALID") from None
+            raise guard.Hold("HISTORICAL_AUDIT_RECORD_MALFORMED") from None
         if last_read == ("cloudformation", "describe-change-set"):
             raise guard.Hold("HISTORICAL_CHANGESET_INVALID") from None
         raise
@@ -85,6 +94,8 @@ def diagnose(env, get=cli.github, read=cli.aws):
 def main(diagnose_run=diagnose):
     try:
         result = diagnose_run(os.environ)
+    except binding.AuditScopeHold as exc:
+        result = AUDIT_GROUPS.get(exc.group, "HISTORICAL_AUDIT_UNCONFIRMED")
     except guard.Hold as exc:
         result = OUTCOMES.get(str(exc), "HISTORICAL_AUDIT_UNCONFIRMED")
     except (OSError, KeyError, TypeError, ValueError, subprocess.TimeoutExpired):
