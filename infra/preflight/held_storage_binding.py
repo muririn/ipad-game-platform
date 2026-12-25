@@ -43,6 +43,18 @@ def aws_stamp(value):
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
+class AuditScopeHold(guard.Hold):
+    """Retain the apply-facing failure code; expose only a fixed diagnostic group."""
+    def __init__(self, group):
+        super().__init__("FRESH_AUDIT_SCOPE")
+        self.group = group
+
+
+def require_audit_scope(condition, group):
+    if not condition:
+        raise AuditScopeHold(group)
+
+
 def aws_binding(read, account, run, attempt, window):
     """Use the returned ARN, not an ambiguous short name, to resolve the stack."""
     check = storage.require
@@ -67,17 +79,17 @@ def aws_binding(read, account, run, attempt, window):
         ids = [response[k] for k in ("id", "Id", "changeSetId", "ChangeSetId") if k in response]
         stacks = [response[k] for k in ("stackId", "StackId") if k in response]
         target = req.get("stackName")
-        check(e.get("eventSource") == "cloudformation.amazonaws.com" and e.get("eventName") == "CreateChangeSet"
+        require_audit_scope(e.get("eventSource") == "cloudformation.amazonaws.com" and e.get("eventName") == "CreateChangeSet"
               and e.get("recipientAccountId") == account and e.get("awsRegion") == storage.REGION
               and (e.get("userIdentity") or {}).get("arn") == actor and start <= stamp(e.get("eventTime")) <= end
-              and not e.get("errorCode") and not e.get("errorMessage")
-              and (target == storage.STACK or guard.stack_id(account, storage.STACK, target))
+              and not e.get("errorCode") and not e.get("errorMessage"), "EVENT")
+        require_audit_scope((target == storage.STACK or guard.stack_id(account, storage.STACK, target))
               and req.get("changeSetName") == name and req.get("changeSetType") == "CREATE"
               and req.get("onStackFailure") == "DO_NOTHING"
               and all(req.get(k) in (False, None) for k in ("includeNestedStacks", "importExistingResources"))
-              and not any(req.get(k) for k in ("roleArn", "roleARN", "resourcesToImport", "usePreviousTemplate"))
-              and ids and len(set(ids)) == 1 and len(set(stacks)) <= 1
-              and re.fullmatch(re.escape(prefix + name + "/") + ARN_ID, ids[0]), "FRESH_AUDIT_SCOPE")
+              and not any(req.get(k) for k in ("roleArn", "roleARN", "resourcesToImport", "usePreviousTemplate")), "REQUEST")
+        require_audit_scope(ids and len(set(ids)) == 1 and len(set(stacks)) <= 1
+              and re.fullmatch(re.escape(prefix + name + "/") + ARN_ID, ids[0]), "RESPONSE")
         found.append((ids[0], stacks[0] if stacks else None, target))
     check(bool(found), "FRESH_AUDIT_NOT_VISIBLE")
     check(len(found) == 1, "FRESH_AUDIT_DUPLICATE")
