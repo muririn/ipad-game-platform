@@ -35,3 +35,9 @@
 結果は実行許可でも既存候補の再利用許可でもない。
 
 `python3 -B infra/preflight/test_historical_held_storage_reconcile.py`
+
+### Historical reconciliation run
+
+After the separate read-only approval, dispatch **Reconcile historical held storage (read only)** once from the approved repository owner on main. It rebuilds the fixed historical source and checks the recorded template digest before assuming the existing role. A 15-minute session is limited to Tokyo CloudTrail lookup and CloudFormation reads on the held-storage stack; it has no create, execute, update, or delete permission. No candidate parameters are accepted.
+
+Check the Actions run for the emitted status only. A matching original, empty stack and complete inventory produce `HISTORICAL_ORIGINAL_AND_EMPTY_STACK_VERIFIED_NO_APPLY`. Access failure, partial lists, unexpected candidates or differences mean HOLD; do not delete or apply anything based on this workflow. This is not fresh apply evidence.
