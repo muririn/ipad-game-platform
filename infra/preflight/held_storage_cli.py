@@ -1,0 +1,138 @@
+"""CLI adapters for the held-storage preview and apply, not a scheduler."""
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+import urllib.request
+
+import account_preflight as guard
+import audit_held_storage as prior
+import held_storage_binding as binding
+import held_storage_once as once
+import stopped_storage_preview as storage
+
+READS = {
+    ("cloudformation", x) for x in ("describe-stack-events", "list-change-sets")
+} | {
+    ("cloudtrail", "lookup-events"), ("dynamodb", "describe-continuous-backups"),
+    ("s3api", "get-public-access-block"), ("s3api", "get-bucket-policy-status"),
+    ("cloudfront", "get-distribution"),
+}
+WRITE = ("cloudformation", "execute-change-set")
+CANONICAL = "muririn/ipad-game-platform"
+OWNER_ID = "51231871"
+REPOSITORY_ID = "1499292716"
+
+
+def aws(service, op, *, allow_write=False, **params):
+    key = (service, op)
+    if key in storage.OPERATIONS and key != ("cloudformation", "create-change-set"):
+        return storage.call(service, op, **params)
+    storage.require(key in READS or (allow_write and key == WRITE), "CLI_OPERATION_DENIED")
+    cmd = ["aws", "--region", storage.REGION, "--no-cli-pager", "--no-cli-auto-prompt",
+           "--output", "json", "--no-paginate", service, op, "--cli-input-json", json.dumps(params)]
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=45, check=False,
+                            env={**os.environ, "AWS_MAX_ATTEMPTS": "1"})
+    storage.require(result.returncode == 0 and not result.stderr.strip(), "CLI_RESPONSE_UNCONFIRMED")
+    storage.require(bool(result.stdout.strip()) or key == WRITE, "CLI_RESPONSE_UNCONFIRMED")
+    return json.loads(result.stdout, object_pairs_hook=guard._unique) if result.stdout.strip() else {}
+
+
+def github(url, token):
+    allowed = re.escape(binding.API) + r"/(?:git/ref/heads/main|actions/runs/[1-9][0-9]{0,19}/attempts/[1-9][0-9]{0,9})"
+    storage.require(re.fullmatch(allowed, url) and bool(token), "CLI_GITHUB_URL")
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            raise guard.Hold("CLI_GITHUB_REDIRECT")
+    auth = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json",
+        "Authorization": "Bearer " + token, "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "ipad-held-storage-bootstrap"})
+    with urllib.request.build_opener(NoRedirect).open(auth, timeout=20) as response:
+        data = response.read(262145)
+    storage.require(0 < len(data) <= 262144, "CLI_GITHUB_SIZE")
+    return json.loads(data, object_pairs_hook=guard._unique)
+
+
+def require_owner(env):
+    expected = {
+        "GITHUB_REPOSITORY": CANONICAL, "GITHUB_REPOSITORY_ID": REPOSITORY_ID,
+        "GITHUB_ACTOR_ID": OWNER_ID, "GITHUB_TRIGGERING_ACTOR": "muririn",
+        "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",
+    }
+    storage.require(all(env.get(k) == v for k, v in expected.items())
+                    and re.fullmatch(r"[0-9a-f]{40}", env.get("GITHUB_SHA", "")), "CLI_WORKFLOW_SCOPE")
+
+
+def prior_preview(read, get, account, stack, body):
+    """If present, prove the one previous authorized storage preview independently."""
+    rows = read("cloudformation", "list-change-sets", StackName=stack)
+    storage.require(not rows.get("NextToken"), "CLI_PREVIEW_INVENTORY")
+    legacy = [item for item in rows["Summaries"] if item.get("ChangeSetName") == storage.CHANGE]
+    if not legacy:
+        return ()
+    storage.require(len(legacy) == 1 and prior.github_matches(get(prior.URL)), "CLI_LEGACY_PROVENANCE")
+    historical, sid = prior.bound_ids(read("cloudtrail", "lookup-events",
+                      LookupAttributes=[{"AttributeKey": "EventName", "AttributeValue": "CreateChangeSet"}],
+                      StartTime=prior.START, EndTime=prior.END, MaxResults=25), account)
+    storage.require(legacy[0].get("ChangeSetId") == historical and sid in (None, stack), "CLI_LEGACY_TARGET")
+    report = read("cloudformation", "describe-change-set", StackName=stack, ChangeSetName=historical)
+    storage.verify_held(read, stack, historical, report, body)
+    return (historical,)
+
+
+def run(mode, directory, env, read=aws, fetch=github, clock=lambda: datetime.now(timezone.utc)):
+    require_owner(env)
+    account, pin = env["EXPECTED_ACCOUNT"], env["EXPECTED_TEMPLATE_SHA256"]
+    storage.require(directory.is_absolute(), "CLI_ARTIFACT_PATH")
+    raw = (directory / "storage.template.json").read_bytes()
+    manifest = (directory / "storage.manifest.json").read_bytes()
+    if mode == "preview":
+        return storage.preview(raw, manifest, pin, account,
+                               env["GITHUB_RUN_ID"] + "-" + env["GITHUB_RUN_ATTEMPT"], fresh=True)
+    storage.require(mode == "apply" and env.get("STORAGE_APPROVAL") == "create-held-storage-only"
+                    and env.get("GITHUB_RUN_ATTEMPT") == "1", "CLI_EXPLICIT_SCOPE")
+    run_id, attempt = env["STORAGE_PREVIEW_RUN"], env["STORAGE_PREVIEW_ATTEMPT"]
+    storage.require(re.fullmatch(r"[1-9][0-9]{0,19}", run_id) and re.fullmatch(r"[1-9][0-9]{0,9}", attempt),
+                    "CLI_PREVIEW_INPUT")
+    run_id, attempt = int(run_id), int(attempt)
+    sha = env["GITHUB_SHA"]
+
+    def get(url):
+        return fetch(url, env["STORAGE_GITHUB_TOKEN"])
+
+    def window():
+        return binding.run_binding(get, sha, run_id, attempt, clock())
+
+    bounds = window()
+    stack, change = binding.aws_binding(read, account, run_id, attempt, bounds)
+    body = storage.artifact(raw, manifest, pin, account)
+    old = prior_preview(read, get, account, stack, body)
+
+    def execute(service, op, **kw):
+        storage.require((service, op) == WRITE and window() == bounds, "CLI_MAIN_OR_PROOF_CHANGED")
+        return read(service, op, allow_write=True, **kw)
+
+    return once.apply_once(raw=raw, manifest=manifest, pin=pin, account=account, run_attempt=f"{run_id}-{attempt}",
+                           bind_fresh=lambda: (stack, change), read=read, execute=execute, proven_old=old,
+                           readback_delays=(10,) * 24, sleep=time.sleep)
+
+
+def main():
+    try:
+        mode, path = sys.argv[1:]
+        result = run(mode, Path(path), os.environ)
+    except guard.Hold as exc:
+        result = f"HOLD {exc}"
+    except once.UNCONFIRMED:
+        result = "HOLD_HELD_STORAGE_CLI_UNCONFIRMED"
+    print(result)
+    return 0 if result in {"HELD_STORAGE_PREVIEW_VERIFIED_FIVE_ADD_ZERO_DEPLOYED",
+                           "HELD_STORAGE_CREATED_FIVE_VERIFIED_INGRESS_OFF"} else 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

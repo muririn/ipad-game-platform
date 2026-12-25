@@ -105,6 +105,80 @@ class PreviewTests(unittest.TestCase):
                 with self.assertRaises(Hold):
                     p.preview(raw, manifest, pin, ACCOUNT, "42-1", lambda _, op, **kw: responses[op])
 
+    def test_fresh_only_creates_against_exact_empty_review(self):
+        body, raw, manifest, pin = fixture()
+        responses, operations = fake(body), []
+        name = f"{p.CHANGE}-42-2"
+        change = ROOT + f"changeSet/{name}/{GUID}"
+        responses["list-stacks"]["StackSummaries"] = [
+            dict(StackName=p.STACK, StackId=STACK, StackStatus="REVIEW_IN_PROGRESS")]
+        responses["create-change-set"] = dict(Id=change, StackId=STACK)
+        responses["describe-change-set"].update(ChangeSetName=name, ChangeSetId=change)
+
+        def aws(_, operation, **kw):
+            operations.append(operation)
+            if operation == "create-change-set":
+                self.assertEqual(operations[-3:], ["describe-stacks", "list-stack-resources", "create-change-set"])
+                self.assertEqual(kw["StackName"], STACK)
+                self.assertEqual(kw["ChangeSetType"], "CREATE")
+                self.assertEqual(kw["ClientToken"], "held-storage-42-2")
+                self.assertEqual(kw["ChangeSetName"], name)
+                self.assertNotIn("RoleARN", kw)
+            return responses[operation]
+        self.assertEqual(p.preview(raw, manifest, pin, ACCOUNT, "42-2", aws, fresh=True),
+                         "HELD_STORAGE_PREVIEW_VERIFIED_FIVE_ADD_ZERO_DEPLOYED")
+        self.assertEqual(operations.count("create-change-set"), 1)
+        self.assertFalse(any(op.startswith(("delete-", "execute-", "update-")) for op in operations))
+
+    def test_fresh_rejects_nonempty_uncertain_or_changed_stack_before_create(self):
+        body, raw, manifest, pin = fixture()
+        review = dict(StackName=p.STACK, StackId=STACK, StackStatus="REVIEW_IN_PROGRESS")
+        for mutation in ("foreign-id", "other-stack", "two-stacks", "list-token", "existing",
+                         "describe-token", "assumed-role", "resources-token", "changed-on-second-read"):
+            with self.subTest(mutation=mutation):
+                responses, operations = fake(body), []
+                responses["list-stacks"]["StackSummaries"] = [review.copy()]
+                listed = responses["list-stacks"]["StackSummaries"]
+                if mutation == "foreign-id":
+                    listed[0]["StackId"] = STACK.replace(ACCOUNT, "000000000000")
+                elif mutation == "other-stack":
+                    listed[0]["StackName"] = "ipad-game-app-runtime"
+                elif mutation == "two-stacks":
+                    listed.append(review.copy())
+                elif mutation == "list-token":
+                    responses["list-stacks"]["NextToken"] = "next"
+                elif mutation == "existing":
+                    responses["list-stack-resources"]["StackResourceSummaries"] = [{}]
+                elif mutation == "describe-token":
+                    responses["describe-stacks"]["NextToken"] = "next"
+                elif mutation == "assumed-role":
+                    responses["describe-stacks"]["Stacks"][0]["RoleARN"] = "unexpected"
+                elif mutation == "resources-token":
+                    responses["list-stack-resources"]["NextToken"] = "next"
+
+                def aws(_, operation, **kw):
+                    operations.append(operation)
+                    if mutation == "changed-on-second-read" and operation == "describe-stacks" and operations.count(operation) == 2:
+                        responses[operation]["Stacks"][0]["StackStatus"] = "CREATE_IN_PROGRESS"
+                    return responses[operation]
+                with self.assertRaises(Hold):
+                    p.preview(raw, manifest, pin, ACCOUNT, "42-2", aws, fresh=True)
+                self.assertNotIn("create-change-set", operations)
+
+    def test_legacy_preview_still_rejects_placeholder_and_fresh_rejects_old_arn(self):
+        body, raw, manifest, pin = fixture()
+        for fresh in (False, True):
+            with self.subTest(fresh=fresh):
+                responses, operations = fake(body), []
+                responses["list-stacks"]["StackSummaries"] = [
+                    dict(StackName=p.STACK, StackId=STACK, StackStatus="REVIEW_IN_PROGRESS")]
+                def aws(_, operation, **kw):
+                    operations.append(operation)
+                    return responses[operation]
+                with self.assertRaisesRegex(Hold, "PREVIEW_IDENTITY" if fresh else "STACK_EXISTS_OR_IN_PROGRESS"):
+                    p.preview(raw, manifest, pin, ACCOUNT, "42-2", aws, fresh=fresh)
+                self.assertEqual(operations.count("create-change-set"), int(fresh))
+
     def test_cli_refuses_write_operations_outside_preview(self):
         with patch.object(p.subprocess, "run") as invoke, self.assertRaises(Hold):
             p.call("cloudformation", "execute-change-set")
