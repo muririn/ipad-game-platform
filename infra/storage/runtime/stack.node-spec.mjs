@@ -149,6 +149,20 @@ test('protected Tokyo plan pins its real-shape inputs but never authorizes deplo
   equal(res.some(r=>r.Type==='AWS::IAM::ManagedPolicy'),false);
   ok(!JSON.stringify(plan).includes('SCORE_OWNER_SECRET'));
   equal(fn.ReservedConcurrentExecutions,0);
+  const pools = Object.entries(plan.Resources).filter(([,r])=>r.Type==='AWS::Cognito::UserPool');
+  const clients = Object.entries(plan.Resources).filter(([,r])=>r.Type==='AWS::Cognito::UserPoolClient');
+  equal(pools.length,1);
+  equal(clients.length,1);
+  const [[poolId,pool]] = pools;
+  const [[clientId,client]] = clients;
+  equal(pool.Properties.AdminCreateUserConfig.AllowAdminCreateUserOnly,true);
+  deepEqual(client.Properties.UserPoolId,{Ref:poolId});
+  deepEqual(fn.Environment.Variables.COGNITO_CLIENT_ID,{Ref:clientId});
+  const issuer = {'Fn::Join':['',['https://cognito-idp.ap-northeast-1.amazonaws.com/',{Ref:poolId}]]};
+  deepEqual(fn.Environment.Variables.COGNITO_ISSUER,issuer);
+  const issuerOutputs = Object.entries(plan.Outputs).filter(([id])=>/UserPoolIssuer(?:[A-F0-9]{8})?$/.test(id));
+  equal(issuerOutputs.length,1);
+  deepEqual(issuerOutputs[0][1].Value,issuer);
   equal(plan.Outputs?.ApiOrigin,undefined);
   ok(res.every(r=>!r.Type.startsWith('AWS::ApiGatewayV2::') && r.Type!=='AWS::Lambda::Permission'));
 
