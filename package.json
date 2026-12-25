@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "vitest run && npm run test:incident-runtime && npm run test:cassette-collection && npm run test:source-handoff && node --test prototypes/story-rpg/station3d/station-door.node-spec.mjs",
+    "test": "vitest run && npm run test:incident-runtime && npm run test:cassette-collection && npm run test:source-handoff && node --test prototypes/story-rpg/station3d/station-door.node-spec.mjs prototypes/story-rpg/station3d/station-progress-save.node-spec.mjs",
     "test:cassette-collection": "node --test prototypes/cassette-collection/catalog.node-spec.mjs",
     "test:source-handoff": "node --test quality/source-handoff/validate.node-spec.mjs",
     "test:incident-runtime": "node --test quality/incident-domain/cloudwatch-entrypoint.node-spec.mjs",
