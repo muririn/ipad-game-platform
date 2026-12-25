@@ -1,6 +1,8 @@
 import copy
 import json
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 
 from account_preflight import Hold
@@ -34,6 +36,49 @@ class HistoricalAudit(unittest.TestCase):
             with self.subTest(key=key), self.assertRaisesRegex(Hold, "^HISTORICAL_PROVENANCE$"):
                 audit.diagnose(env, lambda *_: doc | {key: value}, read)
         self.assertEqual(calls, [])
+
+    def test_public_result_distinguishes_each_failed_stage_and_never_emits_raw_details(self):
+        private = "secret-like payload that must not be printed"
+        for stage, marker, aws_calls in (
+            ("owner", "HISTORICAL_WORKFLOW_SCOPE_INVALID", 0),
+            ("github", "HISTORICAL_GITHUB_READ_FAILED", 0),
+            ("provenance", "HISTORICAL_PROVENANCE", 0),
+            ("lookup", "HISTORICAL_CLOUDTRAIL_READ_FAILED", 1),
+            ("record", "HISTORICAL_AUDIT_RECORD_INVALID", 1),
+            ("describe", "HISTORICAL_CLOUDFORMATION_READ_FAILED", 2),
+            ("changeset", "HISTORICAL_CHANGESET_INVALID", 2),
+            ("timestamp", "HISTORICAL_CHANGESET_INVALID", 2),
+        ):
+            with self.subTest(stage=stage):
+                doc, env, read, _ = self.fixture(1, None)
+                calls = []
+
+                def get(*_):
+                    if stage == "github":
+                        raise Hold(private)
+                    return doc | {"actor": private} if stage == "provenance" else doc
+
+                def adapted(service, op, **kw):
+                    calls.append((service, op))
+                    if stage == "lookup" and service == "cloudtrail":
+                        raise OSError(private)
+                    if stage == "describe" and service == "cloudformation":
+                        raise Hold(private)
+                    if stage == "record" and service == "cloudtrail":
+                        return {"Events": [{"CloudTrailEvent": private}]}
+                    if stage == "changeset" and service == "cloudformation":
+                        return read(service, op, **kw) | {"ChangeSetName": private}
+                    if stage == "timestamp" and service == "cloudformation":
+                        return read(service, op, **kw) | {"CreationTime": private}
+                    return read(service, op, **kw)
+
+                if stage == "owner":
+                    env.pop("GITHUB_ACTOR_ID")
+                out = StringIO()
+                with redirect_stdout(out):
+                    self.assertEqual(audit.main(lambda _: audit.diagnose(env, get, adapted)), 2)
+                self.assertEqual(out.getvalue(), marker + "\n")
+                self.assertEqual(len(calls), aws_calls)
 
     def test_workflow_has_only_the_expected_aws_read_grants(self):
         workflow = Path(__file__).resolve().parents[2] / (

@@ -15,23 +15,43 @@ START = "2026-12-25T08:42:31Z"
 END = "2026-12-25T08:43:20Z"
 URL = f"{binding.API}/actions/runs/{RUN}/attempts/{ATTEMPT}"
 OPS = {("cloudtrail", "lookup-events"), ("cloudformation", "describe-change-set")}
+ADAPTER_ERRORS = (guard.Hold, OSError, KeyError, TypeError, ValueError, subprocess.TimeoutExpired)
+READ_ERRORS = {
+    ("cloudtrail", "lookup-events"): "HISTORICAL_CLOUDTRAIL_READ_FAILED",
+    ("cloudformation", "describe-change-set"): "HISTORICAL_CLOUDFORMATION_READ_FAILED",
+}
 OUTCOMES = {
+    key: key for key in (*READ_ERRORS.values(), "HISTORICAL_GITHUB_READ_FAILED",
+        "HISTORICAL_PROVENANCE", "HISTORICAL_AUDIT_RECORD_INVALID", "HISTORICAL_CHANGESET_INVALID")
+}
+OUTCOMES.update({
+    "CLI_WORKFLOW_SCOPE": "HISTORICAL_WORKFLOW_SCOPE_INVALID",
+    "FRESH_ACCOUNT": "HISTORICAL_ACCOUNT_INVALID",
+    "FRESH_AUDIT_SCOPE": "HISTORICAL_AUDIT_RECORD_INVALID",
+    "FRESH_STACK_BOUND": "HISTORICAL_CHANGESET_INVALID",
+    "FRESH_AWS_TIMESTAMP": "HISTORICAL_CHANGESET_INVALID",
     "FRESH_AUDIT_NOT_VISIBLE": "HISTORICAL_AUDIT_NOT_VISIBLE",
     "FRESH_AUDIT_DUPLICATE": "HISTORICAL_AUDIT_DUPLICATE",
     "FRESH_AUDIT_INCOMPLETE": "HISTORICAL_AUDIT_INCOMPLETE",
-}
+})
 BOUND = "HISTORICAL_AUDIT_ONE_VERIFIED"
 
 
 def diagnose(env, get=cli.github, read=cli.aws):
     cli.require_owner(env)
-    doc = get(URL, env["AUDIT_GITHUB_TOKEN"])
+    try:
+        doc = get(URL, env["AUDIT_GITHUB_TOKEN"])
+    except ADAPTER_ERRORS:
+        raise guard.Hold("HISTORICAL_GITHUB_READ_FAILED") from None
     expected = {
         "id": RUN, "run_attempt": ATTEMPT, "head_branch": "main", "head_sha": HEAD,
         "event": "workflow_dispatch", "status": "completed", "conclusion": "success",
         "run_started_at": START, "updated_at": END,
     }
-    storage.require(all(doc.get(key) == value for key, value in expected.items())
+    storage.require(isinstance(doc, dict)
+                    and all(isinstance(doc.get(key), dict) for key in
+                            ("repository", "head_repository", "actor", "triggering_actor"))
+                    and all(doc.get(key) == value for key, value in expected.items())
                     and doc.get("path") in (binding.PREVIEW, binding.PREVIEW + "@refs/heads/main")
                     and all((doc.get(key) or {}).get("id") == binding.REPO_ID
                             for key in ("repository", "head_repository"))
@@ -39,18 +59,32 @@ def diagnose(env, get=cli.github, read=cli.aws):
                             and (doc.get(key) or {}).get("login") == "muririn"
                             for key in ("actor", "triggering_actor")), "HISTORICAL_PROVENANCE")
 
-    def read_only(service, op, **params):
-        storage.require((service, op) in OPS, "HISTORICAL_READ_ONLY")
-        return read(service, op, **params)
+    last_read = None
 
-    binding.aws_binding(read_only, env["EXPECTED_ACCOUNT"], RUN, ATTEMPT,
-                        (binding.aws_stamp(START), binding.aws_stamp(END)))
+    def read_only(service, op, **params):
+        nonlocal last_read
+        storage.require((service, op) in OPS, "HISTORICAL_READ_ONLY")
+        last_read = (service, op)
+        try:
+            return read(service, op, **params)
+        except ADAPTER_ERRORS:
+            raise guard.Hold(READ_ERRORS[last_read]) from None
+
+    try:
+        binding.aws_binding(read_only, env["EXPECTED_ACCOUNT"], RUN, ATTEMPT,
+                            (binding.aws_stamp(START), binding.aws_stamp(END)))
+    except (AttributeError, KeyError, TypeError, ValueError):
+        if last_read == ("cloudtrail", "lookup-events"):
+            raise guard.Hold("HISTORICAL_AUDIT_RECORD_INVALID") from None
+        if last_read == ("cloudformation", "describe-change-set"):
+            raise guard.Hold("HISTORICAL_CHANGESET_INVALID") from None
+        raise
     return BOUND
 
 
-def main():
+def main(diagnose_run=diagnose):
     try:
-        result = diagnose(os.environ)
+        result = diagnose_run(os.environ)
     except guard.Hold as exc:
         result = OUTCOMES.get(str(exc), "HISTORICAL_AUDIT_UNCONFIRMED")
     except (OSError, KeyError, TypeError, ValueError, subprocess.TimeoutExpired):
