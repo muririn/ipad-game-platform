@@ -176,7 +176,7 @@ def preview(raw, manifest, pin, account, run, aws=call, sleep=time.sleep, *, fre
     return verify_held(aws, sid, cid, report, body, name=name)
 
 
-def verify_held(aws, sid, cid, report, body, *, name=CHANGE):
+def verify_held_report(sid, cid, report, *, name=CHANGE):
     require(report["Status"] == "CREATE_COMPLETE" and report["ExecutionStatus"] == "AVAILABLE"
             and report["ChangeSetId"] == cid and report["ChangeSetName"] == name
             and report["StackId"] == sid and report["StackName"] == STACK
@@ -194,6 +194,10 @@ def verify_held(aws, sid, cid, report, body, *, name=CHANGE):
                 "NON_ADD_CHANGE")
         seen[logical] = row["ResourceType"]
     require(seen == RESOURCES, "CHANGE_SET_RESOURCES")
+
+
+def verify_held(aws, sid, cid, report, body, *, name=CHANGE):
+    verify_held_report(sid, cid, report, name=name)
     actual = aws("cloudformation", "get-template", StackName=sid, ChangeSetName=cid, TemplateStage="Original")
     original = actual["TemplateBody"]
     if isinstance(original, str):

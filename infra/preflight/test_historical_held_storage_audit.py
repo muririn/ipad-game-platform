@@ -9,7 +9,7 @@ from account_preflight import Hold
 import historical_held_storage_audit as audit
 from test_held_storage_binding import event_fixture, gh_fixture
 from test_stopped_storage_preview import ACCOUNT, ROOT, STACK, GUID
-from stopped_storage_preview import CHANGE, STACK as NAME
+from stopped_storage_preview import CHANGE, RESOURCES, STACK as NAME
 
 
 class HistoricalAudit(unittest.TestCase):
@@ -56,7 +56,9 @@ class HistoricalAudit(unittest.TestCase):
             ("duplicate_field", "HISTORICAL_AUDIT_RECORD_MALFORMED", 1),
             ("event_time", "HISTORICAL_AUDIT_RECORD_MALFORMED", 1),
             ("event_scope", "HISTORICAL_AUDIT_EVENT_MISMATCH", 1),
-            *((suffix, f"HISTORICAL_AUDIT_REQUEST_{suffix}_MISMATCH", 1) for suffix in request_fields),
+            *((suffix, ("HISTORICAL_AUDIT_TYPE_INVALID" if suffix == "TYPE"
+                        else f"HISTORICAL_AUDIT_REQUEST_{suffix}_MISMATCH"), 1)
+              for suffix in request_fields),
             ("response_scope", "HISTORICAL_AUDIT_RESPONSE_MISMATCH", 1),
             ("describe", "HISTORICAL_CLOUDFORMATION_READ_FAILED", 2),
             ("changeset", "HISTORICAL_CHANGESET_INVALID", 2),
@@ -116,6 +118,47 @@ class HistoricalAudit(unittest.TestCase):
                         audit.binding.aws_binding(adapted, ACCOUNT, audit.RUN, audit.ATTEMPT,
                                                  tuple(map(audit.binding.aws_stamp, (audit.START, audit.END))))
 
+    def test_incomplete_and_contradictory_types_do_not_promote_to_apply_evidence(self):
+        for overrides, expected, reads in (
+            ({}, "TYPE_MISSING_HELD_REPORT_ONLY", 2),
+            ({"ChangeSetType": "CREATE"}, "TYPE_ALTERNATE_HELD_REPORT_ONLY", 2),
+            ({"changeSetType": "UPDATE"}, "AUDIT_TYPE_NON_CREATE", 1),
+            ({"changeSetType": "IMPORT"}, "AUDIT_TYPE_NON_CREATE", 1),
+            ({"changeSetType": "CREATE", "ChangeSetType": "UPDATE"}, "AUDIT_TYPE_CONFLICT", 1),
+            ({"changeSetType": None}, "AUDIT_TYPE_INVALID", 1),
+        ):
+            with self.subTest(expected=expected):
+                doc, env, read, calls = self.fixture(1, None)
+
+                def adapted(service, op, **kw):
+                    result = read(service, op, **kw)
+                    if service == "cloudtrail":
+                        event = json.loads(result["Events"][0]["CloudTrailEvent"])
+                        event["requestParameters"].pop("changeSetType")
+                        event["requestParameters"].update(overrides)
+                        result["Events"][0]["CloudTrailEvent"] = json.dumps(event)
+                    return result
+
+                out = StringIO()
+                with redirect_stdout(out):
+                    self.assertEqual(audit.main(lambda _: audit.diagnose(env, lambda *_: doc, adapted)), 2)
+                self.assertEqual(out.getvalue(), "HISTORICAL_" + expected + "\n")
+                self.assertEqual(len(calls), reads)
+
+    def test_reports_only_an_exact_held_add_diff(self):
+        for replacement in (
+            {"NextToken": "next"}, {"ExecutionStatus": "EXECUTE_COMPLETE"},
+            {"Changes": []}, {"OnStackFailure": "ROLLBACK"}, {"DeploymentMode": "REVERT_DRIFT"},
+        ):
+            with self.subTest(replacement=replacement):
+                doc, env, read, calls = self.fixture(1, None)
+                def adapted(service, op, **kw):
+                    result = read(service, op, **kw)
+                    return result | replacement if service == "cloudformation" else result
+                with self.assertRaisesRegex(Hold, "^HISTORICAL_HELD_REPORT_UNCONFIRMED$"):
+                    audit.diagnose(env, lambda *_: doc, adapted)
+                self.assertEqual(len(calls), 2)
+
     def test_workflow_has_only_the_expected_aws_read_grants(self):
         workflow = Path(__file__).resolve().parents[2] / (
             ".github/workflows/aws-held-storage-first-audit-diagnostic.yml")
@@ -149,7 +192,11 @@ class HistoricalAudit(unittest.TestCase):
                 return {"Events": [{"CloudTrailEvent": json.dumps(event)}] * count, "NextToken": page}
             self.assertEqual((service, op, params), ("cloudformation", "describe-change-set", {"ChangeSetName": cid}))
             return {"StackId": STACK, "StackName": NAME, "ChangeSetId": cid, "ChangeSetName": change,
-                    "CreationTime": audit.START}
+                    "CreationTime": audit.START, "Status": "CREATE_COMPLETE", "ExecutionStatus": "AVAILABLE",
+                    "OnStackFailure": "DO_NOTHING", "Changes": [
+                        {"Type": "Resource", "ResourceChange": {"Action": "Add",
+                         "LogicalResourceId": logical, "ResourceType": kind}}
+                        for logical, kind in RESOURCES.items()]}
 
         return doc, env, read, calls
 

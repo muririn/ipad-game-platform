@@ -56,7 +56,32 @@ def require_audit_scope(condition, group):
 
 
 def aws_binding(read, account, run, attempt, window):
-    """Use the returned ARN, not an ambiguous short name, to resolve the stack."""
+    """Strict apply binding; a missing audit type is never accepted."""
+    stack, change, _, _ = _aws_binding(read, account, run, attempt, window, historical=False)
+    return stack, change
+
+
+def historical_observation(read, account, run, attempt, window):
+    """Observe an explicitly bound candidate only; never produce apply proof."""
+    _, _, classification, report = _aws_binding(read, account, run, attempt, window, historical=True)
+    return classification, report
+
+
+def _audit_type(req):
+    lower, upper = "changeSetType", "ChangeSetType"
+    values = [req[name] for name in (lower, upper) if name in req]
+    if not values:
+        return "TYPE_MISSING"
+    if any(type(value) is not str or value not in {"CREATE", "UPDATE", "IMPORT"} for value in values):
+        return "TYPE_INVALID"
+    if len(set(values)) != 1:
+        return "TYPE_CONFLICT"
+    if values[0] != "CREATE":
+        return "TYPE_NON_CREATE"
+    return "EXPLICIT_CREATE" if lower in req else "TYPE_ALTERNATE"
+
+
+def _aws_binding(read, account, run, attempt, window, *, historical):
     check = storage.require
     check(re.fullmatch(r"[0-9]{12}", account), "FRESH_ACCOUNT")
     start, end = window
@@ -86,7 +111,12 @@ def aws_binding(read, account, run, attempt, window):
         require_audit_scope(target == storage.STACK or guard.stack_id(account, storage.STACK, target),
                             "REQUEST_STACK")
         require_audit_scope(req.get("changeSetName") == name, "REQUEST_NAME")
-        require_audit_scope(req.get("changeSetType") == "CREATE", "REQUEST_TYPE")
+        classification = _audit_type(req) if historical else "EXPLICIT_CREATE"
+        if historical:
+            require_audit_scope(classification in ("EXPLICIT_CREATE", "TYPE_MISSING", "TYPE_ALTERNATE"),
+                                classification)
+        else:
+            require_audit_scope(req.get("changeSetType") == "CREATE", "REQUEST_TYPE")
         require_audit_scope(req.get("onStackFailure") == "DO_NOTHING", "REQUEST_FAILURE_MODE")
         require_audit_scope(all(req.get(k) in (False, None)
                                 for k in ("includeNestedStacks", "importExistingResources")), "REQUEST_FLAGS")
@@ -95,17 +125,17 @@ def aws_binding(read, account, run, attempt, window):
                             "REQUEST_EXTRA_OPTIONS")
         require_audit_scope(ids and len(set(ids)) == 1 and len(set(stacks)) <= 1
               and re.fullmatch(re.escape(prefix + name + "/") + ARN_ID, ids[0]), "RESPONSE")
-        found.append((ids[0], stacks[0] if stacks else None, target))
+        found.append((ids[0], stacks[0] if stacks else None, target, classification))
     check(bool(found), "FRESH_AUDIT_NOT_VISIBLE")
     check(len(found) == 1, "FRESH_AUDIT_DUPLICATE")
-    cid, sid, target = found[0]
+    cid, sid, target, classification = found[0]
     report = read("cloudformation", "describe-change-set", ChangeSetName=cid)
     live = report.get("StackId")
     check(guard.stack_id(account, storage.STACK, live) and sid in (None, live)
           and target in (storage.STACK, live) and report.get("ChangeSetId") == cid
           and report.get("ChangeSetName") == name and report.get("StackName") == storage.STACK
           and start <= aws_stamp(report.get("CreationTime")) <= end, "FRESH_STACK_BOUND")
-    return live, cid
+    return live, cid, classification, report
 
 
 def verify_inventory(read, stack, current, proven_old=()):
