@@ -24,7 +24,9 @@ AUDIT_GROUPS = {
     "EVENT": "HISTORICAL_AUDIT_EVENT_MISMATCH",
     "REQUEST_STACK": "HISTORICAL_AUDIT_REQUEST_STACK_MISMATCH",
     "REQUEST_NAME": "HISTORICAL_AUDIT_REQUEST_NAME_MISMATCH",
-    "REQUEST_TYPE": "HISTORICAL_AUDIT_REQUEST_TYPE_MISMATCH",
+    "TYPE_INVALID": "HISTORICAL_AUDIT_TYPE_INVALID",
+    "TYPE_CONFLICT": "HISTORICAL_AUDIT_TYPE_CONFLICT",
+    "TYPE_NON_CREATE": "HISTORICAL_AUDIT_TYPE_NON_CREATE",
     "REQUEST_FAILURE_MODE": "HISTORICAL_AUDIT_REQUEST_FAILURE_MODE_MISMATCH",
     "REQUEST_FLAGS": "HISTORICAL_AUDIT_REQUEST_FLAGS_MISMATCH",
     "REQUEST_EXTRA_OPTIONS": "HISTORICAL_AUDIT_REQUEST_EXTRA_OPTIONS_MISMATCH",
@@ -37,6 +39,7 @@ OUTCOMES = {
 }
 OUTCOMES.update({
     "CLI_WORKFLOW_SCOPE": "HISTORICAL_WORKFLOW_SCOPE_INVALID",
+    "HISTORICAL_HELD_REPORT_UNCONFIRMED": "HISTORICAL_HELD_REPORT_UNCONFIRMED",
     "FRESH_ACCOUNT": "HISTORICAL_ACCOUNT_INVALID",
     "FRESH_STACK_BOUND": "HISTORICAL_CHANGESET_INVALID",
     "FRESH_AWS_TIMESTAMP": "HISTORICAL_CHANGESET_INVALID",
@@ -81,8 +84,16 @@ def diagnose(env, get=cli.github, read=cli.aws):
             raise guard.Hold(READ_ERRORS[last_read]) from None
 
     try:
-        binding.aws_binding(read_only, env["EXPECTED_ACCOUNT"], RUN, ATTEMPT,
-                            (binding.aws_stamp(START), binding.aws_stamp(END)))
+        classification, report = binding.historical_observation(
+            read_only, env["EXPECTED_ACCOUNT"], RUN, ATTEMPT,
+            (binding.aws_stamp(START), binding.aws_stamp(END)))
+        try:
+            storage.verify_held_report(report["StackId"], report["ChangeSetId"], report,
+                                       name=f"{storage.CHANGE}-{RUN}-{ATTEMPT}")
+            storage.require(report.get("OnStackFailure") == "DO_NOTHING"
+                            and report.get("DeploymentMode") in (None, ""), "FAILURE_MODE")
+        except (guard.Hold, AttributeError, TypeError, ValueError, KeyError):
+            raise guard.Hold("HISTORICAL_HELD_REPORT_UNCONFIRMED") from None
     except guard.Hold as exc:
         if last_read == ("cloudtrail", "lookup-events") and str(exc) in {"AUDIT_TIMESTAMP", "DUPLICATE_FIELD"}:
             raise guard.Hold("HISTORICAL_AUDIT_RECORD_MALFORMED") from None
@@ -93,6 +104,8 @@ def diagnose(env, get=cli.github, read=cli.aws):
         if last_read == ("cloudformation", "describe-change-set"):
             raise guard.Hold("HISTORICAL_CHANGESET_INVALID") from None
         raise
+    if classification != "EXPLICIT_CREATE":
+        return "HISTORICAL_" + classification + "_HELD_REPORT_ONLY"
     return BOUND
 
 
