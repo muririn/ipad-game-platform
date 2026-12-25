@@ -84,11 +84,19 @@ class HistoricalReconcile(unittest.TestCase):
                 rows["Summaries"].append(copy.copy(first))
             elif mode == "other":
                 rows["Summaries"].append(first | {"ChangeSetId": ROOT + "changeSet/unknown/" + GUID})
+            elif mode == "missing":
+                rows["Summaries"] = []
+            elif mode == "invalid":
+                rows["Summaries"] = [{}]
             else:
                 first["ExecutionStatus"] = "EXECUTE_IN_PROGRESS"
 
-        for mode in ("page", "duplicate", "other", "executing"):
-            with self.subTest(mode=mode), self.assertRaisesRegex(Hold, "APPLY_OTHER_PREVIEWS"):
+        for mode, reason in (
+            ("page", "INVENTORY_PAGE_INCOMPLETE"), ("duplicate", "INVENTORY_DUPLICATE"),
+            ("other", "INVENTORY_ADDITIONAL_CANDIDATE"), ("missing", "INVENTORY_TARGET_MISSING"),
+            ("invalid", "INVENTORY_RESPONSE_INVALID"), ("executing", "INVENTORY_STATE_MISMATCH"),
+        ):
+            with self.subTest(mode=mode), self.assertRaisesRegex(Hold, f"^{reason}$"):
                 self.check(lambda _, rs: change_inventory(rs["list-change-sets"], mode))
             self.assertEqual(self.calls[-1], "list-change-sets")
 

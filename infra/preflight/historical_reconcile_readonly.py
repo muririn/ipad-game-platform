@@ -20,7 +20,7 @@ READ_FAILURES = {
     ("cloudformation", "list-stack-resources"): "RESOURCES",
     ("cloudformation", "list-change-sets"): "INVENTORY",
 }
-SAFE_REASONS = {"ORIGINAL_TEMPLATE_MISMATCH", "APPLY_OTHER_PREVIEWS"}
+SAFE_REASONS = {"ORIGINAL_TEMPLATE_MISMATCH", "APPLY_OTHER_PREVIEWS"} | contract.INVENTORY_HOLDS
 
 
 def inspect(directory, env, read=cli.aws, get=cli.github, reconcile=contract.reconcile):
