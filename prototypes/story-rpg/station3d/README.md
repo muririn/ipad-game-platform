@@ -63,3 +63,16 @@ No automatic publication. Physical handheld verification and production access a
 `assets/` に生成済み肩上WebP（通常、喜び、困り）のみを置く。ビルダーが画像ごとのSHA-256を固定し、欠落・差し替えで成果物作成を停止する。素材の埋め込みは組み立て時のみ。現行の組み立て済みHTML、ユーザーのセーブ情報、元の画像シートはコミットしない。表情は台詞に対応し、Playwrightのタッチ試験と物理iPad受入は別として記録する。
 
 At rest within conversation range, a side-on framing keeps both characters visible. Walking resumes the default camera without changing positions, collision, dialogue or saves. The cut still needs human handheld comfort testing.
+
+### Station progress record validation (#614)
+
+Run `node --test prototypes/story-rpg/station3d/station-progress-save.node-spec.mjs`
+from the repository root. The pure validator accepts a Station v1 record with an
+ordered prefix of confirmed events: first Yui conversation, bench inspection,
+then report back to Yui. Repeat events do not advance the ordinal; unknown,
+skipped, or out-of-order first occurrences discard the record. Missing progress
+returns no restoration, not an inferred result from the optional ticket.
+
+No storage is accessed. The validator is not wired into the Station or composer,
+does not establish the source or owner of a record, and does not enable save
+restoration. The authorized reader and actual resume behavior are separate work.
