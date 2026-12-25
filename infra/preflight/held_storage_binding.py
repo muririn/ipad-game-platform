@@ -83,11 +83,16 @@ def aws_binding(read, account, run, attempt, window):
               and e.get("recipientAccountId") == account and e.get("awsRegion") == storage.REGION
               and (e.get("userIdentity") or {}).get("arn") == actor and start <= stamp(e.get("eventTime")) <= end
               and not e.get("errorCode") and not e.get("errorMessage"), "EVENT")
-        require_audit_scope((target == storage.STACK or guard.stack_id(account, storage.STACK, target))
-              and req.get("changeSetName") == name and req.get("changeSetType") == "CREATE"
-              and req.get("onStackFailure") == "DO_NOTHING"
-              and all(req.get(k) in (False, None) for k in ("includeNestedStacks", "importExistingResources"))
-              and not any(req.get(k) for k in ("roleArn", "roleARN", "resourcesToImport", "usePreviousTemplate")), "REQUEST")
+        require_audit_scope(target == storage.STACK or guard.stack_id(account, storage.STACK, target),
+                            "REQUEST_STACK")
+        require_audit_scope(req.get("changeSetName") == name, "REQUEST_NAME")
+        require_audit_scope(req.get("changeSetType") == "CREATE", "REQUEST_TYPE")
+        require_audit_scope(req.get("onStackFailure") == "DO_NOTHING", "REQUEST_FAILURE_MODE")
+        require_audit_scope(all(req.get(k) in (False, None)
+                                for k in ("includeNestedStacks", "importExistingResources")), "REQUEST_FLAGS")
+        require_audit_scope(not any(req.get(k)
+                                    for k in ("roleArn", "roleARN", "resourcesToImport", "usePreviousTemplate")),
+                            "REQUEST_EXTRA_OPTIONS")
         require_audit_scope(ids and len(set(ids)) == 1 and len(set(stacks)) <= 1
               and re.fullmatch(re.escape(prefix + name + "/") + ARN_ID, ids[0]), "RESPONSE")
         found.append((ids[0], stacks[0] if stacks else None, target))
