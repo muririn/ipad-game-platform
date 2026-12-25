@@ -79,7 +79,8 @@ def aws_binding(read, account, run, attempt, window):
               and ids and len(set(ids)) == 1 and len(set(stacks)) <= 1
               and re.fullmatch(re.escape(prefix + name + "/") + ARN_ID, ids[0]), "FRESH_AUDIT_SCOPE")
         found.append((ids[0], stacks[0] if stacks else None, target))
-    check(len(found) == 1, "FRESH_AUDIT_NOT_UNIQUE")
+    check(bool(found), "FRESH_AUDIT_NOT_VISIBLE")
+    check(len(found) == 1, "FRESH_AUDIT_DUPLICATE")
     cid, sid, target = found[0]
     report = read("cloudformation", "describe-change-set", ChangeSetName=cid)
     live = report.get("StackId")
