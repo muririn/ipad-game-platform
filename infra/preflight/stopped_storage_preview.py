@@ -104,7 +104,43 @@ def artifact(raw, manifest, pin, account):
     return body
 
 
-def preview(raw, manifest, pin, account, run, aws=call, sleep=time.sleep):
+def fresh_preview_target(aws, account, rows):
+    """Identify either an unused stack name or the one exact empty CREATE review."""
+    require(not rows.get("NextToken") and isinstance(rows["StackSummaries"], list), "STACK_LIST_INCOMPLETE")
+    related = [r for r in rows["StackSummaries"]
+               if r["StackName"] in STACK_NAMES and r["StackStatus"] != "DELETE_COMPLETE"]
+    if not related:
+        return STACK
+    require(len(related) == 1 and related[0]["StackName"] == STACK
+            and related[0]["StackStatus"] == "REVIEW_IN_PROGRESS", "STACK_EXISTS_OR_IN_PROGRESS")
+    sid = related[0]["StackId"]
+    require(guard.stack_id(account, STACK, sid), "PREVIEW_IDENTITY")
+    require_empty_review(aws, sid)
+    return sid
+
+
+def require_empty_review(aws, sid):
+    description = aws("cloudformation", "describe-stacks", StackName=sid)
+    require(not description.get("NextToken") and len(description["Stacks"]) == 1, "PREVIEW_STACK_NOT_HELD")
+    stack, = description["Stacks"]
+    require(stack["StackName"] == STACK and stack["StackId"] == sid and stack["StackStatus"] == "REVIEW_IN_PROGRESS"
+            and stack.get("RootId") in (None, sid)
+            and not any(stack.get(k) for k in ("Outputs", "RoleARN", "ParentId")), "PREVIEW_STACK_NOT_HELD")
+    contents = aws("cloudformation", "list-stack-resources", StackName=sid)
+    require(not contents.get("NextToken") and contents["StackResourceSummaries"] == [], "UNEXPECTED_STACK_RESOURCE")
+
+
+def require_storage_absent(aws, account):
+    require(aws("dynamodb", "describe-table", TableName=TABLE) is None, "TABLE_EXISTS")
+    bucket = f"ipad-game-web-{account}-{REGION}"
+    require(aws("s3api", "head-bucket", Bucket=bucket, ExpectedBucketOwner=account) is None, "BUCKET_EXISTS")
+    inventory = aws("s3api", "list-buckets", Prefix=bucket, paginate=True)
+    require(isinstance(inventory, dict) and set(inventory) <= {"Buckets", "Owner", "Prefix", "ContinuationToken", "NextToken"}
+            and not inventory.get("ContinuationToken") and not inventory.get("NextToken")
+            and inventory.get("Prefix", bucket) == bucket and inventory.get("Buckets") == [], "BUCKET_INVENTORY_NOT_EMPTY_OR_UNCONFIRMED")
+
+
+def preview(raw, manifest, pin, account, run, aws=call, sleep=time.sleep, *, fresh=False):
     require(re.fullmatch(r"[0-9]{12}", account) and re.fullmatch(r"[0-9]+-[0-9]+", run)
             and len(run) <= 48, "ACCOUNT_OR_RUN")
     body = artifact(raw, manifest, pin, account)
@@ -113,33 +149,36 @@ def preview(raw, manifest, pin, account, run, aws=call, sleep=time.sleep):
             f"arn:aws:sts::{account}:assumed-role/ipad-game-github-developer/ipad-game-storage-preview",
             "IDENTITY_MISMATCH")
     rows = aws("cloudformation", "list-stacks", paginate=True)
-    require(not rows.get("NextToken") and all(r["StackName"] not in STACK_NAMES or r["StackStatus"] == "DELETE_COMPLETE"
-            for r in rows["StackSummaries"]), "STACK_EXISTS_OR_IN_PROGRESS")
-    require(aws("dynamodb", "describe-table", TableName=TABLE) is None, "TABLE_EXISTS")
-    bucket = f"ipad-game-web-{account}-{REGION}"
-    require(aws("s3api", "head-bucket", Bucket=bucket, ExpectedBucketOwner=account) is None, "BUCKET_EXISTS")
-    inventory = aws("s3api", "list-buckets", Prefix=bucket, paginate=True)
-    require(isinstance(inventory, dict) and set(inventory) <= {"Buckets", "Owner", "Prefix", "ContinuationToken", "NextToken"}
-            and not inventory.get("ContinuationToken") and not inventory.get("NextToken")
-            and inventory.get("Prefix", bucket) == bucket and inventory.get("Buckets") == [], "BUCKET_INVENTORY_NOT_EMPTY_OR_UNCONFIRMED")
-    result = aws("cloudformation", "create-change-set", StackName=STACK, ChangeSetName=CHANGE, ChangeSetType="CREATE",
+    name = CHANGE
+    target = STACK
+    if fresh:
+        target = fresh_preview_target(aws, account, rows)
+        name = f"{CHANGE}-{run}"
+    else:
+        require(not rows.get("NextToken") and all(r["StackName"] not in STACK_NAMES or r["StackStatus"] == "DELETE_COMPLETE"
+                for r in rows["StackSummaries"]), "STACK_EXISTS_OR_IN_PROGRESS")
+    require_storage_absent(aws, account)
+    if target != STACK:
+        require_empty_review(aws, target)
+    result = aws("cloudformation", "create-change-set", StackName=target, ChangeSetName=name, ChangeSetType="CREATE",
                  TemplateBody=raw.decode("utf-8"), ClientToken="held-storage-" + run,
-                 IncludeNestedStacks=False, ImportExistingResources=False)
+                 IncludeNestedStacks=False, ImportExistingResources=False,
+                 **({"OnStackFailure": "DO_NOTHING"} if fresh else {}))
     cid, sid = result["Id"], result["StackId"]
     stem = f"arn:aws:cloudformation:{REGION}:{account}:"
-    require(guard.stack_id(account, STACK, sid) and re.fullmatch(
-        stem + f"changeSet/{CHANGE}/" + r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", cid), "PREVIEW_IDENTITY")
+    require(guard.stack_id(account, STACK, sid) and target in (STACK, sid) and re.fullmatch(
+        stem + f"changeSet/{name}/" + r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", cid), "PREVIEW_IDENTITY")
     for _ in range(40):
         report = aws("cloudformation", "describe-change-set", StackName=sid, ChangeSetName=cid)
         if report["Status"] not in {"CREATE_PENDING", "CREATE_IN_PROGRESS"}:
             break
         sleep(3)
-    return verify_held(aws, sid, cid, report, body)
+    return verify_held(aws, sid, cid, report, body, name=name)
 
 
-def verify_held(aws, sid, cid, report, body):
+def verify_held(aws, sid, cid, report, body, *, name=CHANGE):
     require(report["Status"] == "CREATE_COMPLETE" and report["ExecutionStatus"] == "AVAILABLE"
-            and report["ChangeSetId"] == cid and report["ChangeSetName"] == CHANGE
+            and report["ChangeSetId"] == cid and report["ChangeSetName"] == name
             and report["StackId"] == sid and report["StackName"] == STACK
             and report.get("RootChangeSetId") in (None, cid)
             and not any(report.get(key) for key in ("NextToken", "IncludeNestedStacks", "ImportExistingResources",
@@ -161,12 +200,7 @@ def verify_held(aws, sid, cid, report, body):
         original = json.loads(original, object_pairs_hook=guard._unique)
     require("Original" in actual["StagesAvailable"] and guard.digest(original) == guard.digest(body),
             "ORIGINAL_TEMPLATE_MISMATCH")
-    stack, = aws("cloudformation", "describe-stacks", StackName=sid)["Stacks"]
-    require(stack["StackName"] == STACK and stack["StackId"] == sid and stack["StackStatus"] == "REVIEW_IN_PROGRESS"
-            and stack.get("RootId") in (None, sid)
-            and not any(stack.get(k) for k in ("Outputs", "RoleARN", "ParentId")), "PREVIEW_STACK_NOT_HELD")
-    contents = aws("cloudformation", "list-stack-resources", StackName=sid)
-    require(not contents.get("NextToken") and contents["StackResourceSummaries"] == [], "UNEXPECTED_STACK_RESOURCE")
+    require_empty_review(aws, sid)
     return "HELD_STORAGE_PREVIEW_VERIFIED_FIVE_ADD_ZERO_DEPLOYED"
 
 
