@@ -66,13 +66,34 @@ class Binding(unittest.TestCase):
             with self.subTest(args=args), self.assertRaises(Hold):
                 self.github(**args)
 
-    def test_aws_rejects_duplicate_paginated_denied_old_or_mismatched_proof(self):
+    def test_post_failure_diagnostics_distinguish_empty_unrelated_and_duplicate(self):
+        unrelated = event_fixture()
+        unrelated["requestParameters"]["clientToken"] = "unrelated"
+        for events, next_token, marker in (
+            ([], None, "FRESH_AUDIT_NOT_VISIBLE"),
+            ([unrelated], None, "FRESH_AUDIT_NOT_VISIBLE"),
+            ([event_fixture(), event_fixture()], None, "FRESH_AUDIT_DUPLICATE"),
+            ([], "next-page", "FRESH_AUDIT_INCOMPLETE"),
+        ):
+            with self.subTest(marker=marker):
+                calls = []
+
+                def read(service, op, **kwargs):
+                    calls.append((service, op))
+                    self.assertEqual((service, op), ("cloudtrail", "lookup-events"))
+                    return {"Events": [{"CloudTrailEvent": json.dumps(e)} for e in events],
+                            "NextToken": next_token}
+
+                with self.assertRaisesRegex(Hold, "^" + marker + "$"):
+                    b.aws_binding(read, ACCOUNT, 42, 2, (stamp(START), stamp(END)))
+                self.assertEqual(calls, [("cloudtrail", "lookup-events")])
+
+    def test_aws_rejects_paginated_denied_old_or_mismatched_proof(self):
         wrong_type = event_fixture()
         wrong_type["requestParameters"]["changeSetType"] = "UPDATE"
         mismatched = event_fixture()
         mismatched["responseElements"]["stackId"] = STACK.replace(GUID, "99999999-9999-9999-9999-999999999999")
         for args in (
-            {"events": [event_fixture(), event_fixture()]},
             {"events": [event_fixture()], "next_token": "more"},
             {"events": [event_fixture() | {"errorCode": "AccessDenied"}]},
             {"events": [event_fixture() | {"eventTime": "2026-12-25T07:56:59Z"}]},
