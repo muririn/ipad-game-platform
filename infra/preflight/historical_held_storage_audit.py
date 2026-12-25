@@ -50,7 +50,7 @@ OUTCOMES.update({
 BOUND = "HISTORICAL_AUDIT_ONE_VERIFIED"
 
 
-def diagnose(env, get=cli.github, read=cli.aws):
+def observe(env, get, read):
     cli.require_owner(env)
     try:
         doc = get(URL, env["AUDIT_GITHUB_TOKEN"])
@@ -104,6 +104,11 @@ def diagnose(env, get=cli.github, read=cli.aws):
         if last_read == ("cloudformation", "describe-change-set"):
             raise guard.Hold("HISTORICAL_CHANGESET_INVALID") from None
         raise
+    return classification, report
+
+
+def diagnose(env, get=cli.github, read=cli.aws):
+    classification, _ = observe(env, get, read)
     if classification != "EXPLICIT_CREATE":
         return "HISTORICAL_" + classification + "_HELD_REPORT_ONLY"
     return BOUND
