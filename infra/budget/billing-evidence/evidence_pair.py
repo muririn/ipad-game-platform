@@ -9,7 +9,7 @@ def pair_receipts(account, project, *, now, max_skew_s):
     if (type(now) is not int or type(max_skew_s) is not int or max_skew_s < 0
             or not isinstance(account,dict) or not isinstance(project,dict)):
         return "UNKNOWN_INPUT", None
-    if (account.get("tag_filter") is not None or project.get("tag_filter")!="Project=ipad-game"
+    if (account.get("tag_filter") is not None or project.get("tag_filter")!="IpadGameBudgetScope=production"
             or any(account.get(k)!=project.get(k) for k in COMMON)
             or account.get("scope")!="all-regions-plus-global"
             or account.get("unit")!="USD" or account.get("metric")!="UnblendedCost"

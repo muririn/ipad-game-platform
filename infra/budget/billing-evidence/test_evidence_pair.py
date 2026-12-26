@@ -10,7 +10,7 @@ class Tests(unittest.TestCase):
                        scope="all-regions-plus-global",service="CLOUDFRONT",observed_at=self.now-10,
                        complete=True,estimated=False,amount="0.000000001")
         self.a=dict(self.common,tag_filter=None)
-        self.p=dict(self.common,tag_filter="Project=ipad-game",tag_active=True,amount="0")
+        self.p=dict(self.common,tag_filter="IpadGameBudgetScope=production",tag_active=True,amount="0")
     def check(self, a=None, p=None):
         return pair_receipts(self.a if a is None else a,self.p if p is None else p,now=self.now,max_skew_s=300)
     def test_comparable_independent_receipts(self):
