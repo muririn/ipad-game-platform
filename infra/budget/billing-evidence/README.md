@@ -3,7 +3,10 @@
 Two redacted, independently sourced reports must have identical explicit UTC dates
 (end exclusive), billing view, USD UnblendedCost, usage-only basis excluding
 tax/credits/refunds, and coverage of all regions plus global services. One is
-account-wide; the other uses the active project cost-allocation tag. Calendar dates
+account-wide (unfiltered); the other uses the active dedicated tag
+`IpadGameBudgetScope=production`. The generic `Project` tag and other environments
+are not accepted. The offline tag-binding test cross-checks the committed budget
+IaC filter against the evidence input contract. Calendar dates
 are distinct from the observation timestamps, which must meet both age and skew
 thresholds. This is an input contract, not evidence these sources exist in production.
 
