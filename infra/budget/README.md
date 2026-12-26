@@ -40,4 +40,12 @@
 変更セットで作ったトピックの読戻しから渡す。生レスポンスは公開ログやPRへ出さない。
 公開可能な結果は定型の判定だけ。設定確認はメール到達・実費計上を証明しない。
 
-再現用の合成検査: `python3 -B -m unittest discover -s infra/budget`。
+再現用の合成検査（リポジトリ直下・GitHubの予算CIと同じ入口）:
+
+```sh
+python3 -B infra/budget/test_baseline.py &&
+python3 -B infra/budget/test_reconcile_candidate.py &&
+python3 -B infra/budget/test_monitor_readback.py
+```
+
+`test_baseline.py` には請求証跡の模擬検査も含まれます。単独の探索コマンドに置き換えず、上の3本を実行してください。AWS API・本物の通知先は不要です。
