@@ -67,21 +67,45 @@ def require_owner(env):
                     and re.fullmatch(r"[0-9a-f]{40}", env.get("GITHUB_SHA", "")), "CLI_WORKFLOW_SCOPE")
 
 
-def prior_preview(read, get, account, stack, body):
-    """If present, prove the one previous authorized storage preview independently."""
+def prior_preview(read, get, account, stack, body, env):
+    """Prove only the fixed historical candidates if the inventory lists them."""
+    # The diagnostic module depends on this CLI; defer its import to avoid a cycle.
+    import historical_held_storage_audit as second
+
     rows = read("cloudformation", "list-change-sets", StackName=stack)
-    storage.require(not rows.get("NextToken"), "CLI_PREVIEW_INVENTORY")
-    legacy = [item for item in rows["Summaries"] if item.get("ChangeSetName") == storage.CHANGE]
-    if not legacy:
-        return ()
-    storage.require(len(legacy) == 1 and prior.github_matches(get(prior.URL)), "CLI_LEGACY_PROVENANCE")
-    historical, sid = prior.bound_ids(read("cloudtrail", "lookup-events",
-                      LookupAttributes=[{"AttributeKey": "EventName", "AttributeValue": "CreateChangeSet"}],
-                      StartTime=prior.START, EndTime=prior.END, MaxResults=25), account)
-    storage.require(legacy[0].get("ChangeSetId") == historical and sid in (None, stack), "CLI_LEGACY_TARGET")
-    report = read("cloudformation", "describe-change-set", StackName=stack, ChangeSetName=historical)
-    storage.verify_held(read, stack, historical, report, body)
-    return (historical,)
+    storage.require(not rows.get("NextToken") and isinstance(rows.get("Summaries"), list),
+                    "CLI_PREVIEW_INVENTORY")
+    proven = []
+
+    def candidate(name):
+        matches = [item for item in rows["Summaries"] if item.get("ChangeSetName") == name]
+        storage.require(len(matches) <= 1, "CLI_PREVIEW_INVENTORY")
+        return matches[0] if matches else None
+
+    legacy = candidate(storage.CHANGE)
+    if legacy is not None:
+        storage.require(prior.github_matches(get(prior.URL)), "CLI_LEGACY_PROVENANCE")
+        historical, sid = prior.bound_ids(read("cloudtrail", "lookup-events",
+                          LookupAttributes=[{"AttributeKey": "EventName", "AttributeValue": "CreateChangeSet"}],
+                          StartTime=prior.START, EndTime=prior.END, MaxResults=25), account)
+        storage.require(legacy.get("ChangeSetId") == historical and sid in (None, stack), "CLI_LEGACY_TARGET")
+        report = read("cloudformation", "describe-change-set", StackName=stack, ChangeSetName=historical)
+        storage.verify_held(read, stack, historical, report, body)
+        proven.append(historical)
+
+    name = f"{storage.CHANGE}-{second.RUN}-{second.ATTEMPT}"
+    named = candidate(name)
+    if named is not None:
+        # This is only provenance for an old candidate that won't execute. The
+        # separate fresh binding still requires an explicit CREATE audit record.
+        _, report = second.observe(env | {"EXPECTED_ACCOUNT": account, "AUDIT_GITHUB_TOKEN": env["STORAGE_GITHUB_TOKEN"]},
+                                   lambda url, _token: get(url), read)
+        ident = report["ChangeSetId"]
+        storage.require(report["StackId"] == stack and named.get("ChangeSetId") == ident
+                        and ident not in proven, "CLI_HISTORICAL_TARGET")
+        storage.verify_held(read, stack, ident, report, body, name=name)
+        proven.append(ident)
+    return tuple(proven)
 
 
 def run(mode, directory, env, read=aws, fetch=github, clock=lambda: datetime.now(timezone.utc)):
@@ -110,7 +134,7 @@ def run(mode, directory, env, read=aws, fetch=github, clock=lambda: datetime.now
     bounds = window()
     stack, change = binding.aws_binding(read, account, run_id, attempt, bounds)
     body = storage.artifact(raw, manifest, pin, account)
-    old = prior_preview(read, get, account, stack, body)
+    old = prior_preview(read, get, account, stack, body, env)
 
     def execute(service, op, **kw):
         storage.require((service, op) == WRITE and window() == bounds, "CLI_MAIN_OR_PROOF_CHANGED")
