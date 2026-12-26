@@ -149,7 +149,7 @@ def verify_inventory(read, stack, current, proven_old=()):
     check(not inventory.get("NextToken") and isinstance(inventory.get("Summaries"), list), "APPLY_OTHER_PREVIEWS")
     candidates = inventory["Summaries"]
     ids = [r.get("ChangeSetId") for r in candidates]
-    check(len(set(ids)) == len(ids) and current in ids and set(ids) <= {current, *proven_old}, "APPLY_OTHER_PREVIEWS")
+    check(len(set(ids)) == len(ids) and set(ids) == {current, *proven_old}, "APPLY_OTHER_PREVIEWS")
     for row in candidates:
         check(row.get("StackId") == stack and row.get("StackName") == storage.STACK
               and row.get("Status") == "CREATE_COMPLETE" and row.get("ExecutionStatus") == "AVAILABLE"
