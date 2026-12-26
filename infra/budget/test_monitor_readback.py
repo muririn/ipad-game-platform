@@ -2,6 +2,7 @@ import copy
 import unittest
 
 from monitor_preflight import MATCH, STACK, TAG, check_preflight
+from monitor_preflight_source import read_preflight
 from monitor_readback import RECEIPT, THRESHOLDS, check_monitor
 from reconcile_candidate import APPROVED, Hold
 
@@ -136,6 +137,66 @@ class MonitorInitialEvidence(unittest.TestCase):
             {"ResponseMetadata": {"HTTPStatusCode": "200"}},
         ):
             self.reject("HOLD_TAG_NOT_PROVEN_ACTIVE", lambda e: e["tags"]["response"].update(patch))
+
+
+class PreflightSource(unittest.TestCase):
+    def fixture(self):
+        evidence = initial_evidence()
+        ident = evidence["identity"] | {"Arn": "synthetic-arn", "UserId": "synthetic-session"}
+        rows = [ident, *(evidence[k]["response"] for k in ("stack", "budget", "tags")), dict(ident)]
+        calls = []
+
+        def read(service, region, operation, **params):
+            value = rows[len(calls)]
+            calls.append((service, region, operation, params))
+            if isinstance(value, Exception):
+                raise value
+            return value
+
+        return evidence["expected_account"], read, rows, calls
+
+    def test_fixed_calls_and_public_verdict(self):
+        account, read, _, calls = self.fixture()
+        self.assertEqual(read_preflight(account, read), MATCH)
+        self.assertEqual(calls, [
+            ("sts", "ap-northeast-1", "GetCallerIdentity", {}),
+            ("cloudformation", "ap-northeast-1", "DescribeStacks", {"StackName": STACK}),
+            ("budgets", "us-east-1", "DescribeBudget",
+             {"AccountId": account, "BudgetName": APPROVED["budgetName"]}),
+            ("ce", "us-east-1", "ListCostAllocationTags", {"TagKeys": [TAG]}),
+            ("sts", "ap-northeast-1", "GetCallerIdentity", {}),
+        ])
+
+    def test_wrong_account_stops_before_data_reads(self):
+        account, read, rows, calls = self.fixture()
+        rows[0] = rows[0] | {"Account": "222222222222"}
+        with self.assertRaisesRegex(Hold, "^HOLD_IDENTITY$"):
+            read_preflight(account, read)
+        self.assertEqual(len(calls), 1)
+
+    def test_changed_session_cannot_pass(self):
+        account, read, rows, _ = self.fixture()
+        rows[-1]["UserId"] = "other-session"
+        with self.assertRaisesRegex(Hold, "^HOLD_IDENTITY_CHANGED$"):
+            read_preflight(account, read)
+
+    def test_transport_failure_is_redacted_and_stops(self):
+        account, read, rows, calls = self.fixture()
+        rows[1] = TimeoutError("private transport details")
+        with self.assertRaisesRegex(Hold, "^HOLD_READ_TRANSPORT$"):
+            read_preflight(account, read)
+        self.assertEqual(len(calls), 2)
+
+    def test_remote_denial_and_incomplete_tags_do_not_pass(self):
+        for index, failure in (
+            (1, {"Error": {"Code": "AccessDenied"}, "ResponseMetadata": {"HTTPStatusCode": 400}}),
+            (3, {"NextToken": "more", "ResponseMetadata": {"HTTPStatusCode": 200}}),
+        ):
+            account, read, rows, _ = self.fixture()
+            rows[index] = failure
+            with self.subTest(index=index), self.assertRaises(Hold):
+                read_preflight(account, read)
+
 
 if __name__ == "__main__":
     unittest.main()
