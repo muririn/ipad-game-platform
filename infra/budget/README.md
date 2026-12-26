@@ -49,3 +49,17 @@ python3 -B infra/budget/test_monitor_readback.py
 ```
 
 `test_baseline.py` には請求証跡の模擬検査も含まれます。単独の探索コマンドに置き換えず、上の3本を実行してください。AWS API・本物の通知先は不要です。
+
+### 初回変更セットの前提条件を模擬確認する（#654）
+
+上の3本目に含まれる `monitor_preflight.check_preflight` は、模擬の読み取り結果だけを検査する。
+同じ認証済みセッションのアカウント、東京にある同名の CloudFormation スタック、
+アカウントの同名予算、完全な結果の専用ユーザー定義タグを照合する。
+[DescribeStacks](https://docs.aws.amazon.com/AWSCloudFormation/latest/APIReference/API_DescribeStacks.html) の一般的な
+`ValidationError` ではなく対象名の明示的不在のみ、[DescribeBudget](https://docs.aws.amazon.com/aws-cost-management/latest/APIReference/API_budgets_DescribeBudget.html)
+では対象リクエストに対する HTTP 400 の `NotFoundException` のみを不在候補として認める。
+既存・拒否・別対象・不明・不完全は停止し、公開記録には固定判定以外を出さない。
+
+実行アダプターは含まない。将来接続する場合は、呼び出しを行った信頼済み実行元が同じセッション内で
+リクエスト条件と結果を結び付ける。人手で作った JSON を実証跡や書き込み許可にしない。
+メールの保護入力と到達、実費、対象証拠の鮮度、適用承認はこの判定とは別。

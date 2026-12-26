@@ -1,6 +1,7 @@
 import copy
 import unittest
 
+from monitor_preflight import MATCH, STACK, TAG, check_preflight
 from monitor_readback import RECEIPT, THRESHOLDS, check_monitor
 from reconcile_candidate import APPROVED, Hold
 
@@ -58,6 +59,83 @@ class MonitorReadback(unittest.TestCase):
         with self.assertRaises(Hold):
             check_monitor(**item)
 
+
+
+def initial_evidence():
+    account = "111111111111"
+    return dict(
+        expected_account=account,
+        identity={"Account": account, "ResponseMetadata": {"HTTPStatusCode": 200}},
+        stack={"request": {"operation": "DescribeStacks", "account": account,
+                           "region": APPROVED["region"], "StackName": STACK},
+               "response": {"Error": {"Code": "ValidationError",
+                                      "Message": f"Stack with id {STACK} does not exist"},
+                            "ResponseMetadata": {"HTTPStatusCode": 400}}},
+        budget={"request": {"operation": "DescribeBudget", "AccountId": account,
+                            "BudgetName": APPROVED["budgetName"]},
+                "response": {"Error": {"Code": "NotFoundException"},
+                             "ResponseMetadata": {"HTTPStatusCode": 400}}},
+        tags={"request": {"operation": "ListCostAllocationTags", "account": account, "TagKeys": [TAG]},
+              "response": {"CostAllocationTags": [{"TagKey": TAG, "Status": "Active", "Type": "UserDefined"}],
+                           "ResponseMetadata": {"HTTPStatusCode": 200}}},
+    )
+
+
+class MonitorInitialEvidence(unittest.TestCase):
+    def reject(self, error, edit):
+        evidence = initial_evidence()
+        edit(evidence)
+        with self.assertRaisesRegex(Hold, "^" + error + "$"):
+            check_preflight(**evidence)
+
+    def test_exact_mock_matches_without_granting_authority(self):
+        self.assertEqual(check_preflight(**initial_evidence()), MATCH)
+
+    def test_incorrect_account_region_resource_or_call(self):
+        self.reject("HOLD_IDENTITY", lambda e: e["identity"].update(Account="222222222222"))
+        for name, key, bad, reason in (
+            ("stack", "region", "us-east-1", "HOLD_STACK_SCOPE"),
+            ("stack", "StackName", "other", "HOLD_STACK_SCOPE"),
+            ("budget", "operation", "ListBudgets", "HOLD_BUDGET_SCOPE"),
+            ("budget", "AccountId", "222222222222", "HOLD_BUDGET_SCOPE"),
+            ("budget", "BudgetName", "other", "HOLD_BUDGET_SCOPE"),
+            ("tags", "TagKeys", ["Project"], "HOLD_TAG_SCOPE"),
+        ):
+            with self.subTest(name=name, key=key):
+                self.reject(reason, lambda e: e[name]["request"].update({key: bad}))
+
+    def test_stack_permission_generic_error_and_existing_stack_never_prove_absence(self):
+        for error in (
+            {"Code": "AccessDenied", "Message": f"Stack with id {STACK} does not exist"},
+            {"Code": "ValidationError", "Message": "invalid parameter"},
+            {"Code": "ValidationError", "Message": "Stack with id other does not exist"},
+            {"Code": "Throttling"},
+        ):
+            self.reject("HOLD_STACK_NOT_PROVEN_ABSENT",
+                        lambda e: e["stack"]["response"].update(Error=error))
+        self.reject("HOLD_STACK_NOT_PROVEN_ABSENT",
+                    lambda e: e["stack"].update(response={"Stacks": [{"StackStatus": "REVIEW_IN_PROGRESS"}]}))
+
+    def test_budget_denied_existing_or_wrong_http_status_never_proves_absence(self):
+        for body in (
+            {"Error": {"Code": "AccessDeniedException"}, "ResponseMetadata": {"HTTPStatusCode": 400}},
+            {"Budget": {"BudgetName": APPROVED["budgetName"]}, "ResponseMetadata": {"HTTPStatusCode": 200}},
+            {"Error": {"Code": "NotFoundException"}, "ResponseMetadata": {"HTTPStatusCode": 404}},
+        ):
+            self.reject("HOLD_BUDGET_NOT_PROVEN_ABSENT", lambda e: e["budget"].update(response=body))
+
+    def test_tag_must_be_exact_unique_active_user_key_in_complete_response(self):
+        correct = initial_evidence()["tags"]["response"]["CostAllocationTags"][0]
+        for patch in (
+            {"CostAllocationTags": []},
+            {"CostAllocationTags": [correct, correct]},
+            {"CostAllocationTags": [correct | {"TagKey": "Project"}]},
+            {"CostAllocationTags": [correct | {"Status": "Inactive"}]},
+            {"CostAllocationTags": [correct | {"Type": "AWSGenerated"}]},
+            {"NextToken": "more"},
+            {"ResponseMetadata": {"HTTPStatusCode": "200"}},
+        ):
+            self.reject("HOLD_TAG_NOT_PROVEN_ACTIVE", lambda e: e["tags"]["response"].update(patch))
 
 if __name__ == "__main__":
     unittest.main()
