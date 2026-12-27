@@ -1,5 +1,10 @@
 import copy
+from pathlib import Path
+import subprocess
+import sys
 import unittest
+
+from monitor_input import ENV_NAME, FORMAT_OK, INVALID, MISSING
 
 from monitor_preflight import MATCH, STACK, TAG, check_preflight
 from monitor_preflight_source import read_preflight
@@ -196,6 +201,36 @@ class PreflightSource(unittest.TestCase):
             rows[index] = failure
             with self.subTest(index=index), self.assertRaises(Hold):
                 read_preflight(account, read)
+
+
+class MonitorInputCommand(unittest.TestCase):
+    def invoke(self, value, expected):
+        env = {} if value is None else {ENV_NAME: value}
+        result = subprocess.run(
+            [sys.executable, "-I", str(Path(__file__).with_name("monitor_input.py"))],
+            env=env, text=True, capture_output=True, check=False,
+        )
+        self.assertEqual(result.stdout, expected + "\n")
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(result.returncode, 0 if expected == FORMAT_OK else 1)
+
+    def test_missing_and_empty_stop(self):
+        self.invoke(None, MISSING)
+        self.invoke("", MISSING)
+
+    def test_supported_single_mailbox(self):
+        self.invoke("notify+budget@alerts.example.invalid", FORMAT_OK)
+
+    def test_invalid_input_is_not_echoed(self):
+        for value in (
+            " notify@example.invalid", "notify@example.invalid\n",
+            "notify@example.invalid,other@example.invalid", "name <notify@example.invalid>",
+            "notify@localhost", "notify@-bad.example.invalid", "notify@bad-.invalid",
+            "notify@bad..invalid", "no..tify@example.invalid", "名@example.invalid",
+            "a" * 65 + "@example.invalid", "a@" + "b" * 64 + ".invalid",
+            "x" * 270 + "@example.invalid", "::warning::not-an-email",
+        ):
+            self.invoke(value, INVALID)
 
 
 if __name__ == "__main__":
