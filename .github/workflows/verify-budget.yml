@@ -29,3 +29,4 @@ jobs:
           python3 -B infra/budget/test_baseline.py
           python3 -B infra/budget/test_reconcile_candidate.py
           python3 -B infra/budget/test_monitor_readback.py
+          python3 -B infra/budget/test_monitor_preflight_cli.py
