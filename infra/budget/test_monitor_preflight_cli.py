@@ -12,13 +12,30 @@ CLI = Path(__file__).with_name("monitor_preflight_cli.py")
 ACCOUNT = "123456789012"
 IDENTITY = dict(Account=ACCOUNT, Arn=f"arn:aws:sts::{ACCOUNT}:assumed-role/role/session", UserId="test-only")
 TAG_REPLY = {"CostAllocationTags": [{"TagKey": TAG, "Status": "Active", "Type": "UserDefined"}]}
-SECRET = "unpublishable-dummy-secret"
+OUTPUT_CANARY = "public-test-output-marker"
 BASE = {
     "get-caller-identity": [0, json.dumps(IDENTITY), ""],
     "describe-stacks": [254, "", f"aws: [ERROR]: An error occurred (ValidationError) when calling the DescribeStacks operation: Stack with id {STACK} does not exist"],
-    "describe-budget": [254, "", f"An error occurred (NotFoundException) when calling the DescribeBudget operation: {SECRET}"],
+    "describe-budget": [254, "", f"An error occurred (NotFoundException) when calling the DescribeBudget operation: {OUTPUT_CANARY}"],
     "list-cost-allocation-tags": [0, json.dumps(TAG_REPLY), ""],
 }
+
+
+FAKE_AWS = """import json
+import os
+from pathlib import Path
+import sys
+
+assert {"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"} <= os.environ.keys()
+assert not {"AWS_ENDPOINT_URL", "AWS_PROFILE", "AWS_ROLE_ARN"}.intersection(os.environ.keys())
+root = Path(__file__).parent
+with (root / "calls").open("a") as log:
+    log.write(json.dumps(sys.argv[1:]) + "\\n")
+rc, out, err = json.loads((root / "responses.json").read_text())[sys.argv[2]]
+print(out, end="")
+print(err, file=sys.stderr, end="")
+raise SystemExit(rc)
+"""
 
 
 class MonitorPreflightCliTest(unittest.TestCase):
@@ -26,26 +43,20 @@ class MonitorPreflightCliTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             fake = Path(directory, "aws")
             calls = fake.with_name("calls")
-            fake.write_text(f"""#!{sys.executable}
-import json, os, sys
-assert os.environ["AWS_SESSION_TOKEN"] == {SECRET!r}
-assert not any(key in os.environ for key in ("AWS_ENDPOINT_URL", "AWS_PROFILE", "AWS_ROLE_ARN"))
-with open({str(calls)!r}, "a") as f:
-    f.write(json.dumps(sys.argv[1:]) + "\\n")
-rc, out, err = {dict(BASE, **(overrides or {}))!r}[sys.argv[2]]
-print(out, end="")
-print(err, file=sys.stderr, end="")
-raise SystemExit(rc)
-""")
+            # The executable and public response fixtures never contain the
+            # dummy values supplied to the subprocess environment.
+            fake.write_text(f"#!{sys.executable}\n" + FAKE_AWS)
+            fake.with_name("responses.json").write_text(json.dumps(dict(BASE, **(overrides or {}))))
             fake.chmod(0o700)
             env = {"PATH": directory, "AWS_ACCESS_KEY_ID": "ASIAFAKE",
-                   "AWS_SECRET_ACCESS_KEY": SECRET, "AWS_SESSION_TOKEN": SECRET,
+                   "AWS_SECRET_ACCESS_KEY": "dummy-key-test-only", "AWS_SESSION_TOKEN": "dummy-token-test-only",
                    "BUDGET_PREFLIGHT_ACCOUNT": ACCOUNT, "AWS_PROFILE": "unexpected",
                    "AWS_ROLE_ARN": "unexpected", "AWS_ENDPOINT_URL": "unexpected"}
             env.update(env_override or {})
             result = subprocess.run([sys.executable, "-B", str(CLI), *args], env=env,
                                     capture_output=True, text=True, timeout=20)
             self.assertEqual(result.returncode, 0 if expected == MATCH else 1)
+            self.assertNotIn(OUTPUT_CANARY, result.stdout + result.stderr)
             self.assertEqual(result.stdout, expected + "\n")
             self.assertEqual(result.stderr, "")
             return [json.loads(line) for line in calls.read_text().splitlines()] if calls.exists() else []
@@ -70,12 +81,12 @@ raise SystemExit(rc)
         self.run_fake("HOLD_CLI_FAILURE", {"get-caller-identity": [252, "", "Unknown options: --cli-error-format,legacy"]})
 
     def test_denied_versus_other_target(self):
-        self.run_fake("HOLD_CLI_DENIED", {"describe-budget": [254, "", f"An error occurred (AccessDeniedException) when calling the DescribeBudget operation: {SECRET}"]})
+        self.run_fake("HOLD_CLI_DENIED", {"describe-budget": [254, "", f"An error occurred (AccessDeniedException) when calling the DescribeBudget operation: {OUTPUT_CANARY}"]})
         self.run_fake("HOLD_CLI_FAILURE", {"describe-stacks": [254, "", "An error occurred (ValidationError) when calling the DescribeStacks operation: Stack with id other does not exist"]})
 
     def test_incomplete_and_invalid(self):
-        self.run_fake("HOLD_CLI_INCOMPLETE", {"list-cost-allocation-tags": [0, json.dumps(dict(TAG_REPLY, NextToken=SECRET)), ""]})
-        self.run_fake("HOLD_CLI_RESPONSE", {"list-cost-allocation-tags": [0, SECRET, ""]})
+        self.run_fake("HOLD_CLI_INCOMPLETE", {"list-cost-allocation-tags": [0, json.dumps(dict(TAG_REPLY, NextToken=OUTPUT_CANARY)), ""]})
+        self.run_fake("HOLD_CLI_RESPONSE", {"list-cost-allocation-tags": [0, OUTPUT_CANARY, ""]})
         self.run_fake("HOLD_TAG_NOT_PROVEN_ACTIVE", {"list-cost-allocation-tags": [0, "{}", ""]})
 
     def test_reject_input_and_ambient_credentials_without_calls(self):
