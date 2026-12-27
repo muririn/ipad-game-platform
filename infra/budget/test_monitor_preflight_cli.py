@@ -5,8 +5,10 @@ import sys
 import tempfile
 import unittest
 
+from monitor_preflight_cli import public_hold, transport
+from monitor_preflight_source import read_preflight
 from monitor_preflight import STACK, TAG, MATCH
-from reconcile_candidate import APPROVED
+from reconcile_candidate import APPROVED, Hold
 
 CLI = Path(__file__).with_name("monitor_preflight_cli.py")
 ACCOUNT = "123456789012"
@@ -15,6 +17,7 @@ TAG_REPLY = {"CostAllocationTags": [{"TagKey": TAG, "Status": "Active", "Type": 
 OUTPUT_CANARY = "public-test-output-marker"
 BASE = {
     "get-caller-identity": [0, json.dumps(IDENTITY), ""],
+    "get-caller-identity-last": [0, json.dumps(IDENTITY), ""],
     "describe-stacks": [254, "", f"aws: [ERROR]: An error occurred (ValidationError) when calling the DescribeStacks operation: Stack with id {STACK} does not exist"],
     "describe-budget": [254, "", f"An error occurred (NotFoundException) when calling the DescribeBudget operation: {OUTPUT_CANARY}"],
     "list-cost-allocation-tags": [0, json.dumps(TAG_REPLY), ""],
@@ -29,9 +32,13 @@ import sys
 assert {"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"} <= os.environ.keys()
 assert not {"AWS_ENDPOINT_URL", "AWS_PROFILE", "AWS_ROLE_ARN"}.intersection(os.environ.keys())
 root = Path(__file__).parent
+operation = sys.argv[2]
+history = (root / "calls").read_text() if (root / "calls").exists() else ""
+if operation == "get-caller-identity" and '"get-caller-identity"' in history:
+    operation = "get-caller-identity-last"
 with (root / "calls").open("a") as log:
     log.write(json.dumps(sys.argv[1:]) + "\\n")
-rc, out, err = json.loads((root / "responses.json").read_text())[sys.argv[2]]
+rc, out, err = json.loads((root / "responses.json").read_text())[operation]
 print(out, end="")
 print(err, file=sys.stderr, end="")
 raise SystemExit(rc)
@@ -78,24 +85,69 @@ class MonitorPreflightCliTest(unittest.TestCase):
                                         "--cli-connect-timeout", "5", "--cli-read-timeout", "8", *options])
 
     def test_unsupported_legacy_format_fails_closed(self):
-        self.run_fake("HOLD_CLI_FAILURE", {"get-caller-identity": [252, "", "Unknown options: --cli-error-format,legacy"]})
+        self.run_fake("HOLD_PREFLIGHT_STS_FIRST_USAGE", {"get-caller-identity": [252, "", "Unknown options: --cli-error-format,legacy"]})
 
     def test_denied_versus_other_target(self):
-        self.run_fake("HOLD_CLI_DENIED", {"describe-budget": [254, "", f"An error occurred (AccessDeniedException) when calling the DescribeBudget operation: {OUTPUT_CANARY}"]})
-        self.run_fake("HOLD_CLI_FAILURE", {"describe-stacks": [254, "", "An error occurred (ValidationError) when calling the DescribeStacks operation: Stack with id other does not exist"]})
+        self.run_fake("HOLD_PREFLIGHT_BUDGET_AUTHZ", {"describe-budget": [254, "", f"An error occurred (AccessDeniedException) when calling the DescribeBudget operation: {OUTPUT_CANARY}"]})
+        self.run_fake("HOLD_PREFLIGHT_STACK_SERVICE_UNKNOWN", {"describe-stacks": [254, "", "An error occurred (ValidationError) when calling the DescribeStacks operation: Stack with id other does not exist"]})
 
     def test_incomplete_and_invalid(self):
-        self.run_fake("HOLD_CLI_INCOMPLETE", {"list-cost-allocation-tags": [0, json.dumps(dict(TAG_REPLY, NextToken=OUTPUT_CANARY)), ""]})
-        self.run_fake("HOLD_CLI_RESPONSE", {"list-cost-allocation-tags": [0, OUTPUT_CANARY, ""]})
-        self.run_fake("HOLD_TAG_NOT_PROVEN_ACTIVE", {"list-cost-allocation-tags": [0, "{}", ""]})
+        self.run_fake("HOLD_PREFLIGHT_TAG_INCOMPLETE", {"list-cost-allocation-tags": [0, json.dumps(dict(TAG_REPLY, NextToken=OUTPUT_CANARY)), ""]})
+        self.run_fake("HOLD_PREFLIGHT_TAG_UNPARSED", {"list-cost-allocation-tags": [0, OUTPUT_CANARY, ""]})
+        self.run_fake("HOLD_PREFLIGHT_TAG_NOT_PROVEN_ACTIVE", {"list-cost-allocation-tags": [0, "{}", ""]})
 
     def test_reject_input_and_ambient_credentials_without_calls(self):
-        self.assertEqual(self.run_fake("HOLD_CLI_INPUT", args=("--region", "us-west-2")), [])
-        self.assertEqual(self.run_fake("HOLD_CLI_SESSION", env_override={"AWS_SESSION_TOKEN": ""}), [])
+        self.assertEqual(self.run_fake("HOLD_PREFLIGHT_INPUT_USAGE", args=("--region", "us-west-2")), [])
+        self.assertEqual(self.run_fake("HOLD_PREFLIGHT_INPUT_AUTH_ENV", env_override={"AWS_SESSION_TOKEN": ""}), [])
 
     def test_wrong_identity_fails_before_non_sts(self):
-        calls = self.run_fake("HOLD_CLI_SESSION", {"get-caller-identity": [0, json.dumps(dict(IDENTITY, Arn="wrong")), ""]})
+        calls = self.run_fake("HOLD_PREFLIGHT_STS_FIRST_IDENTITY", {"get-caller-identity": [0, json.dumps(dict(IDENTITY, Arn="wrong")), ""]})
         self.assertEqual([call[0] for call in calls], ["sts"])
+
+
+    def test_unknown_service_at_each_phase_is_fixed_and_stops(self):
+        stages = (
+            ("get-caller-identity", "GetCallerIdentity", "STS_FIRST"),
+            ("describe-stacks", "DescribeStacks", "STACK"),
+            ("describe-budget", "DescribeBudget", "BUDGET"),
+            ("list-cost-allocation-tags", "ListCostAllocationTags", "TAG"),
+            ("get-caller-identity-last", "GetCallerIdentity", "STS_LAST"),
+        )
+        for index, (verb, operation, phase) in enumerate(stages):
+            with self.subTest(phase=phase):
+                error = f"An error occurred (Unexpected) when calling the {operation} operation: {OUTPUT_CANARY}"
+                calls = self.run_fake(f"HOLD_PREFLIGHT_{phase}_SERVICE_UNKNOWN", {verb: [254, "", error]})
+                self.assertEqual(len(calls), index + 1)
+
+    def test_authorization_environment_and_unclassifiable_failures_are_distinct(self):
+        for rc, error, reason in (
+            (254, f"An error occurred (AuthorizationDenied) when calling the DescribeBudget operation: {OUTPUT_CANARY}", "AUTHZ"),
+            (253, OUTPUT_CANARY, "AUTH_ENV"),
+            (254, f"An error occurred (ExpiredToken) when calling the DescribeBudget operation: {OUTPUT_CANARY}", "AUTH_ENV"),
+            (254, OUTPUT_CANARY, "UNPARSED"),
+            (254, f"An error occurred (NotFoundException) when calling the DescribeStacks operation: {OUTPUT_CANARY}", "UNPARSED"),
+        ):
+            with self.subTest(reason=reason):
+                self.run_fake(f"HOLD_PREFLIGHT_BUDGET_{reason}", {"describe-budget": [rc, "", error]})
+
+    def test_semantic_holds_are_attributed_to_subject_not_last_transport_phase(self):
+        self.run_fake("HOLD_PREFLIGHT_STACK_NOT_PROVEN_ABSENT",
+                      {"describe-stacks": [0, json.dumps({"Stacks": [{"StackId": OUTPUT_CANARY}]}), ""]})
+        self.run_fake("HOLD_PREFLIGHT_BUDGET_NOT_PROVEN_ABSENT",
+                      {"describe-budget": [0, json.dumps({"Budget": {"BudgetName": OUTPUT_CANARY}}), ""]})
+        self.run_fake("HOLD_PREFLIGHT_STS_LAST_IDENTITY_CHANGED",
+                      {"get-caller-identity-last": [0, json.dumps(dict(IDENTITY, UserId=OUTPUT_CANARY)), ""]})
+
+    def test_subprocess_timeout_and_unknown_diagnostic_are_suppressed(self):
+        def timed_out(*args, **kwargs):
+            raise subprocess.TimeoutExpired(OUTPUT_CANARY, 15, output=OUTPUT_CANARY, stderr=OUTPUT_CANARY)
+
+        read, observed = transport("aws", {}, ACCOUNT, run=timed_out)
+        with self.assertRaises(Hold) as fail:
+            read_preflight(ACCOUNT, read)
+        self.assertEqual(public_hold(observed, fail.exception), "HOLD_PREFLIGHT_STS_FIRST_TIMEOUT")
+        self.assertEqual(public_hold(lambda: (OUTPUT_CANARY, OUTPUT_CANARY), fail.exception),
+                         "HOLD_PREFLIGHT_INPUT_UNKNOWN")
 
 
 if __name__ == "__main__":

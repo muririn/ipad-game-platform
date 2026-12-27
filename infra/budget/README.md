@@ -131,3 +131,14 @@ CLIの固定キー・型で絞る。既存ロールの実効権限との積集�
 
 \`python3 -B infra/budget/test_monitor_preflight_workflow.py\` で固定境界と
 互換性検査を偽CLIにより再現できる。実AWS接続はこの試験の対象外。
+
+### 固定診断（#666）
+
+成功は従来の照合結果のまま。停止は \`HOLD_PREFLIGHT_<段階>_<分類>\`
+一行のみ。段階は INPUT、STS_FIRST、STACK、BUDGET、TAG、STS_LAST。
+CLIの実行失敗は止まった呼び出し、内容の照合失敗は証明できなかった対象を指す。
+AUTHZは明示拒否であり拒否した権限層は特定しない。AUTH_ENVは認証・CLI環境、
+USAGEはCLI入力、SERVICE_UNKNOWNは特定対象の既知の不存在・拒否に分類できない
+サービスエラー、UNPARSEDは形式・終了状態の不一致、INCOMPLETEはページ未完、
+TIMEOUTはローカルのCLI期限超過。未知でも原文・ID・入力を出さない。
+このコード変更は過去の未分類エラーの原因を示さず、再実行を許可しない。
