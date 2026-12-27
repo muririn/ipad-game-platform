@@ -83,3 +83,16 @@ python3 -B infra/budget/test_monitor_readback.py
 実行結果・標準出力・標準エラーを確認する。ここにはSecretを取得するWFも
 AWS操作も含めない。将来つなぐ場合は、mainの手動実行専用かつ production
 Environment Secret のみに制限し、入力検査ジョブにAWS認証を付与しない。
+
+### GitHubで通知先の形式を確認
+
+`Check production budget alert input` は所有者が当リポジトリの
+`main` から手動実行する場合だけ対象。AWS認証、引数欄、成果物は使わない。
+必要なら所有者が GitHub の `production` 環境に
+`PRODUCTION_BUDGET_ALERT_EMAIL` を直接登録する。値をチャットやIssueに書かない。
+
+GitHubのsecretsコンテキストは環境より広い範囲の同名Secretも解決する。
+初回実行前に名前のメタデータだけを確認し、リポジトリ・組織側にはこの名前を
+登録しない。名前の衝突、設定範囲またはmain限定の環境保護が不明なら実行しない。
+このWFはSecretの登録元やメール受信を証明しない。
+[GitHubのSecretの優先順位](https://docs.github.com/en/actions/reference/security/secrets)。
