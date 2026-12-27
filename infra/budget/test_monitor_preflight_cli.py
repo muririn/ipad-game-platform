@@ -15,7 +15,7 @@ TAG_REPLY = {"CostAllocationTags": [{"TagKey": TAG, "Status": "Active", "Type": 
 SECRET = "unpublishable-dummy-secret"
 BASE = {
     "get-caller-identity": [0, json.dumps(IDENTITY), ""],
-    "describe-stacks": [254, "", f"An error occurred (ValidationError) when calling the DescribeStacks operation: Stack with id {STACK} does not exist"],
+    "describe-stacks": [254, "", f"aws: [ERROR]: An error occurred (ValidationError) when calling the DescribeStacks operation: Stack with id {STACK} does not exist"],
     "describe-budget": [254, "", f"An error occurred (NotFoundException) when calling the DescribeBudget operation: {SECRET}"],
     "list-cost-allocation-tags": [0, json.dumps(TAG_REPLY), ""],
 }
@@ -62,8 +62,12 @@ raise SystemExit(rc)
         self.assertEqual(len(calls), len(want))
         for call, (service, operation, region, options) in zip(calls, want):
             self.assertEqual(call[:4], [service, operation, "--region", region])
-            self.assertIn("--no-paginate", call)
-            self.assertEqual(call[13:], options)
+            self.assertEqual(call[4:], ["--output", "json", "--cli-error-format", "legacy",
+                                        "--no-cli-pager", "--no-cli-auto-prompt", "--no-paginate",
+                                        "--cli-connect-timeout", "5", "--cli-read-timeout", "8", *options])
+
+    def test_unsupported_legacy_format_fails_closed(self):
+        self.run_fake("HOLD_CLI_FAILURE", {"get-caller-identity": [252, "", "Unknown options: --cli-error-format,legacy"]})
 
     def test_denied_versus_other_target(self):
         self.run_fake("HOLD_CLI_DENIED", {"describe-budget": [254, "", f"An error occurred (AccessDeniedException) when calling the DescribeBudget operation: {SECRET}"]})

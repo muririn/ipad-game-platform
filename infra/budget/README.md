@@ -104,7 +104,10 @@ GitHubのsecretsコンテキストは環境より広い範囲の同名Secretも�
 実AWSや資格情報は使わない。本番実行はこの変更に含まない。
 
 別途承認された実行元は、固定アカウントを `BUDGET_PREFLIGHT_ACCOUNT` に設定し、
-信頼できるPATHのAWS CLI v2と、STSの短期認証3点を同一ジョブの環境に固定する。
+信頼できるPATHのAWS CLI v2（`--cli-error-format legacy` 対応版）と、
+STSの短期認証3点を同一ジョブの環境に固定する。エラー形式はlegacyを明示し、
+フラグ互換性は[AWS CLI公式リファレンス（2.44.8で記載あり）](https://docs.aws.amazon.com/cli/latest/reference/)を参照し、
+非対応版はその場で不合格として扱う。
 `python3 -B infra/budget/monitor_preflight_cli.py` に追加引数は不要。
 CLI設定／endpoint上書き／プロファイル／メタデータ認証を引き継がず、固定された
 東京のスタック・請求リージョンの予算と専用タグだけを読む。ページ途中、拒否、

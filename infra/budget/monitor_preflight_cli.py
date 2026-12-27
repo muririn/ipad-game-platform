@@ -12,7 +12,7 @@ from reconcile_candidate import APPROVED, Hold, demand
 
 TOKYO = APPROVED["region"]
 BUDGET = APPROVED["budgetName"]
-ERROR = re.compile(r"An error occurred \(([A-Za-z0-9]+)\) when calling the ([A-Za-z]+) operation: ([^\r\n]*)")
+ERROR = re.compile(r"(?:aws: \[ERROR\]: )?An error occurred \(([A-Za-z0-9]+)\) when calling the ([A-Za-z]+) operation: ([^\r\n]*)")
 ACCESS_DENIED = {"AccessDenied", "AccessDeniedException", "UnauthorizedException", "UnauthorizedOperation"}
 
 
@@ -35,7 +35,7 @@ def transport(binary, env, account):
             verb, options, expected = commands[(service, region, op)]
             demand(params == expected, "HOLD_CLI_SCOPE")
             cmd = [binary, service, verb, "--region", region, "--output", "json",
-                   "--no-cli-pager", "--no-cli-auto-prompt", "--no-paginate",
+                   "--cli-error-format", "legacy", "--no-cli-pager", "--no-cli-auto-prompt", "--no-paginate",
                    "--cli-connect-timeout", "5", "--cli-read-timeout", "8", *options]
             result = subprocess.run(cmd, env=env, stdin=subprocess.DEVNULL, capture_output=True,
                                     timeout=15, text=True, encoding="utf-8")
