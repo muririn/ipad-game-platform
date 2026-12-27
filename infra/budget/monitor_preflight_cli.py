@@ -12,7 +12,8 @@ from reconcile_candidate import APPROVED, Hold, demand
 
 TOKYO = APPROVED["region"]
 BUDGET = APPROVED["budgetName"]
-ERROR = re.compile(r"(?:aws: \[ERROR\]: )?An error occurred \(([A-Za-z0-9]+)\) when calling the ([A-Za-z]+) operation: ([^\r\n]*)")
+# CLI 2.42.5 emits this exact suffix with AWS_MAX_ATTEMPTS=1.
+ERROR = re.compile(r"(?:aws: \[ERROR\]: )?An error occurred \(([A-Za-z0-9]+)\) when calling the ([A-Za-z]+) operation(?: \(reached max retries: 0\))?: ([^\r\n]*)")
 ACCESS_DENIED = {
     "AccessDenied", "AccessDeniedException", "AuthorizationDenied", "AuthorizationError",
     "UnauthorizedException", "UnauthorizedOperation", "NotAuthorizedException",

@@ -84,6 +84,25 @@ class MonitorPreflightCliTest(unittest.TestCase):
                                         "--no-cli-pager", "--no-cli-auto-prompt", "--no-paginate",
                                         "--cli-connect-timeout", "5", "--cli-read-timeout", "8", *options])
 
+    def test_runner_cli_2425_terminal_errors(self):
+        def stack_error(code, message, suffix=" (reached max retries: 0)"):
+            return [254, "", f"\naws: [ERROR]: An error occurred ({code}) when calling the DescribeStacks operation{suffix}: {message}\n"]
+
+        absent = f"Stack with id {STACK} does not exist"
+        cases = (
+            (MATCH, stack_error("ValidationError", absent), 5),
+            ("HOLD_PREFLIGHT_STACK_AUTHZ", stack_error("AccessDenied", OUTPUT_CANARY), 2),
+            ("HOLD_PREFLIGHT_STACK_SERVICE_UNKNOWN", stack_error("Throttling", OUTPUT_CANARY), 2),
+            ("HOLD_PREFLIGHT_STACK_SERVICE_UNKNOWN", stack_error("ValidationError", absent + "."), 2),
+            ("HOLD_PREFLIGHT_STACK_UNPARSED", stack_error("ValidationError", absent, " (reached max retries: 1)"), 2),
+            ("HOLD_PREFLIGHT_STACK_UNPARSED", stack_error("ValidationError", absent, f" ({OUTPUT_CANARY})"), 2),
+            ("HOLD_PREFLIGHT_STACK_UNPARSED", stack_error("ValidationError", absent + "\n" + OUTPUT_CANARY), 2),
+            ("HOLD_PREFLIGHT_STACK_UNPARSED", [254, OUTPUT_CANARY, stack_error("ValidationError", absent)[2]], 2),
+        )
+        for verdict, result, call_count in cases:
+            with self.subTest(verdict=verdict):
+                self.assertEqual(len(self.run_fake(verdict, {"describe-stacks": result})), call_count)
+
     def test_unsupported_legacy_format_fails_closed(self):
         self.run_fake("HOLD_PREFLIGHT_STS_FIRST_USAGE", {"get-caller-identity": [252, "", "Unknown options: --cli-error-format,legacy"]})
 
