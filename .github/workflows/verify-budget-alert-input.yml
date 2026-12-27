@@ -1,0 +1,24 @@
+name: Check production budget alert input
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check-input:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository_id == '1499292716' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor_id == '51231871' &&
+      github.triggering_actor == 'muririn'
+    environment: production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Report input status without displaying the value
+        env:
+          BUDGET_ALERT_EMAIL: ${{ secrets.PRODUCTION_BUDGET_ALERT_EMAIL }}
+        run: python3 -I -B infra/budget/monitor_input.py
