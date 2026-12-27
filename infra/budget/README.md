@@ -96,3 +96,17 @@ GitHubのsecretsコンテキストは環境より広い範囲の同名Secretも�
 登録しない。名前の衝突、設定範囲またはmain限定の環境保護が不明なら実行しない。
 このWFはSecretの登録元やメール受信を証明しない。
 [GitHubのSecretの優先順位](https://docs.github.com/en/actions/reference/security/secrets)。
+
+### CLIによる事前読み取り（#662）
+
+`python3 -B infra/budget/test_monitor_preflight_cli.py` は一時ディレクトリの
+偽AWS CLIで入口を実行し、対象・リージョン・引数・公開出力を検査する。
+実AWSや資格情報は使わない。本番実行はこの変更に含まない。
+
+別途承認された実行元は、固定アカウントを `BUDGET_PREFLIGHT_ACCOUNT` に設定し、
+信頼できるPATHのAWS CLI v2と、STSの短期認証3点を同一ジョブの環境に固定する。
+`python3 -B infra/budget/monitor_preflight_cli.py` に追加引数は不要。
+CLI設定／endpoint上書き／プロファイル／メタデータ認証を引き継がず、固定された
+東京のスタック・請求リージョンの予算と専用タグだけを読む。ページ途中、拒否、
+時間切れや不明は停止し、AWS原文・機微情報は出力しない。
+判定一致は通知作成や配備の承認ではなく、実行WFと実効権限は別の受入とする。
