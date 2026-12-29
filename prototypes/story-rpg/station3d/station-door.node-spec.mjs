@@ -111,3 +111,38 @@ for(const [width,height] of [[390,844],[820,1180],[1180,820]]){
     });
   }
 }
+
+test('station noticeboard is walk-up only and leaves progress and saves alone',()=>{
+  const ids=new Map(), listeners=new Map();
+  let writes=0;
+  const document={getElementById:get,addEventListener(){},contains:node=>[...ids.values()].includes(node)};
+  const context=new Proxy({createLinearGradient:()=>({addColorStop(){}}),measureText:()=>({width:12})},{get:(target,key)=>target[key]??(()=>{})});
+  function get(id){
+    if(!ids.has(id))ids.set(id,{clientWidth:390,clientHeight:844,dataset:{},style:{setProperty(){}},getBoundingClientRect:()=>({left:0,top:0,width:100,height:100}),getContext:()=>context,focus(){document.activeElement=this},addEventListener(){},setAttribute(){}});
+    return ids.get(id);
+  }
+  runInNewContext(source+`
+    const key=name=>listeners.get('keydown')({key:name,preventDefault(){}});
+    el('begin').onclick();
+    P.x=4.95; P.z=-3.45; hud();
+    assert(el('act').disabled); key('e'); assert.equal(state,'play');
+    pad.onpointerdown({pointerId:1,clientX:50,clientY:0});
+    for(let i=1;i<=42;i++)tick(i*16);
+    pad.onpointerup({pointerId:1});
+    assert(stationInside&&free(P.x,P.z));
+    assert.equal(el('act').textContent,'しらべる');
+    el('act').focus(); el('act').onclick();
+    assert.equal(el('modal-title').textContent,'待合室の掲示板');
+    const copy=el('modal-copy').textContent;
+    assert.equal(document.activeElement,el('modal-primary'));
+    el('modal-primary').onclick();
+    assert.equal(document.activeElement,el('act'));
+    el('pad').focus(); key('e');
+    assert.equal(el('modal-copy').textContent,copy);
+    key('Escape'); assert.equal(document.activeElement,el('pad'));
+    assert.equal(step,0); assert.equal(getWrites(),0);
+    P.x=0;P.z=1.3;interact();close();assert.equal(step,1);
+    P.x=3;P.z=-1.3;interact();close();assert.equal(step,2);
+    assert.equal(getWrites(),0);
+  `,{document,devicePixelRatio:1,matchMedia:()=>({matches:false}),addEventListener:(type,handler)=>listeners.set(type,handler),requestAnimationFrame(){},assert,listeners,localStorage:{getItem:()=>null,setItem:()=>{writes++}},getWrites:()=>writes});
+});

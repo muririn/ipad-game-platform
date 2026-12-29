@@ -1,0 +1,72 @@
+name: AWS Tokyo budget preflight (read only)
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  preflight:
+    if: >-
+      github.repository_id == '1499292716' &&
+      github.actor_id == '51231871' &&
+      github.actor == 'muririn' &&
+      github.triggering_actor == 'muririn' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Verify offline tool compatibility before requesting credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v python3 >/dev/null || ! command -v aws >/dev/null ||
+             ! env -i PATH="$PATH" AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null AWS_EC2_METADATA_DISABLED=true \
+                aws sts get-caller-identity --generate-cli-skeleton input --region ap-northeast-1 \
+                --cli-error-format legacy --no-cli-auto-prompt --no-cli-pager >/dev/null 2>&1; then
+            printf '%s\n' 'HOLD_PREFLIGHT_TOOLS'
+            exit 1
+          fi
+      - name: Resolve the developer role in the already configured account
+        id: role
+        shell: bash
+        env:
+          SMOKE_ROLE_ARN: ${{ secrets.AWS_OIDC_SMOKE_ROLE_ARN }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$SMOKE_ROLE_ARN" =~ ^arn:aws:iam::([0-9]{12}):role/[A-Za-z0-9+=,.@_/-]+$ ]]; then
+            echo 'HOLD_PREFLIGHT_ACCOUNT' >&2
+            exit 1
+          fi
+          account="${BASH_REMATCH[1]}"
+          arn="arn:aws:iam::${account}:role/ipad-game-github-developer"
+          printf '::add-mask::%s\n::add-mask::%s\n' "$account" "$arn"
+          printf 'arn=%s\naccount=%s\n' "$arn" "$account" >> "$GITHUB_OUTPUT"
+      - name: Request short-lived developer credentials
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ steps.role.outputs.arn }}
+          allowed-account-ids: ${{ steps.role.outputs.account }}
+          aws-region: ap-northeast-1
+          audience: sts.amazonaws.com
+          role-duration-seconds: 900
+          role-session-name: ipad-game-budget-preflight
+          disable-retry: true
+          unset-current-credentials: true
+          mask-aws-account-id: true
+          inline-session-policy: >-
+            {"Version":"2012-10-17","Statement":[
+              {"Effect":"Allow","Action":["ce:ListCostAllocationTags"],"Resource":"*","Condition":{"StringEquals":{"aws:RequestedRegion":"us-east-1"}}},
+              {"Effect":"Allow","Action":["cloudformation:DescribeStacks"],"Resource":"arn:aws:cloudformation:ap-northeast-1:${{ steps.role.outputs.account }}:stack/ipad-game-budget-guard/*"},
+              {"Effect":"Allow","Action":["budgets:ViewBudget"],"Resource":"arn:aws:budgets::${{ steps.role.outputs.account }}:budget/ipad-game-monthly-cost-guard"}
+            ]}
+      - name: Report only the fixed preflight verdict
+        shell: bash
+        env:
+          BUDGET_PREFLIGHT_ACCOUNT: ${{ steps.role.outputs.account }}
+        run: python3 -B infra/budget/monitor_preflight_cli.py

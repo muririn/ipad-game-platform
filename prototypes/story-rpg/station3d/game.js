@@ -31,6 +31,7 @@ function roof(x,y,z,w,d,h,color){
 }
 function slab(x,z,w,d,y,c){poly([[x-w/2,y,z-d/2],[x+w/2,y,z-d/2],[x+w/2,y,z+d/2],[x-w/2,y,z+d/2]],c, .005);}
 const shelf=[4.20,-4.65,.90,.24];
+const noticeboard={x:5.57,z:-5.5};
 const ticket=[4.72,.73,-5.10];
 const ticketKey='empty-seat-station3d:optional-ticket:v1';
 let ticketHit=null;
@@ -78,6 +79,9 @@ box(3.55,0,-4.8,.1,1.57,1.7,'#97aba0');
 box(6.35,0,-4.8,.1,1.57,1.7,'#97aba0');
 box(4.95,0,-5.6,2.9,1.57,.1,'#97aba0');
 box(4.95,.85,-5.51,.33,.36,.14,'#e4a052');
+box(noticeboard.x,.88,noticeboard.z,.65,.43,.10,'#695267');
+box(noticeboard.x,.93,noticeboard.z+.06,.53,.33,.025,'#ebddb8');
+for(const dx of [-.14,.13])box(noticeboard.x+dx,1.01,noticeboard.z+.08,.15,.17,.014,'#f8f1dc');
 box(shelf[0],0,shelf[1],shelf[2],1.36,shelf[3],'#695267');
 box(shelf[0],.65,shelf[1],shelf[2]+.02,.07,shelf[3]+.025,'#aa836e');
 box(4.64,.01,-4.94,.22,.015,.12,'#d9cdb2');
@@ -245,16 +249,16 @@ const navKeys=new Set(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','w','a','s
 addEventListener('keydown',e=>{if(state==='play'&&navKeys.has(e.key)){pressed.add(e.key);e.preventDefault();}if(state==='play'&&!e.repeat&&e.key==='e')interact();if(e.key==='Escape'&&state==='modal'){e.preventDefault();close();}});
 addEventListener('keyup',e=>pressed.delete(e.key));addEventListener('blur',clear);document.addEventListener('visibilitychange',clear);
 function free(x,z){return x>=-6.1&&x<=6.1&&z>=-6.7&&z<=7.15&&Math.hypot(x-Y.x,z-Y.z)>=.62&&!obstacles.some(([a,b,w,d])=>Math.abs(x-a)<w/2+.23&&Math.abs(z-b)<d/2+.23);}
-function near(){if(step===1&&dist(S)<1.53)return 'bench';if(dist(Y)<1.52)return 'yui';return '';}
+function near(){if(step===1&&dist(S)<1.53)return 'bench';if(dist(Y)<1.52)return 'yui';if(stationInside&&dist(noticeboard)<.78)return 'noticeboard';return '';}
 function goal(){return ['駅舎の前にいるユイに近づく','空席のベンチを調べる','ユイに空席のことを話す','試遊クリア。駅を自由に歩けます。'][step];}
 function hud(){
- const playing=state==='play', n=near(),who=n==='bench'?'空席のベンチ':n==='yui'?'ユイ':'';
+ const playing=state==='play', n=near(),who=n==='bench'?'空席のベンチ':n==='yui'?'ユイ':n==='noticeboard'?'待合室の掲示板':'';
  for(const k of ['menu','act','pad','quest','near'])el(k).hidden=!playing;
  if(el('quest').textContent!==goal())el('quest').textContent=goal();
  const hint=who?'近く：'+who:'目的の近くで操作できます';
  if(el('near').textContent!==hint)el('near').textContent=hint;
  el('act').disabled=!n;
- el('act').textContent=n==='bench'?'しらべる':'はなす';
+ el('act').textContent=n==='bench'||n==='noticeboard'?'しらべる':'はなす';
 }
 function tick(now){
  const dt=Math.min(.037,(now-last)/1000||0);last=now;
@@ -296,7 +300,9 @@ function talk(copy,mood='normal'){panel({label:'駅舎の前',title:'ユイ',cop
 function interact(){
  if(state!=='play')return;
  const at=near();
- if(at==='yui'){
+ if(at==='noticeboard'){
+  panel({label:'待合室',title:'待合室の掲示板',copy:'紙が二枚、画びょうで留めてある。古いほうは端が丸まっている。'});
+ }else if(at==='yui'){
  if(step===0){step=1;talk('来てくれたんだ。ねえ、窓の向こうにひとつだけ乾いた席がある。あれ、誰の席だと思う？','worried');}
  else if(step===2){step=3;talk('誰の名前も書いてないね。じゃあ、次にここへ来た人のために、空けておこう。','happy');}
  else if(ticketFound)talk('窓の模様、覚えてる。雨がやむまで、お客さんに貸していた席の印だよ。','happy');

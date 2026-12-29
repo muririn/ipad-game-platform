@@ -1,0 +1,56 @@
+name: Diagnose first held storage audit (read only)
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: held-storage-first-audit-diagnostic
+  cancel-in-progress: false
+jobs:
+  audit:
+    if: >-
+      github.repository_id == '1499292716' &&
+      github.actor_id == '51231871' &&
+      github.triggering_actor == 'muririn' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Test the read-only boundary without AWS credentials
+        run: python3 -B infra/preflight/test_historical_held_storage_audit.py
+      - name: Scope the audit session to evidence reads
+        id: scope
+        env:
+          SMOKE_ROLE_ARN: ${{ secrets.AWS_OIDC_SMOKE_ROLE_ARN }}
+        run: |
+          set -euo pipefail
+          [[ "$SMOKE_ROLE_ARN" =~ ^arn:aws:iam::([0-9]{12}):role/[A-Za-z0-9_+=,.@/-]+$ ]]
+          account="${BASH_REMATCH[1]}"
+          role="arn:aws:iam::$account:role/ipad-game-github-developer"
+          printf '::add-mask::%s\n::add-mask::%s\n' "$account" "$role"
+          policy="$(jq -cn --arg s "arn:aws:cloudformation:ap-northeast-1:$account:stack/ipad-game-app-storage/*" '{Version:"2012-10-17",Statement:[{Effect:"Allow",Action:"cloudtrail:LookupEvents",Resource:"*",Condition:{StringEquals:{"aws:RequestedRegion":"ap-northeast-1"}}},{Effect:"Allow",Action:"cloudformation:DescribeChangeSet",Resource:$s}]}')"
+          printf 'account=%s\nrole=%s\npolicy=%s\n' "$account" "$role" "$policy" >> "$GITHUB_OUTPUT"
+      - name: Obtain temporary read-only credentials
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e
+        with:
+          role-to-assume: ${{ steps.scope.outputs.role }}
+          allowed-account-ids: ${{ steps.scope.outputs.account }}
+          aws-region: ap-northeast-1
+          role-duration-seconds: 900
+          role-session-name: ipad-game-held-storage-audit
+          mask-aws-account-id: true
+          unset-current-credentials: true
+          inline-session-policy: ${{ steps.scope.outputs.policy }}
+      - name: Read only the original preview audit
+        env:
+          EXPECTED_ACCOUNT: ${{ steps.scope.outputs.account }}
+          AUDIT_GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -B infra/preflight/historical_held_storage_audit.py

@@ -64,6 +64,13 @@ No automatic publication. Physical handheld verification and production access a
 
 At rest within conversation range, a side-on framing keeps both characters visible. Walking resumes the default camera without changing positions, collision, dialogue or saves. The cut still needs human handheld comfort testing.
 
+### 待合室の掲示板の確認（#613）
+駅の入口から操作パッドで待合室に入り、奥の右手に立つと「しらべる」が表示される。
+ボタンとキーボードの E で同じ掲示板が開き、閉じるボタンと Escape で元の操作に戻る。
+入口の外では開かず、ユイの会話・ベンチの進行・保存に影響しない。
+回帰は `node --test prototypes/story-rpg/station3d/station-door.node-spec.mjs`。
+実機と配信版はこの検査の対象外。
+
 ### Station progress record validation (#614)
 
 Run `node --test prototypes/story-rpg/station3d/station-progress-save.node-spec.mjs`

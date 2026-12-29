@@ -1,0 +1,75 @@
+name: Reconcile historical held storage (read only)
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: held-storage-reconcile-readonly
+  cancel-in-progress: false
+jobs:
+  audit:
+    if: >-
+      github.repository_id == '1499292716' &&
+      github.actor_id == '51231871' &&
+      github.triggering_actor == 'muririn' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Test the read-only boundary without AWS credentials
+        run: |
+          python3 -B -m unittest discover -s infra/preflight -p 'test_historical_held_storage*.py'
+          python3 -B infra/preflight/test_historical_reconcile_readonly.py
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 6b3af7019241e78ef73f9f8309f7f0931a7c3510
+          path: historical-source
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: historical-source/.nvmrc
+      - name: Rebuild the fixed historical bundle before obtaining credentials
+        working-directory: historical-source/infra/storage
+        run: |
+          set -euo pipefail
+          npm ci
+          npm test
+          node first-release.mjs "$RUNNER_TEMP/held-original"
+          printf '7830eff3e744c6409447b9221739982a678c1c7c19f7d5171151127aaf813468  %s\n' "$RUNNER_TEMP/held-original/storage.template.json" | sha256sum -c -
+      - name: Scope the audit session to evidence reads
+        id: scope
+        env:
+          SMOKE_ROLE_ARN: ${{ secrets.AWS_OIDC_SMOKE_ROLE_ARN }}
+        run: |
+          set -euo pipefail
+          [[ "$SMOKE_ROLE_ARN" =~ ^arn:aws:iam::([0-9]{12}):role/[A-Za-z0-9_+=,.@/-]+$ ]]
+          account="${BASH_REMATCH[1]}"
+          role="arn:aws:iam::$account:role/ipad-game-github-developer"
+          printf '::add-mask::%s\n::add-mask::%s\n' "$account" "$role"
+          policy="$(jq -cn --arg s "arn:aws:cloudformation:ap-northeast-1:$account:stack/ipad-game-app-storage/*" '{Version:"2012-10-17",Statement:[{Effect:"Allow",Action:"cloudtrail:LookupEvents",Resource:"*",Condition:{StringEquals:{"aws:RequestedRegion":"ap-northeast-1"}}},{Effect:"Allow",Action:["cloudformation:DescribeChangeSet","cloudformation:GetTemplate","cloudformation:DescribeStacks","cloudformation:ListStackResources","cloudformation:ListChangeSets"],Resource:$s},{Effect:"Deny",NotAction:["sts:GetCallerIdentity","cloudtrail:LookupEvents","cloudformation:DescribeChangeSet","cloudformation:GetTemplate","cloudformation:DescribeStacks","cloudformation:ListStackResources","cloudformation:ListChangeSets"],Resource:"*"}]}')"
+          printf 'account=%s\nrole=%s\npolicy=%s\n' "$account" "$role" "$policy" >> "$GITHUB_OUTPUT"
+      - name: Obtain temporary read-only credentials
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e
+        with:
+          role-to-assume: ${{ steps.scope.outputs.role }}
+          allowed-account-ids: ${{ steps.scope.outputs.account }}
+          aws-region: ap-northeast-1
+          role-duration-seconds: 900
+          role-session-name: ipad-held-storage-reconcile-ro
+          mask-aws-account-id: true
+          unset-current-credentials: true
+          inline-session-policy: ${{ steps.scope.outputs.policy }}
+      - name: Reconcile the original template and empty stack without a write path
+        env:
+          EXPECTED_ACCOUNT: ${{ steps.scope.outputs.account }}
+          AUDIT_GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -B infra/preflight/historical_reconcile_readonly.py "$RUNNER_TEMP/held-original"

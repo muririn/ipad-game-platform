@@ -112,6 +112,38 @@ describe('project board lifecycle', () => {
     expect(transition('ブロック中', 'Todo')).toBeUndefined();
   });
 
+  it('keeps a live-work issue out of Done until operational acceptance', async () => {
+    const n = 570;
+    const branch = 'feature/570';
+    const head = {repo: repository, ref: branch};
+    const historical = {...merged, head};
+    const review = pr({head});
+    const run = (state, pulls, exists = true) => synchronize({
+      n, dryRun: true,
+      read: async path => {
+        if (path === '/issues/570') return {
+          number: n, node_id: 'issue-id', state,
+          repository_url: 'https://api.github.com/repos/muririn/ipad-game-platform',
+        };
+        if (path === '/git/ref/heads/feature/570') return exists ? {ref: 'refs/heads/feature/570'} : null;
+        if (path === '/pulls?state=all&base=main&head=muririn%3Afeature%2F570&per_page=100') return pulls;
+        throw new Error('Unexpected endpoint');
+      },
+      graphql: async () => ({
+        viewer: {login: 'muririn'}, user: {projectV2: {
+          id: 'board', number: 1, field: {id: 'field', options: sortOptions},
+        }},
+      }),
+    });
+    await expect(run('open', [historical])).resolves.toEqual({desired: 'In Progress', changed: false});
+    await expect(run('open', [historical, review])).resolves.toEqual({desired: 'In Review', changed: false});
+    await expect(run('open', [historical], false)).resolves.toEqual({desired: 'Todo', changed: false});
+    await expect(run('closed', [historical])).resolves.toEqual({desired: 'Done', changed: false});
+    await expect(run(undefined, [historical])).rejects.toThrow('Missing live-acceptance issue state');
+    expect(statusFromFacts(117, [merged], false)).toBe('Done');
+    expect(transition('Done', 'In Progress')).toBeUndefined();
+  });
+
   it('adds the issue to the fixed project and writes the pinned item, field and option', async () => {
     const f = fixture({pulls: [pr()]});
     expect(await f.run()).toEqual({desired: 'In Review', changed: true});

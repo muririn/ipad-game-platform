@@ -1,0 +1,104 @@
+name: Apply held Tokyo storage only
+on:
+  workflow_dispatch:
+    inputs:
+      preview_run:
+        description: Successful fresh storage preview run ID
+        required: true
+        type: string
+      preview_attempt:
+        description: Exact attempt of that preview
+        required: true
+        type: string
+      confirm:
+        description: Keep ingress disabled; create only the five held storage resources
+        required: true
+        type: choice
+        options: [hold, create-held-storage-only]
+        default: hold
+permissions: {}
+concurrency:
+  group: held-storage-bootstrap
+  cancel-in-progress: false
+jobs:
+  apply:
+    if: >-
+      github.repository_id == '1499292716' &&
+      github.actor_id == '51231871' &&
+      github.triggering_actor == 'muririn' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      github.run_attempt == '1' &&
+      inputs.confirm == 'create-held-storage-only'
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: '.nvmrc'
+      - name: Test and synthesize before opening an AWS session
+        id: bundle
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -B -m unittest discover -s infra/preflight -p 'test_held_storage*.py'
+          python3 -B infra/preflight/test_stopped_storage_preview.py
+          python3 -B infra/preflight/test_audit_held_storage.py
+          cd infra/storage
+          npm ci
+          npm test
+          node first-release.mjs "$RUNNER_TEMP/held-storage"
+          sha="$(sha256sum "$RUNNER_TEMP/held-storage/storage.template.json" | cut -d' ' -f1)"
+          [[ "$sha" =~ ^[0-9a-f]{64}$ ]]
+          printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
+      - name: Limit the temporary session to one storage change set
+        id: scope
+        env:
+          SMOKE_ROLE_ARN: ${{ secrets.AWS_OIDC_SMOKE_ROLE_ARN }}
+          STORAGE_PREVIEW_RUN: ${{ inputs.preview_run }}
+          STORAGE_PREVIEW_ATTEMPT: ${{ inputs.preview_attempt }}
+        run: |
+          set -euo pipefail
+          [[ "$SMOKE_ROLE_ARN" =~ ^arn:aws:iam::([0-9]{12}):role/[A-Za-z0-9_+=,.@/-]+$ ]]
+          account="${BASH_REMATCH[1]}"
+          role="arn:aws:iam::$account:role/ipad-game-github-developer"
+          printf '::add-mask::%s\n::add-mask::%s\n' "$account" "$role"
+          policy="$(PYTHONPATH=infra/preflight python3 -B - "$account" <<'PY'
+          import os
+          import sys
+          from held_storage_policy import policy
+          out = policy(sys.argv[1], os.environ['STORAGE_PREVIEW_RUN'], os.environ['STORAGE_PREVIEW_ATTEMPT'])
+          if len(out) > 2048:
+              raise SystemExit("Session scope exceeds STS inline limit")
+          print(out)
+          PY
+          )"
+          printf 'account=%s\nrole=%s\npolicy=%s\n' "$account" "$role" "$policy" >> "$GITHUB_OUTPUT"
+      - name: Obtain temporary credentials for the existing developer role
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e
+        with:
+          role-to-assume: ${{ steps.scope.outputs.role }}
+          allowed-account-ids: ${{ steps.scope.outputs.account }}
+          aws-region: ap-northeast-1
+          role-duration-seconds: 900
+          role-session-name: ipad-game-held-storage-apply
+          mask-aws-account-id: true
+          unset-current-credentials: true
+          inline-session-policy: ${{ steps.scope.outputs.policy }}
+      - name: Verify audit, apply once, and read back
+        env:
+          EXPECTED_ACCOUNT: ${{ steps.scope.outputs.account }}
+          EXPECTED_TEMPLATE_SHA256: ${{ steps.bundle.outputs.sha }}
+          STORAGE_PREVIEW_RUN: ${{ inputs.preview_run }}
+          STORAGE_PREVIEW_ATTEMPT: ${{ inputs.preview_attempt }}
+          STORAGE_APPROVAL: ${{ inputs.confirm }}
+          STORAGE_GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -B infra/preflight/held_storage_cli.py apply "$RUNNER_TEMP/held-storage"

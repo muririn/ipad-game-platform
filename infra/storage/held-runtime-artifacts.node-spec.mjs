@@ -30,16 +30,23 @@ test('held ZIP candidate adds only the private bucket and TLS policy to the exac
     assert.equal(bucket.DeletionPolicy,'Retain');
     assert.equal(bucket.UpdateReplacePolicy,'Retain');
     assert.equal(policy.DeletionPolicy,'Retain');
+    assert.equal(policy.UpdateReplacePolicy,'Retain');
     assert.deepEqual(bucket.Properties.PublicAccessBlockConfiguration, {
       BlockPublicAcls:true, BlockPublicPolicy:true, IgnorePublicAcls:true, RestrictPublicBuckets:true,
     });
     assert.equal(bucket.Properties.BucketEncryption.ServerSideEncryptionConfiguration[0]
       .ServerSideEncryptionByDefault.SSEAlgorithm,'AES256');
     assert.equal(bucket.Properties.VersioningConfiguration.Status,'Enabled');
+    assert.deepEqual(bucket.Properties.OwnershipControls,{Rules:[{ObjectOwnership:'BucketOwnerEnforced'}]});
+    assert.equal(bucket.Properties.LifecycleConfiguration,undefined);
     assert.deepEqual(policy.Properties.Bucket,{Ref:bucketId});
     const [tls] = policy.Properties.PolicyDocument.Statement;
     assert.equal(policy.Properties.PolicyDocument.Statement.length,1);
     assert.equal(tls.Effect,'Deny');
+    assert.equal(tls.Action,'s3:*');
+    assert.deepEqual(tls.Principal,{AWS:'*'});
+    const arn = {'Fn::GetAtt':[bucketId,'Arn']};
+    assert.deepEqual(tls.Resource,[arn,{'Fn::Join':['',[arn,'/*']]}]);
     assert.deepEqual(tls.Condition,{Bool:{'aws:SecureTransport':'false'}});
   } finally {
     rmSync(dir,{recursive:true,force:true});

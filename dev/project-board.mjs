@@ -8,6 +8,8 @@ const repoId = 1499292716;
 const api = 'https://api.github.com';
 const projectNumber = 1;
 const verifyWorkflowId = 456588732;
+// Operational acceptance in #529 requires live evidence, not a merged code PR.
+const liveAcceptanceIssues = new Set([566, 567, 570, 572, 575, 577, 580, 581, 605]);
 const statuses = ['Todo', 'In Progress', 'In Review', 'Done'];
 const validNumber = n => Number.isSafeInteger(n) && n > 0;
 function issueNumber(v) {
@@ -75,12 +77,16 @@ export async function routeEvent(event, payload, dispatchOnMain, read, recordBra
   }
 }
 
-export function statusFromFacts(n, pulls, branchExists, branch = canonicalBranch(n)) {
+export function statusFromFacts(n, pulls, branchExists, branch = canonicalBranch(n), issueState) {
   if (!validNumber(n) || createBranchNumber(branch) !== n || !Array.isArray(pulls) || pulls.length >= 100 || typeof branchExists !== 'boolean') {
     throw new Error('Incomplete repository facts');
   }
   const relevant = pulls.filter(pr => matchingPull(pr, branch));
-  if (relevant.some(pr => pr.state === 'closed' && typeof pr.merged_at === 'string' && pr.merged_at.length > 0)) return 'Done';
+  const requiresLiveAcceptance = liveAcceptanceIssues.has(n);
+  if (requiresLiveAcceptance && !['open', 'closed'].includes(issueState)) {
+    throw new Error('Missing live-acceptance issue state');
+  }
+  if ((!requiresLiveAcceptance || issueState === 'closed') && relevant.some(pr => pr.state === 'closed' && typeof pr.merged_at === 'string' && pr.merged_at.length > 0)) return 'Done';
   if (relevant.some(pr => pr.state === 'open')) return 'In Review';
   return branchExists ? 'In Progress' : 'Todo';
 }
@@ -122,7 +128,7 @@ export async function synchronize({n, read, graphql, dryRun, createdBranch, open
     const ref = await read(`/git/ref/heads/${branch}`, true);
     if (ref !== null && ref?.ref !== `refs/heads/${branch}`) throw new Error('Unexpected branch response');
     if (manual && routedBranch && ref === null) throw new Error('Manual branch does not exist');
-    desired = statusFromFacts(n, pulls, ref !== null, branch);
+    desired = statusFromFacts(n, pulls, ref !== null, branch, issue.state);
     // A stale event for a deleted/closed branch cannot downgrade parallel work.
     if (routedBranch && desired === 'Todo') return {desired: null, changed: false};
   }

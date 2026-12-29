@@ -169,3 +169,10 @@ References: [DynamoDB transaction IAM](https://docs.aws.amazon.com/amazondynamod
 通常の合成は設定なしのまま。対象の認証済み構成を確認した後に限り、保護プランで `enableHomeTourParameters: true` を明示できる。本人の Cognito sub・本人限定 Sites の URL は合成入力、GitHub、ビルド成果物、スタック出力または操作ログに書かず、承認済みの配布時に NoEcho パラメータとして両方を渡す。この合成は入口を開かない。本人以外にリンクが出ず、元の Sites も本人限定のままであることを確認する。
 
 本人・URL・無効化を変更する場合はいずれも新しい非機密の `HomeTourConfigGeneration` を指定する。無効化は両値を空にする（以前の値を再利用しない）。変更セットに Function の設定更新、ReleaseVersion の置換、LiveAlias の新版への更新がそろわなければ適用しない。設定を変更したのに世代番号を据え置く操作は禁止。NoEcho は取得権限の代わりにならないため、関数設定と保持された旧版への読み取り・呼び出し権限も既存の保護境界内に限る。無効化・本人変更後に旧設定の版を再公開しない。
+
+### 停止候補の認証契約（#572）
+
+`infra/storage` で `node --test runtime/stack.node-spec.mjs` を実行する。
+停止候補は招待制の単一ユーザープール・クライアントと同じ発行者をLambdaへ渡し、
+予約枠0、APIと呼出権限なしのままであることを合成結果から確認する。
+これは模擬入力の検査で、実際の認証、JWT付きAPI、配信を開始しない。

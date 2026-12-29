@@ -184,5 +184,13 @@ class MonitorOnly(unittest.TestCase):
         self.assertEqual(second["Resources"]["MonthlyBudget"]["Properties"]["Budget"]["BudgetLimit"]["Amount"], 16)
 
 
+def load_tests(loader, baseline, _pattern):
+    # Include the pure evidence fixtures in the existing offline budget check.
+    from pathlib import Path
+    evidence = Path(__file__).with_name("billing-evidence")
+    baseline.addTests(loader.discover(str(evidence), pattern="test_*.py"))
+    return baseline
+
+
 if __name__ == "__main__":
     unittest.main()
