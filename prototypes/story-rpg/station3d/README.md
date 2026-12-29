@@ -70,3 +70,16 @@ At rest within conversation range, a side-on framing keeps both characters visib
 入口の外では開かず、ユイの会話・ベンチの進行・保存に影響しない。
 回帰は `node --test prototypes/story-rpg/station3d/station-door.node-spec.mjs`。
 実機と配信版はこの検査の対象外。
+
+### Station progress record validation (#614)
+
+Run `node --test prototypes/story-rpg/station3d/station-progress-save.node-spec.mjs`
+from the repository root. The pure validator accepts a Station v1 record with an
+ordered prefix of confirmed events: first Yui conversation, bench inspection,
+then report back to Yui. Repeat events do not advance the ordinal; unknown,
+skipped, or out-of-order first occurrences discard the record. Missing progress
+returns no restoration, not an inferred result from the optional ticket.
+
+No storage is accessed. The validator is not wired into the Station or composer,
+does not establish the source or owner of a record, and does not enable save
+restoration. The authorized reader and actual resume behavior are separate work.
