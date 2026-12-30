@@ -1,0 +1,55 @@
+name: Observe runtime ZIP ingest latch (read only)
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: runtime-ingest-latch-readonly
+  cancel-in-progress: false
+jobs:
+  inspect:
+    if: >-
+      github.repository_id == '1499292716' &&
+      github.actor_id == '51231871' &&
+      github.triggering_actor == 'muririn' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Test fail-closed read boundary
+        run: python3 -B infra/preflight/test_runtime_ingest_latch_read.py
+      - name: Fix the existing account and one role read scope
+        id: scope
+        env:
+          SMOKE_ROLE_ARN: ${{ secrets.AWS_OIDC_SMOKE_ROLE_ARN }}
+        run: |
+          set -euo pipefail
+          [[ "$SMOKE_ROLE_ARN" =~ ^arn:aws:iam::([0-9]{12}):role/[A-Za-z0-9_+=,.@/-]+$ ]] || { echo 'HOLD: account source unavailable'; exit 1; }
+          account="${BASH_REMATCH[1]}"
+          echo "::add-mask::$account"
+          role="arn:aws:iam::$account:role/ipad-game-github-developer"
+          echo "::add-mask::$role"
+          resource="arn:aws:iam::$account:role/ipad-game/release/ipad-game-runtime-ingest"
+          policy="$(jq -cn --arg resource "$resource" '{Version:"2012-10-17",Statement:[{Effect:"Allow",Action:["iam:GetRole","iam:ListAttachedRolePolicies"],Resource:$resource}]}')"
+          printf 'role=%s\naccount=%s\npolicy=%s\n' "$role" "$account" "$policy" >> "$GITHUB_OUTPUT"
+      - name: Request a 15-minute read-only developer session
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e
+        with:
+          role-to-assume: ${{ steps.scope.outputs.role }}
+          aws-region: ap-northeast-1
+          role-duration-seconds: 900
+          role-session-name: ipad-game-runtime-latch-read
+          mask-aws-account-id: true
+          allowed-account-ids: ${{ steps.scope.outputs.account }}
+          inline-session-policy: ${{ steps.scope.outputs.policy }}
+      - name: Classify the dedicated ZIP writer latch without exposing role details
+        env:
+          EXPECTED_ACCOUNT: ${{ steps.scope.outputs.account }}
+        run: python3 -B infra/preflight/runtime_ingest_latch_read.py
