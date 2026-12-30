@@ -59,6 +59,13 @@ jobs:
           sha="$(sha256sum "$RUNNER_TEMP/held-storage/storage.template.json" | cut -d' ' -f1)"
           [[ "$sha" =~ ^[0-9a-f]{64}$ ]]
           printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
+      - name: Verify the exact preview receipt before obtaining AWS credentials
+        env:
+          STORAGE_PREVIEW_RUN: ${{ inputs.preview_run }}
+          STORAGE_PREVIEW_ATTEMPT: ${{ inputs.preview_attempt }}
+          STORAGE_APPROVAL: ${{ inputs.confirm }}
+          STORAGE_GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -B infra/preflight/held_storage_receipt_fetch.py
       - name: Limit the temporary session to one storage change set
         id: scope
         env:

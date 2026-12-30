@@ -41,7 +41,7 @@ class Binding(unittest.TestCase):
             return doc
         return b.run_binding(get, SHA, 42, 2, now)
 
-    def aws(self, events, *, next_token=None, stack=STACK):
+    def aws(self, events, *, next_token=None, stack=STACK, prove_create=None):
         def read(service, op, **kw):
             if op == "lookup-events":
                 self.assertEqual((service, kw["StartTime"], kw["EndTime"]), ("cloudtrail", START, END))
@@ -49,7 +49,7 @@ class Binding(unittest.TestCase):
             self.assertEqual((service, op, kw), ("cloudformation", "describe-change-set", {"ChangeSetName": CID}))
             return dict(StackId=stack, StackName=NAME, ChangeSetId=CID, ChangeSetName=f"{CHANGE}-42-2",
                         CreationTime="2026-12-25T07:58:00.350000+00:00")
-        return b.aws_binding(read, ACCOUNT, 42, 2, (stamp(START), stamp(END)))
+        return b.aws_binding(read, ACCOUNT, 42, 2, (stamp(START), stamp(END)), prove_create=prove_create)
 
     def test_complete_binding_without_optional_cloudtrail_stack_id(self):
         self.assertEqual(self.github(gh_fixture()), (stamp(START), stamp(END)))
@@ -101,6 +101,28 @@ class Binding(unittest.TestCase):
         ):
             with self.subTest(args=args), self.assertRaises(Hold):
                 self.aws(**args)
+
+    def test_absent_type_needs_create_receipt_but_explicit_bad_type_cannot_use_it(self):
+        event = event_fixture()
+        req = event["requestParameters"]
+        target = req["stackName"]
+        del req["changeSetType"]
+        with self.assertRaises(Hold):
+            self.aws([event])
+        seen = []
+        self.assertEqual(self.aws([event], prove_create=lambda *values: seen.append(values)), (STACK, CID))
+        self.assertEqual(seen, [(target, STACK, CID)])
+
+        def invalid(_target, _stack, _cid):
+            raise Hold("RECEIPT_REJECTED")
+
+        with self.assertRaisesRegex(Hold, "^RECEIPT_REJECTED$"):
+            self.aws([event], prove_create=invalid)
+        for issue in ({"ChangeSetType": "CREATE"}, {"changeSetType": None}, {"changeSetType": "UPDATE"},
+                      {"changeSetType": "IMPORT"}, {"changeSetType": "CREATE", "ChangeSetType": "UPDATE"}):
+            event["requestParameters"] = req | issue
+            with self.subTest(issue=issue), self.assertRaises(Hold):
+                self.aws([event], prove_create=lambda *_: self.fail("receipt not allowed"))
 
     def test_every_other_preview_needs_independent_proof(self):
         old = ROOT + f"changeSet/{CHANGE}/{GUID}"

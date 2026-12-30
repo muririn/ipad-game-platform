@@ -62,9 +62,10 @@ def require_audit_scope(condition, group):
         raise AuditScopeHold(group)
 
 
-def aws_binding(read, account, run, attempt, window):
-    """Strict apply binding; a missing audit type is never accepted."""
-    stack, change, _, _ = _aws_binding(read, account, run, attempt, window, historical=False)
+def aws_binding(read, account, run, attempt, window, *, prove_create=None):
+    """A missing type requires independently authenticated exact CREATE evidence."""
+    stack, change, _, _ = _aws_binding(read, account, run, attempt, window, historical=False,
+                                         prove_create=prove_create)
     return stack, change
 
 
@@ -95,7 +96,7 @@ def _audit_type(req):
     return "EXPLICIT_CREATE" if lower in req else "TYPE_ALTERNATE"
 
 
-def _aws_binding(read, account, run, attempt, window, *, historical, classify_type=False):
+def _aws_binding(read, account, run, attempt, window, *, historical, classify_type=False, prove_create=None):
     check = storage.require
     check(re.fullmatch(r"[0-9]{12}", account), "FRESH_ACCOUNT")
     start, end = window
@@ -125,15 +126,13 @@ def _aws_binding(read, account, run, attempt, window, *, historical, classify_ty
         require_audit_scope(target == storage.STACK or guard.stack_id(account, storage.STACK, target),
                             "REQUEST_STACK")
         require_audit_scope(req.get("changeSetName") == name, "REQUEST_NAME")
-        classification = _audit_type(req) if historical else "EXPLICIT_CREATE"
+        classification = _audit_type(req)
         if historical:
             require_audit_scope(classification in ("EXPLICIT_CREATE", "TYPE_MISSING", "TYPE_ALTERNATE"),
                                 classification)
-        else:
-            if classify_type:
-                detail = _audit_type(req)
-                require_audit_scope(detail == "EXPLICIT_CREATE", detail)
-            require_audit_scope(req.get("changeSetType") == "CREATE", "REQUEST_TYPE")
+        elif classification != "EXPLICIT_CREATE":
+            if not (classification == "TYPE_MISSING" and prove_create is not None and not classify_type):
+                raise AuditScopeHold(classification if classify_type else "REQUEST_TYPE")
         require_audit_scope(req.get("onStackFailure") == "DO_NOTHING", "REQUEST_FAILURE_MODE")
         require_audit_scope(all(req.get(k) in (False, None)
                                 for k in ("includeNestedStacks", "importExistingResources")), "REQUEST_FLAGS")
@@ -152,6 +151,9 @@ def _aws_binding(read, account, run, attempt, window, *, historical, classify_ty
           and target in (storage.STACK, live) and report.get("ChangeSetId") == cid
           and report.get("ChangeSetName") == name and report.get("StackName") == storage.STACK
           and start <= aws_stamp(report.get("CreationTime")) <= end, "FRESH_STACK_BOUND")
+    if classification == "TYPE_MISSING" and not historical:
+        require_audit_scope(prove_create is not None, "REQUEST_TYPE")
+        prove_create(target, live, cid)
     return live, cid, classification, report
 
 

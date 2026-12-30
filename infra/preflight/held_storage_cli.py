@@ -13,6 +13,7 @@ import account_preflight as guard
 import audit_held_storage as prior
 import held_storage_binding as binding
 import held_storage_once as once
+import held_storage_receipt as receipt
 import stopped_storage_preview as storage
 
 READS = {
@@ -136,6 +137,49 @@ def prior_preview(read, get, account, stack, body, env):
     return tuple(proven)
 
 
+PREVIEW_RECEIPT_FILE = "preview-receipt.json"
+
+
+def preview_with_receipt(raw, manifest, pin, account, env):
+    """Write one fixed receipt in a fresh job-private directory after AWS readback."""
+    require_owner(env)
+    head = env["GITHUB_SHA"]
+    storage.require(env.get("GITHUB_WORKFLOW_REF") == f"{CANONICAL}/{receipt.WORKFLOW}@refs/heads/main"
+                    and env.get("GITHUB_WORKFLOW_SHA") == head, "PREVIEW_RECEIPT_WORKFLOW")
+    run_id, attempt = env.get("GITHUB_RUN_ID", ""), env.get("GITHUB_RUN_ATTEMPT", "")
+    storage.require(re.fullmatch(r"[1-9][0-9]{0,19}", run_id) and
+                    re.fullmatch(r"[1-9][0-9]{0,9}", attempt), "PREVIEW_RECEIPT_RUN")
+    base = Path(env.get("RUNNER_TEMP", ""))
+    directory = Path(env.get("STORAGE_RECEIPT_DIRECTORY", ""))
+    storage.require(base.is_absolute() and directory.is_absolute() and base in directory.parents,
+                    "PREVIEW_RECEIPT_DIRECTORY")
+    try:
+        storage.require(base.resolve(strict=True) == base and directory.resolve(strict=True) == directory,
+                        "PREVIEW_RECEIPT_DIRECTORY")
+        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        raise guard.Hold("PREVIEW_RECEIPT_DIRECTORY") from None
+    try:
+        storage.require(os.listdir(fd) == [], "PREVIEW_RECEIPT_DIRECTORY_NOT_EMPTY")
+
+        def write_receipt(request, response):
+            data = receipt.make_receipt(head=head, run=int(run_id), attempt=int(attempt),
+                                        account=account, raw=raw, manifest=manifest, pin=pin,
+                                        request=request, response=response)
+            try:
+                output = os.open(PREVIEW_RECEIPT_FILE,
+                                 os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=fd)
+                with os.fdopen(output, "wb") as stream:
+                    storage.require(stream.write(data) == len(data), "PREVIEW_RECEIPT_WRITE")
+            except OSError:
+                raise guard.Hold("PREVIEW_RECEIPT_WRITE") from None
+
+        return storage.preview(raw, manifest, pin, account, f"{run_id}-{attempt}",
+                               fresh=True, on_verified=write_receipt)
+    finally:
+        os.close(fd)
+
+
 def run(mode, directory, env, read=aws, fetch=github, clock=lambda: datetime.now(timezone.utc)):
     require_owner(env)
     account, pin = env["EXPECTED_ACCOUNT"], env["EXPECTED_TEMPLATE_SHA256"]
@@ -143,8 +187,7 @@ def run(mode, directory, env, read=aws, fetch=github, clock=lambda: datetime.now
     raw = (directory / "storage.template.json").read_bytes()
     manifest = (directory / "storage.manifest.json").read_bytes()
     if mode == "preview":
-        return storage.preview(raw, manifest, pin, account,
-                               env["GITHUB_RUN_ID"] + "-" + env["GITHUB_RUN_ATTEMPT"], fresh=True)
+        return preview_with_receipt(raw, manifest, pin, account, env)
     storage.require(mode == "apply" and env.get("STORAGE_APPROVAL") == "create-held-storage-only"
                     and env.get("GITHUB_RUN_ATTEMPT") == "1", "CLI_EXPLICIT_SCOPE")
     run_id, attempt = env["STORAGE_PREVIEW_RUN"], env["STORAGE_PREVIEW_ATTEMPT"]
@@ -161,8 +204,30 @@ def run(mode, directory, env, read=aws, fetch=github, clock=lambda: datetime.now
         return binding.run_binding(get, sha, run_id, attempt, clock())
 
     bounds = window()
-    stack, change = binding.aws_binding(read, account, run_id, attempt, bounds)
     body = storage.artifact(raw, manifest, pin, account)
+    evidence = None
+    if env.get("GITHUB_WORKFLOW_REF") == f"{CANONICAL}/.github/workflows/aws-held-storage-apply.yml@refs/heads/main":
+        root = Path(env["RUNNER_TEMP"])
+        path = root / "held-verified-create-receipt.json"
+        storage.require(root.is_absolute() and not root.is_symlink()
+                        and path.is_file() and not path.is_symlink(), "CLI_RECEIPT_NOT_VERIFIED")
+        with path.open("rb") as stream:
+            evidence = stream.read(receipt.MAX_RECEIPT + 1)
+        storage.require(0 < len(evidence) <= receipt.MAX_RECEIPT, "CLI_RECEIPT_NOT_VERIFIED")
+
+    def prove_create(target, stack, change):
+        # Reconstruct from the original pinned bytes and independently bound AWS
+        # request/response fields, not from the provider receipt's own claims.
+        request = dict(StackName=target, ChangeSetName=f"{storage.CHANGE}-{run_id}-{attempt}",
+                       ChangeSetType="CREATE", TemplateBody=raw.decode("utf-8"),
+                       ClientToken=f"held-storage-{run_id}-{attempt}", IncludeNestedStacks=False,
+                       ImportExistingResources=False, OnStackFailure="DO_NOTHING")
+        receipt.verify_receipt(evidence, head=sha, run=run_id, attempt=attempt, account=account,
+                               raw=raw, manifest=manifest, pin=pin, request=request,
+                               response={"Id": change, "StackId": stack})
+
+    stack, change = binding.aws_binding(read, account, run_id, attempt, bounds,
+                                        **({"prove_create": prove_create} if evidence is not None else {}))
     old = prior_preview(read, get, account, stack, body, env)
 
     def execute(service, op, **kw):
