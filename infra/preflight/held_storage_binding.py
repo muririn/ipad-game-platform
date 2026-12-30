@@ -23,6 +23,14 @@ def run_binding(github_get, ref, run, attempt, now):
     check(head.get("ref") == "refs/heads/main" and head.get("object", {}).get("type") == "commit"
           and head.get("object", {}).get("sha") == ref, "FRESH_MAIN_CHANGED")
     doc = github_get(f"{API}/actions/runs/{run}/attempts/{attempt}")
+    start, end = preview_provenance(doc, ref, run, attempt)
+    check(now - MAX_AGE <= start <= end <= now, "FRESH_RUN_WINDOW")
+    return start, end
+
+
+def preview_provenance(doc, ref, run, attempt, code="FRESH_GITHUB_PROVENANCE"):
+    """Bind immutable owner/main preview metadata before checking its age."""
+    check = storage.require
     check(doc.get("id") == run and doc.get("run_attempt") == attempt
           and doc.get("path") in (PREVIEW, PREVIEW + "@refs/heads/main")
           and doc.get("head_branch") == "main" and doc.get("head_sha") == ref
@@ -30,9 +38,8 @@ def run_binding(github_get, ref, run, attempt, now):
           and doc.get("conclusion") == "success"
           and all((doc.get(k) or {}).get("id") == REPO_ID for k in ("repository", "head_repository"))
           and all((doc.get(k) or {}).get("id") == OWNER_ID and (doc.get(k) or {}).get("login") == "muririn"
-                  for k in ("actor", "triggering_actor")), "FRESH_GITHUB_PROVENANCE")
+                  for k in ("actor", "triggering_actor")), code)
     start, end = stamp(doc.get("run_started_at")), stamp(doc.get("updated_at"))
-    check(now - MAX_AGE <= start <= end <= now, "FRESH_RUN_WINDOW")
     return start, end
 
 
