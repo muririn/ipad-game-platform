@@ -1,0 +1,60 @@
+name: Inspect budget preview role (read only)
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  inspect:
+    if: >-
+      github.repository_id == '1499292716' && github.actor_id == '51231871' &&
+      github.actor == 'muririn' && github.triggering_actor == 'muririn' &&
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify fixed read-only scope
+        run: python3 -B infra/budget/test_monitor_role_diagnostic.py
+      - name: Pin exact role and stack
+        id: scope
+        env:
+          SMOKE_ROLE_ARN: ${{ secrets.AWS_OIDC_SMOKE_ROLE_ARN }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$SMOKE_ROLE_ARN" =~ ^arn:aws:iam::([0-9]{12}):role/[A-Za-z0-9_+=,.@/-]+$ ]]; then
+            echo HOLD_BUDGET_ROLE_DIAG_INPUT
+            exit 1
+          fi
+          account="${BASH_REMATCH[1]}"
+          role="arn:aws:iam::$account:role/ipad-game-github-developer"
+          target="arn:aws:iam::$account:role/ipad-game/budget/ipad-game-budget-preview"
+          stack="arn:aws:cloudformation:ap-northeast-1:$account:stack/ipad-game-budget-preview-identity/*"
+          printf '::add-mask::%s\n::add-mask::%s\n::add-mask::%s\n' "$account" "$role" "$target"
+          policy="$(jq -cn --arg stack "$stack" --arg target "$target" '
+            {Version:"2012-10-17",Statement:[
+              {Effect:"Allow",Action:"cloudformation:DescribeStacks",Resource:$stack},
+              {Effect:"Allow",Action:["iam:GetRole","iam:GetRolePolicy","iam:ListRolePolicies","iam:ListAttachedRolePolicies"],Resource:$target}
+            ]}')"
+          printf 'account=%s\narn=%s\npolicy=%s\n' "$account" "$role" "$policy" >> "$GITHUB_OUTPUT"
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e
+        with:
+          role-to-assume: ${{ steps.scope.outputs.arn }}
+          allowed-account-ids: ${{ steps.scope.outputs.account }}
+          audience: sts.amazonaws.com
+          aws-region: ap-northeast-1
+          role-duration-seconds: 900
+          role-session-name: ipad-game-budget-preview-role-check
+          mask-aws-account-id: true
+          inline-session-policy: ${{ steps.scope.outputs.policy }}
+          disable-retry: true
+          unset-current-credentials: true
+      - name: Print only the fixed role and stack verdict
+        env:
+          BUDGET_ROLE_DIAG_ACCOUNT: ${{ steps.scope.outputs.account }}
+        run: python3 -B infra/budget/monitor_role_diagnostic.py
