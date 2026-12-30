@@ -61,3 +61,35 @@ output into Actions artifacts or a public log. When the separately authorized
 held runtime and its Cognito outputs are verified, build both artifacts in one
 controlled attempt from one approved source and require both readbacks for
 #352. Do not carry an old ZIP into that pair.
+
+### Exact-version handoff from the local first-release candidate
+
+In a protected private directory, supply an independently obtained expected ZIP
+SHA-256, the verified account and the current `main` SHA/Verify run/attempt.
+The helper rechecks GitHub source at each stage but does not authenticate
+locally supplied AWS response files. Never accept uploaded or pasted claims as
+those files; only the authorized producer/reader may capture live replies.
+
+```sh
+python3 -B quality/release-artifact/held_runtime_ingest.py \
+  put-input CANDIDATE ACCOUNT SHA RUN ATTEMPT EXPECTED_ZIP_SHA NEW_PUT_INPUT
+python3 -B quality/release-artifact/held_runtime_ingest.py \
+  get-input CANDIDATE ACCOUNT SHA RUN ATTEMPT EXPECTED_ZIP_SHA NEW_GET_INPUT \
+  --put-reply PROTECTED_PUT_RESPONSE
+python3 -B quality/release-artifact/held_runtime_ingest.py \
+  descriptor CANDIDATE ACCOUNT SHA RUN ATTEMPT EXPECTED_ZIP_SHA NEW_DESCRIPTOR \
+  --put-reply PROTECTED_PUT_RESPONSE --get-reply PROTECTED_GET_RESPONSE \
+  --downloaded PRIVATE_EXACT_VERSION_ZIP
+```
+
+No command makes an AWS request. The first result describes only a conditional
+single [PutObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutObject.html)
+and the second pins [GetObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html)
+to the returned immutable version and checksum mode. The trusted operator must
+verify the account, existing bucket, stopped distribution and effective write
+guard before use. A blocked or ambiguous role is HOLD, not a reason to switch
+identities. On conflict or an unknown write outcome, do not resend or force an
+overwrite. Do not use a latest-object read or ETag as SHA-256. The descriptor
+accepts only the same PUT/GET version, AES256 headers and downloaded bytes
+identical to the candidate; it is not authorization, audit evidence on its
+own, deployment or frontend attestation.

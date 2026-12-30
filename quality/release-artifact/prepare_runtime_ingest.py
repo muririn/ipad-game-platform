@@ -9,13 +9,12 @@ from verify_lambda_candidate import MAX, limited, members, unique, verify
 
 REGION = "ap-northeast-1"
 
-def prepare(account, pin, head, run, artifact, archive, now):
+def request_for_digest(account, digest):
     if not isinstance(account, str) or not re.fullmatch(r"[0-9]{12}", account):
         raise ValueError("unverified target account")
-    verify(pin, head, run, artifact, archive, now)
-    digest = pin["lambda_sha256"]
-    exact = members(archive, {"lambda.zip":MAX, "manifest.json":512*1024, "source-sha.txt":41})["lambda.zip"]
-    return exact, {
+    if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise ValueError("invalid Lambda ZIP digest")
+    return {
         "Bucket": f"ipad-game-lambda-artifacts-{account}-{REGION}",
         "Key": f"releases/runtime/sha256/{digest}/lambda.zip",
         "ExpectedBucketOwner": account,
@@ -25,6 +24,11 @@ def prepare(account, pin, head, run, artifact, archive, now):
         "ServerSideEncryption": "AES256",
         "ContentType": "application/zip",
     }
+
+def prepare(account, pin, head, run, artifact, archive, now):
+    verify(pin, head, run, artifact, archive, now)
+    exact = members(archive, {"lambda.zip":MAX, "manifest.json":512*1024, "source-sha.txt":41})["lambda.zip"]
+    return exact, request_for_digest(account, pin["lambda_sha256"])
 
 def main(argv):
     created = []
