@@ -54,11 +54,12 @@ reads and mismatches are separate fixed codes. An unlisted fourth candidate
 diagnostic, not proof that the stack is unsafe or safe to apply.
 
 Run locally with synthetic adapters:
-`python3 -B -m unittest discover -s infra/preflight -p 'test_held_storage_scope_diagnostic.py'`.
-The function has no live transport, command entry point, workflow, or write
-path. A future reviewed read-only runner would need separately authorized
-adapters restricted to the pinned GitHub attempts, regional CloudTrail and the
-named CloudFormation stack. Display only the returned candidate and fixed code
-pairs; do not log input, identifiers, or raw exceptions. Even OBSERVED_ONLY
+`python3 -B -m unittest discover -s infra/preflight -p 'test_held_storage_scope*.py'`.
+The pure function has no transport or write path. After review, the owner-only
+`Diagnose pinned held storage scope (read only)` workflow on `main` can call it
+with the existing Tokyo developer role restricted to fixed evidence reads. The
+workflow accepts no inputs and will not run on retries, non-main branches, or
+non-owner triggers. Display only its candidate and fixed code pairs; do not log
+input, identifiers, or raw exceptions. Even OBSERVED_ONLY
 does not establish current eligibility, authorize execution, or refresh the
 existing 30-minute limit. The apply workflow and gate are unchanged.
