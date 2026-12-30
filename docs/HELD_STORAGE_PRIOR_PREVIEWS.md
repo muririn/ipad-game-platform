@@ -27,3 +27,16 @@ the fix the scenario with both known old candidates fails with
 missing or differently identified candidate still fails. A production
 preview and apply are separate authorized operations. This does not prove
 live authorization or production readiness.
+
+### December 30 withheld preview
+
+Run [52680005861, attempt 1](https://github.com/muririn/ipad-game-platform/actions/runs/52680005861)
+is expired and cannot be selected for execution. If its exact change set is
+still present during a later approved apply, the CLI must bind the fixed
+owner/main attempt and commit to a unique strict CREATE audit event, the
+same empty stack, DO_NOTHING and the exact five-add original template.
+This recognizes one inventory member only. It does not prove the candidate
+still exists, grant deployment authority, extend freshness, or delete
+anything. Successful execution of a different fresh candidate can
+invalidate older previews on that stack; confirm that effect before applying.
+Until actual billing is checked, do not apply or create another preview.

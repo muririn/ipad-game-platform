@@ -67,6 +67,15 @@ def require_owner(env):
                     and re.fullmatch(r"[0-9a-f]{40}", env.get("GITHUB_SHA", "")), "CLI_WORKFLOW_SCOPE")
 
 
+# Successful but expired December 30 dry run. Inventory evidence only.
+WITHHELD_RUN = 52680005861
+WITHHELD_ATTEMPT = 1
+WITHHELD_HEAD = "45b2749475031b18c8c8b429c313d78132400c31"
+WITHHELD_URL = f"{binding.API}/actions/runs/{WITHHELD_RUN}/attempts/{WITHHELD_ATTEMPT}"
+WITHHELD_MIN = "2026-12-30T04:34:00Z"
+WITHHELD_MAX = "2026-12-30T04:37:48Z"
+
+
 def prior_preview(read, get, account, stack, body, env):
     """Prove only the fixed historical candidates if the inventory lists them."""
     # The diagnostic module depends on this CLI; defer its import to avoid a cycle.
@@ -105,6 +114,25 @@ def prior_preview(read, get, account, stack, body, env):
                         and ident not in proven, "CLI_HISTORICAL_TARGET")
         storage.verify_held(read, stack, ident, report, body, name=name)
         proven.append(ident)
+    name = f"{storage.CHANGE}-{WITHHELD_RUN}-{WITHHELD_ATTEMPT}"
+    withheld = candidate(name)
+    if withheld is not None:
+        start, end = binding.preview_provenance(get(WITHHELD_URL), WITHHELD_HEAD,
+                                               WITHHELD_RUN, WITHHELD_ATTEMPT,
+                                               "CLI_WITHHELD_PROVENANCE")
+        # Official timestamps narrow the CloudTrail query; the observed run and
+        # owner's hold bound its maximum allowed historical search window.
+        storage.require(binding.stamp(WITHHELD_MIN) <= start <= end <= binding.stamp(WITHHELD_MAX),
+                        "CLI_WITHHELD_WINDOW")
+        live, ident = binding.aws_binding(read, account, WITHHELD_RUN, WITHHELD_ATTEMPT, (start, end))
+        storage.require(live == stack and withheld.get("ChangeSetId") == ident and ident not in proven,
+                        "CLI_WITHHELD_TARGET")
+        report = read("cloudformation", "describe-change-set", StackName=stack, ChangeSetName=ident)
+        storage.require(report.get("OnStackFailure") == "DO_NOTHING"
+                        and report.get("DeploymentMode") in (None, ""), "CLI_WITHHELD_FAILURE_MODE")
+        storage.verify_held(read, stack, ident, report, body, name=name)
+        proven.append(ident)
+
     return tuple(proven)
 
 
@@ -123,6 +151,7 @@ def run(mode, directory, env, read=aws, fetch=github, clock=lambda: datetime.now
     storage.require(re.fullmatch(r"[1-9][0-9]{0,19}", run_id) and re.fullmatch(r"[1-9][0-9]{0,9}", attempt),
                     "CLI_PREVIEW_INPUT")
     run_id, attempt = int(run_id), int(attempt)
+    storage.require(run_id != WITHHELD_RUN, "CLI_WITHHELD_PREVIEW_NOT_EXECUTABLE")
     sha = env["GITHUB_SHA"]
 
     def get(url):
