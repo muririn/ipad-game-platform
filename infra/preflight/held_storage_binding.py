@@ -74,6 +74,13 @@ def historical_observation(read, account, run, attempt, window):
     return classification, report
 
 
+def diagnostic_observation(read, account, run, attempt, window):
+    """Classify type failures on the strict path, without producing apply proof."""
+    stack, change, _, report = _aws_binding(
+        read, account, run, attempt, window, historical=False, classify_type=True)
+    return stack, change, report
+
+
 def _audit_type(req):
     lower, upper = "changeSetType", "ChangeSetType"
     values = [req[name] for name in (lower, upper) if name in req]
@@ -88,7 +95,7 @@ def _audit_type(req):
     return "EXPLICIT_CREATE" if lower in req else "TYPE_ALTERNATE"
 
 
-def _aws_binding(read, account, run, attempt, window, *, historical):
+def _aws_binding(read, account, run, attempt, window, *, historical, classify_type=False):
     check = storage.require
     check(re.fullmatch(r"[0-9]{12}", account), "FRESH_ACCOUNT")
     start, end = window
@@ -123,6 +130,9 @@ def _aws_binding(read, account, run, attempt, window, *, historical):
             require_audit_scope(classification in ("EXPLICIT_CREATE", "TYPE_MISSING", "TYPE_ALTERNATE"),
                                 classification)
         else:
+            if classify_type:
+                detail = _audit_type(req)
+                require_audit_scope(detail == "EXPLICIT_CREATE", detail)
             require_audit_scope(req.get("changeSetType") == "CREATE", "REQUEST_TYPE")
         require_audit_scope(req.get("onStackFailure") == "DO_NOTHING", "REQUEST_FAILURE_MODE")
         require_audit_scope(all(req.get(k) in (False, None)

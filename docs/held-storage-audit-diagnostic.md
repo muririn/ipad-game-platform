@@ -43,3 +43,7 @@ After the separate read-only approval, dispatch **Reconcile historical held stor
 Check the Actions run for the emitted status only. A matching original, empty stack and complete inventory produce `HISTORICAL_ORIGINAL_AND_EMPTY_STACK_VERIFIED_NO_APPLY`. Access failure, partial lists, unexpected candidates or differences mean HOLD; do not delete or apply anything based on this workflow. This is not fresh apply evidence.
 
 Inventory reconciliation distinguishes incomplete pagination, invalid response, duplicate, missing target, additional candidate and state mismatch with fixed status labels only. The older aggregate `APPLY_OTHER_PREVIEWS` cannot distinguish these cases retrospectively. Do not infer that another candidate is present from the old label. The separate apply checker is unchanged and no extra API calls are made.
+
+### 新旧候補の種別エラーの切り分け
+
+対象を固定した読み取り診断は、初回・保留候補の種別エラーを「未記録」「別表記のみ」「非CREATE」「矛盾」「不正」の固定コードで返す。実値や追加候補の識別子は出力しない。いずれも適用を許可する証拠にはならず、適用側の条件を変更しない。対象外の候補が一覧にある場合も、引き続き別の阻止条件とする。

@@ -29,6 +29,16 @@ class Diagnostic(unittest.TestCase):
             rows.append(dict(ChangeSetName=name, ChangeSetId=ident, StackId=STACK))
             if problem == (c.label, "type"):
                 del event["requestParameters"]["changeSetType"]
+            elif problem == (c.label, "type-alternate"):
+                event["requestParameters"]["ChangeSetType"] = event["requestParameters"].pop("changeSetType")
+            elif problem == (c.label, "type-invalid"):
+                event["requestParameters"]["changeSetType"] = "private-invalid-value"
+            elif problem == (c.label, "type-conflict"):
+                event["requestParameters"]["ChangeSetType"] = "UPDATE"
+            elif problem == (c.label, "type-update"):
+                event["requestParameters"]["changeSetType"] = "UPDATE"
+            elif problem == (c.label, "type-import"):
+                event["requestParameters"]["changeSetType"] = "IMPORT"
             elif problem == (c.label, "event"):
                 event["recipientAccountId"] = "999999999999"
             elif problem == (c.label, "missing"):
@@ -80,8 +90,8 @@ class Diagnostic(unittest.TestCase):
 
     def test_candidate_failures_are_distinct_and_do_not_hide_others(self):
         for issue, label, result in (
-            (("FRESH", "type"), "FRESH", "AUDIT_REQUEST_TYPE"),
-            (("WITHHELD", "type"), "WITHHELD", "AUDIT_REQUEST_TYPE"),
+            (("FRESH", "type"), "FRESH", "AUDIT_TYPE_MISSING"),
+            (("WITHHELD", "type"), "WITHHELD", "AUDIT_TYPE_MISSING"),
             (("OLDER", "type"), "OLDER", "OLDER_TYPE_MISSING_OBSERVED_ONLY"),
             (("OLDER", "event"), "OLDER", "AUDIT_EVENT"),
             (("FRESH", "missing"), "FRESH", "AUDIT_NOT_VISIBLE"),
@@ -97,6 +107,20 @@ class Diagnostic(unittest.TestCase):
                                     if k != label))
                 self.assertEqual(actual["INVENTORY"], "INVENTORY_OBSERVED_ONLY" if result.startswith("OLDER_TYPE")
                                  else "INVENTORY_UNVERIFIED")
+
+    def test_strict_candidates_distinguish_type_variants_without_proving_inventory(self):
+        for label in ("FRESH", "WITHHELD"):
+            for variant, expected in (
+                ("type-alternate", "AUDIT_TYPE_ALTERNATE"),
+                ("type-invalid", "AUDIT_TYPE_INVALID"),
+                ("type-conflict", "AUDIT_TYPE_CONFLICT"),
+                ("type-update", "AUDIT_TYPE_NON_CREATE"),
+                ("type-import", "AUDIT_TYPE_NON_CREATE"),
+            ):
+                with self.subTest(label=label, variant=variant):
+                    actual = self.evidence(problem=(label, variant))
+                    self.assertEqual(actual[label], expected)
+                    self.assertEqual(actual["INVENTORY"], "INVENTORY_UNVERIFIED")
 
     def test_unrecognized_or_duplicate_inventory_is_never_silently_ignored(self):
         self.assertEqual(self.evidence(problem="unknown")["INVENTORY"], "OUTSIDE_DIAGNOSTIC_SCOPE")

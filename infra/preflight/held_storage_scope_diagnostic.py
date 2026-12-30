@@ -34,7 +34,8 @@ AWS_READS = frozenset({
 })
 AUDIT_GROUPS = frozenset({
     "EVENT", "REQUEST_STACK", "REQUEST_NAME", "REQUEST_TYPE", "REQUEST_FAILURE_MODE",
-    "REQUEST_FLAGS", "REQUEST_EXTRA_OPTIONS", "RESPONSE", "TYPE_INVALID", "TYPE_CONFLICT", "TYPE_NON_CREATE",
+    "REQUEST_FLAGS", "REQUEST_EXTRA_OPTIONS", "RESPONSE", "TYPE_INVALID", "TYPE_CONFLICT",
+    "TYPE_NON_CREATE", "TYPE_MISSING", "TYPE_ALTERNATE",
 })
 FIXED_HOLDS = {
     "FRESH_AUDIT_NOT_VISIBLE": "AUDIT_NOT_VISIBLE",
@@ -79,8 +80,8 @@ def _audit(candidate, github_get, read, account, body):
             status, report = binding.historical_observation(read, account, candidate.run, candidate.attempt, (start, end))
             stack, ident = report["StackId"], report["ChangeSetId"]
         else:
-            stack, ident = binding.aws_binding(read, account, candidate.run, candidate.attempt, (start, end))
-            report = read("cloudformation", "describe-change-set", StackName=stack, ChangeSetName=ident)
+            stack, ident, report = binding.diagnostic_observation(
+                read, account, candidate.run, candidate.attempt, (start, end))
             status = "EXPLICIT_CREATE"
         storage.require(report.get("OnStackFailure") == "DO_NOTHING"
                         and report.get("DeploymentMode") in (None, ""), "FAILURE_MODE")
