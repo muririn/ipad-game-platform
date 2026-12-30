@@ -14,6 +14,8 @@ class Observe(unittest.TestCase):
                               f"{observe.cli.CANONICAL}/{observe.WORKFLOW}@refs/heads/main"}
         if fail == "CONTEXT":
             env["GITHUB_RUN_ATTEMPT"] = "2"
+        if fail == "TOKEN_INPUT":
+            env["STORAGE_GITHUB_TOKEN"] = "invalid value never logged"
         calls, output = [], []
         raw = package((observe.artifacts.MEMBER, b"example receipt"))
         repo = {"id": observe.binding.REPO_ID}
@@ -67,7 +69,7 @@ class Observe(unittest.TestCase):
         self.assertEqual(calls[-3:], ["list", "download", "save"])
 
     def test_each_failure_categorized_without_exception_text(self):
-        for phase in ("CONTEXT", "CURRENT_REF", "HISTORICAL_RUN", "ARTIFACT_LIST", "ARTIFACT_ORIGIN",
+        for phase in ("CONTEXT", "TOKEN_INPUT", "CURRENT_REF", "HISTORICAL_RUN", "ARTIFACT_LIST", "ARTIFACT_ORIGIN",
                       "ARTIFACT_DOWNLOAD", "ARCHIVE_INTEGRITY", "TEMPORARY_STORAGE", "EXPIRED"):
             with self.subTest(phase=phase):
                 result, output, calls = self.run_case(phase)

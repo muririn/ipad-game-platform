@@ -19,3 +19,10 @@ It never assumes an AWS role, uploads evidence, writes a file usable by
 the apply workflow, or indicates that the historical preview can be applied.
 A pass is only a later GitHub-side observation and does not identify the cause
 of an earlier failure by itself. Do not rerun the failed apply.
+
+The one-run GitHub token is opaque. The transport accepts the legacy and
+documented stateless installation token alphabets, rejects whitespace and
+config/header delimiters, and authenticates only against GitHub's existing
+endpoint. The retrospective diagnostic reports token input rejection
+separately from workflow context rejection without reporting any token
+properties. No token decoding, scopes, or permissions are added.

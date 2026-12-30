@@ -17,6 +17,11 @@ from stopped_storage_preview import require
 APPLY_WORKFLOW = ".github/workflows/aws-held-storage-apply.yml"
 
 
+def valid_transport_token(token):
+    """Accept opaque GitHub tokens safe for a quoted curl stdin header value."""
+    return isinstance(token, str) and re.fullmatch(r"[A-Za-z0-9_.-]{20,4096}", token) is not None
+
+
 def fetch(env, *, run_command=subprocess.run, github=cli.github, now=None):
     cli.require_owner(env)
     require(env.get("GITHUB_RUN_ATTEMPT") == "1" and env.get("GITHUB_WORKFLOW_REF") ==
@@ -27,9 +32,8 @@ def fetch(env, *, run_command=subprocess.run, github=cli.github, now=None):
             "RECEIPT_CONTEXT")
     run, attempt = int(raw_run), int(raw_attempt)
     head, token = env["GITHUB_SHA"], env["STORAGE_GITHUB_TOKEN"]
-    # GitHub installation tokens have no whitespace or quotes. Use curl's stdin
-    # configuration rather than putting the credential on the process command line.
-    require(re.fullmatch(r"[A-Za-z0-9_]{20,512}", token), "RECEIPT_CONTEXT")
+    # Treat the credential as opaque: GitHub authenticates it, not this character check.
+    require(valid_transport_token(token), "RECEIPT_TOKEN_INPUT")
     now = now or datetime.now(timezone.utc)
     start, end = binding.run_binding(lambda url: github(url, token), head, run, attempt, now)
 
@@ -40,6 +44,7 @@ def fetch(env, *, run_command=subprocess.run, github=cli.github, now=None):
 
 def receipt_transport(run, attempt, token, *, run_command=subprocess.run):
     """Same bounded GitHub artifact transport for apply and observation."""
+    require(valid_transport_token(token), "RECEIPT_TOKEN_INPUT")
     def curl(path, limit, *, redirect=False):
         args = ["curl", "--disable", "--silent", "--show-error", "--fail", "--proto", "=https",
                 "--proto-redir", "=https", "--max-time", "25", "--max-filesize", str(limit), "--config", "-"]
