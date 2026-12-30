@@ -24,13 +24,10 @@ def valid_amount(raw):
         return False
 
 
-def check_monitor(account, region, topic, recipient, budget, notifications, subscribers, actions):
+def check_monitor(account, region, recipient, budget, notifications, subscribers, actions):
     """Accept readback only from a caller that already bound queries to the account and budget."""
     demand(type(account) is str and re.fullmatch(r"[0-9]{12}", account)
            and region == APPROVED["region"], "monitor scope")
-    demand(type(topic) is str and re.fullmatch(
-        f"arn:aws:sns:{APPROVED['region']}:{account}:[A-Za-z0-9_-]{{1,256}}", topic),
-        "monitor topic scope")
     demand(type(recipient) is str and 3 <= len(recipient) <= 254
            and re.fullmatch(r"[^\s@]+@[^\s@]+", recipient), "monitor recipient missing or invalid")
     spec = budget.get("Budget") if type(budget) is dict else None
@@ -56,8 +53,6 @@ def check_monitor(account, region, topic, recipient, budget, notifications, subs
         observed.add(t)
         actual = rows(subscribers[t], "Subscribers")
         expected = [{"SubscriptionType": "EMAIL", "Address": recipient}]
-        if t == 100:
-            expected.append({"SubscriptionType": "SNS", "Address": topic})
         demand(len(actual) == len(expected) and all(x in actual for x in expected), "monitor subscribers drift")
     demand(observed == set(THRESHOLDS) and rows(actions, "Actions") == [], "monitor actions or thresholds drift")
     return RECEIPT

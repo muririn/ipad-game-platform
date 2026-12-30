@@ -22,9 +22,9 @@
 
 ### 初回の通知専用ステージ（#562）
 
-`python3 -B infra/budget/test_baseline.py` を実行し、`python3 -B infra/budget/monitor_only.py > /tmp/ipad-game-budget-monitor-only.json` で合成する。AWS APIは呼ばない。初回通知には既存IaCと同じ予算名、SNS、購読者種別・閾値・専用原価タグを使う。停止用のActionは作らない。 `ProjectCostAllocationTagActive=true` は専用キーがActiveだったことだけを表し、各サービスの費用がタグに含まれるという証明ではない。
+`python3 -B infra/budget/test_baseline.py` を実行し、`python3 -B infra/budget/monitor_only.py > /tmp/ipad-game-budget-monitor-only.json` で合成する。AWS APIは呼ばない。初回通知には既存IaCと同じ予算名、直接メール購読先・閾値・専用原価タグを使う。SNSや停止用のActionは作らない。 `ProjectCostAllocationTagActive=true` は専用キーがActiveだったことだけを表し、各サービスの費用がタグに含まれるという証明ではない。
 
-実適用は別の作業。東京の同名スタックと予算の不在、専用キーActive、受信者の非公開経路を確認してから変更セットを作る。権限エラーは不存在にしない。変更セットで `ThresholdTopic` / `ThresholdTopicPolicy` / `MonthlyBudget` の追加3件だけを確認し、同一スタック・予算名・タグ条件・閾値・Actionなしを読み戻す。 `AlertEmail` はNoEchoのみではBudgets側の閲覧権限を制限しないため、値を公開入力やGitHubのログに載せない。
+実適用は別の作業。東京の同名スタックと予算の不在、専用キーActive、受信者の非公開経路を確認してから変更セットを作る。権限エラーは不存在にしない。変更セットで `MonthlyBudget` の追加1件だけを確認し、同一スタック・予算名・タグ条件・閾値・Actionなしを読み戻す。 `AlertEmail` はNoEchoのみではBudgets側の閲覧権限を制限しないため、値を公開入力やGitHubのログに載せない。
 
 通知到達・実費のタグ計上・停止/復旧は別の確認。専用ロールは停止したままにする。いずれも確認した後、停止用baselineは同じスタックへの更新として検討する。予算が置換・削除される差分は中止。 [CloudFormationの仕様](https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-resource-budgets-budget.html#cfn-budgets-budget-notificationswithsubscribers) では通知設定の変更は置換なので、この段階で再定義しない。
 
@@ -36,8 +36,7 @@
 [各閾値の購読先](https://docs.aws.amazon.com/cli/latest/reference/budgets/describe-subscribers-for-notification.html)、
 [予算アクション](https://docs.aws.amazon.com/cli/latest/reference/budgets/describe-budget-actions-for-budget.html)
 の読み取り結果を `monitor_readback.check_monitor` で突き合わせる。不完全なページや
-異なる購読先を合格にしない。期待する宛先は保護された入力、SNSの値は同じ
-変更セットで作ったトピックの読戻しから渡す。生レスポンスは公開ログやPRへ出さない。
+異なる購読先や追加のSNS購読を合格にしない。期待するメール宛先は保護された入力から渡し、生レスポンスは公開ログやPRへ出さない。
 公開可能な結果は定型の判定だけ。設定確認はメール到達・実費計上を証明しない。
 
 再現用の合成検査（リポジトリ直下・GitHubの予算CIと同じ入口）:
@@ -159,7 +158,7 @@ TIMEOUTはローカルのCLI期限超過。未知でも原文・ID・入力を�
 ### 通知専用の初回CloudFormation差分検査（#702）
 
 `python3 -B infra/budget/monitor_change_set.py <describe-change-set.json> <get-template.json> <describe-stacks.json> <account> <pinned-change-set-arn>`
-は、東京の新規スタックに未実行の予算・SNSトピック・トピックポリシー追加3件だけを認める。
+は、東京の新規スタックに未実行の予算追加1件だけを認める。
 識別子は作成時に保護された実行元が受領して固定し、GetTemplate は同じ変更セットの
 `TemplateStage=Original` を明示する。入力は AWS の同一短期認証で取得し、
 終端ページまでが一応答で確認できない場合は停止する。元テンプレートの内容は通知専用合成結果と照合する。
