@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - 'infra/budget/**'
+      - '.github/workflows/aws-bootstrap-budget-preview-role.yml'
       - '.github/workflows/verify-budget.yml'
       - '.github/workflows/aws-budget-preflight-readonly.yml'
       - '.github/workflows/aws-budget-notification-preview.yml'
@@ -11,6 +12,7 @@ on:
     branches: [main]
     paths:
       - 'infra/budget/**'
+      - '.github/workflows/aws-bootstrap-budget-preview-role.yml'
       - '.github/workflows/verify-budget.yml'
       - '.github/workflows/aws-budget-preflight-readonly.yml'
       - '.github/workflows/aws-budget-notification-preview.yml'
@@ -38,3 +40,4 @@ jobs:
           python3 -B infra/budget/test_monitor_preflight_workflow.py
           python3 -B infra/budget/test_monitor_change_set.py
           python3 -B infra/budget/test_monitor_preview_role.py
+          python3 -B infra/budget/test_monitor_role_bootstrap.py

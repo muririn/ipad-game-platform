@@ -1,0 +1,73 @@
+name: Bootstrap only the Tokyo budget preview identity
+on:
+  workflow_dispatch:
+    inputs:
+      scope:
+        description: Enter CREATE-BUDGET-PREVIEW-IDENTITY to create the single preview-only role
+        type: string
+        required: true
+permissions: {}
+concurrency:
+  group: production-budget-preview-role-bootstrap
+  cancel-in-progress: false
+jobs:
+  bootstrap:
+    if: >-
+      github.repository_id == '1499292716' && github.actor_id == '51231871' &&
+      github.actor == 'muririn' && github.triggering_actor == 'muririn' &&
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      github.run_attempt == '1' && inputs.scope == 'CREATE-BUDGET-PREVIEW-IDENTITY'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Test the role and bootstrap contracts without AWS
+        run: |
+          python3 -B infra/budget/test_monitor_preview_role.py
+          python3 -B infra/budget/test_monitor_role_bootstrap.py
+      - name: Pin only the target stack and preview ARN
+        id: scope
+        env:
+          SMOKE_ROLE_ARN: ${{ secrets.AWS_OIDC_SMOKE_ROLE_ARN }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$SMOKE_ROLE_ARN" =~ ^arn:aws:iam::([0-9]{12}):role/[A-Za-z0-9_+=,.@/-]+$ || ! "$GITHUB_RUN_ID" =~ ^[1-9][0-9]{0,19}$ ]]; then
+            echo HOLD_BUDGET_ROLE_BOOTSTRAP_INPUT
+            exit 1
+          fi
+          [[ "$SMOKE_ROLE_ARN" =~ ^arn:aws:iam::([0-9]{12}):role/[A-Za-z0-9_+=,.@/-]+$ ]]
+          account="${BASH_REMATCH[1]}"
+          role="arn:aws:iam::$account:role/ipad-game-github-developer"
+          target="arn:aws:iam::$account:role/ipad-game/budget/ipad-game-budget-preview"
+          stack="arn:aws:cloudformation:ap-northeast-1:$account:stack/ipad-game-budget-preview-identity/*"
+          cs="budget-preview-identity-$GITHUB_RUN_ID-1"
+          printf '::add-mask::%s\n::add-mask::%s\n::add-mask::%s\n' "$account" "$role" "$target"
+          policy="$(jq -cn --arg stack "$stack" --arg cs "$cs" --arg target "$target" '
+            {Version:"2012-10-17",Statement:[
+              {Effect:"Allow",Action:["cloudformation:DescribeStacks","cloudformation:DescribeChangeSet","cloudformation:GetTemplate"],Resource:$stack},
+              {Effect:"Allow",Action:["cloudformation:CreateChangeSet","cloudformation:ExecuteChangeSet"],Resource:$stack,Condition:{StringEquals:{"cloudformation:ChangeSetName":$cs},Null:{"cloudformation:RoleArn":"true"}}},
+              {Effect:"Allow",Action:["iam:CreateRole","iam:TagRole","iam:PutRolePolicy","iam:GetRole","iam:GetRolePolicy","iam:ListRolePolicies","iam:ListAttachedRolePolicies"],Resource:$target}
+            ]}')"
+          printf 'account=%s\narn=%s\npolicy=%s\n' "$account" "$role" "$policy" >> "$GITHUB_OUTPUT"
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e
+        with:
+          role-to-assume: ${{ steps.scope.outputs.arn }}
+          allowed-account-ids: ${{ steps.scope.outputs.account }}
+          audience: sts.amazonaws.com
+          aws-region: ap-northeast-1
+          role-duration-seconds: 900
+          role-session-name: ipad-game-budget-preview-bootstrap
+          mask-aws-account-id: true
+          inline-session-policy: ${{ steps.scope.outputs.policy }}
+          disable-retry: true
+          unset-current-credentials: true
+      - name: Verify exact IAM addition then execute once and read back
+        env:
+          BUDGET_BOOTSTRAP_ACCOUNT: ${{ steps.scope.outputs.account }}
+        run: python3 -B infra/budget/monitor_role_bootstrap.py
