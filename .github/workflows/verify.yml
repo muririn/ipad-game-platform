@@ -45,6 +45,8 @@ jobs:
         run: |
           python3 infra/bootstrap/developer/make.py
           git diff --exit-code -- infra/bootstrap/developer/ipad-game-developer-bootstrap.json
+      - name: Verify AWS workflow role separation offline
+        run: python3 -B quality/merge-gate/test_aws_workflow_role_boundary.py
       - name: Verify budget guard template and handler offline
         run: python3 infra/budget/test_baseline.py
       - name: Verify observability missing-data guardrails offline
