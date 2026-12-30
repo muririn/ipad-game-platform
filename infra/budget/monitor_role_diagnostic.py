@@ -78,6 +78,11 @@ def check(account, aws):
     identity = aws("sts", "get-caller-identity")
     need(identity.get("Account") == account
          and identity.get("Arn") == f"arn:aws:sts::{account}:assumed-role/ipad-game-github-developer/{SESSION}")
+    return snapshot(account, aws, identity)
+
+
+def snapshot(account, aws, identity):
+    """Read both exact targets without binding to a GitHub principal."""
     state, readiness = "STACK_ABSENT", "ROLE_ABSENT"
     role_result, stack_result = None, None
     try:
