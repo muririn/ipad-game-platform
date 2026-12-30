@@ -93,3 +93,11 @@ overwrite. Do not use a latest-object read or ETag as SHA-256. The descriptor
 accepts only the same PUT/GET version, AES256 headers and downloaded bytes
 identical to the candidate; it is not authorization, audit evidence on its
 own, deployment or frontend attestation.
+
+**Live read only:** owner/main may run `Observe runtime ZIP ingest latch (read only)`
+to classify attachment of the existing stop policy to the dedicated ZIP role.
+The workflow requests a 15-minute Developer session scoped to `GetRole` and
+`ListAttachedRolePolicies` on just that role. It does not assume the writer or
+invoke S3. Attached means do not try the write; unverified/different accounts,
+roles, partial listings, or service errors HOLD. Not attached does not test the
+write path, policy contents, or budget controls and is not release permission.
