@@ -29,12 +29,14 @@ CANDIDATES = (
               cli.WITHHELD_MIN, cli.WITHHELD_MAX),
     Candidate("OLDER", older.RUN, older.ATTEMPT, older.HEAD, older.START, older.END),
 )
-# This fifth change set was verified by its preview, but the subsequent
-# workflow stopped before AWS credentials. It must never be an apply target.
+# These later change sets were verified in preview; their apply workflows stopped
+# before any resource write. Neither is an apply target.
 # Keep the earlier, four-candidate diagnostic precisely scoped to CANDIDATES.
 APPLY_HISTORY = CANDIDATES + (
     Candidate("EXPIRED_AFTER_RECEIPT_HOLD", 52758260722, 1, "335a8b33f64daa9a3faf11bdb9c30faa3e15182b",
               "2026-12-30T13:18:00Z", "2026-12-30T13:21:00Z"),
+    Candidate("EXPIRED_AFTER_AUDIT_HOLD", 52768585769, 1, "c34e4fc5626fc1326cc6339a743e3c83d8d9d633",
+              "2026-12-30T14:19:00Z", "2026-12-30T14:22:00Z"),
 )
 AWS_READS = frozenset({
     ("cloudtrail", "lookup-events"), ("cloudformation", "describe-change-set"),
