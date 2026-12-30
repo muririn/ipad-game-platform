@@ -24,3 +24,16 @@ GitHub Actions では開発者ロールを使わない。読み取りや障害�
 名前が固定されていない旧Smokeの秘密経由の引受も停止する。
 通常CI、カンバン、固定の専用プレビューは維持する。
 この変更はAWS側のIAM信頼を編集しない。過去実行や既存セッションの権限を失効させる機能ではない。
+
+### 専用ロールを作成する前の読み戻し
+
+直接のオペレーター端末で `aws login --profile <profile>` または
+`aws sso login --profile <profile>` で認証後、対象アカウントと承認されたロール名を指定する。
+
+```sh
+python3 -B infra/budget/direct_operator_readback.py <profile> <account-id> <operator-role>
+```
+
+このコマンドはAWSへの書き込みを行わない。既存ロールが一致しなければ上書きしない。
+`STACK_ABSENT_ROLE_ABSENT` は、両方の不存在を独立して読み取ったことだけを示す。
+実行者に初期設定権限があること、差分の適用、予算通知や本番配信は別の確認。

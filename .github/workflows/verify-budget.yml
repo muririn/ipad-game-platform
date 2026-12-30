@@ -49,3 +49,4 @@ jobs:
           python3 -B infra/budget/test_monitor_preview_role.py
           python3 -B infra/budget/test_monitor_role_bootstrap.py
           python3 -B infra/budget/test_monitor_role_diagnostic.py
+          python3 -B infra/budget/test_direct_operator_readback.py
