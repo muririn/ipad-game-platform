@@ -23,6 +23,7 @@ concurrency:
 jobs:
   apply:
     if: >-
+      false && (
       github.repository_id == '1499292716' &&
       github.actor_id == '51231871' &&
       github.triggering_actor == 'muririn' &&
@@ -30,12 +31,13 @@ jobs:
       github.ref == 'refs/heads/main' &&
       github.run_attempt == '1' &&
       inputs.confirm == 'create-held-storage-only'
+      )
     runs-on: ubuntu-latest
     timeout-minutes: 14
     permissions:
       contents: read
       actions: read
-      id-token: write
+      id-token: none
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:

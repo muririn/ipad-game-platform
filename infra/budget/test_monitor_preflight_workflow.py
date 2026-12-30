@@ -24,6 +24,7 @@ permissions: {}
 jobs:
   preflight:
     if: >-
+      false && (
       github.repository_id == '1499292716' &&
       github.actor_id == '51231871' &&
       github.actor == 'muririn' &&
@@ -31,11 +32,12 @@ jobs:
       github.ref == 'refs/heads/main' &&
       github.event_name == 'workflow_dispatch' &&
       github.run_attempt == '1'
+      )
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
-      id-token: write
+      id-token: none
 """
     checkout, probe, resolve, oidc, verdict = re.split(r"(?m)^      - ", text)[1:]
     assert checkout.startswith("uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803")

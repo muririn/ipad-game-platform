@@ -8,11 +8,11 @@ on:
 permissions: {}
 jobs:
   smoke:
-    if: github.repository == 'muririn/ipad-game-platform' && github.ref == 'refs/heads/main'
+    if: false && (github.repository == 'muririn/ipad-game-platform' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      id-token: write
+      id-token: none
     steps:
       - name: Resolve the developer role in the already configured account
         id: role
