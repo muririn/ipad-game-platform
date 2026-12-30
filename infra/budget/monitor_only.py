@@ -5,18 +5,31 @@ from pathlib import Path
 
 BASELINE = Path(__file__).with_name("baseline.json")
 TAG_PARAMETER = "ProjectCostAllocationTagActive"
-RESOURCE_TYPES = {
-    "ThresholdTopic": "AWS::SNS::Topic",
-    "ThresholdTopicPolicy": "AWS::SNS::TopicPolicy",
-    "MonthlyBudget": "AWS::Budgets::Budget",
-}
+RESOURCE_TYPES = {"MonthlyBudget": "AWS::Budgets::Budget"}
 
 
 def project_monitor_only(baseline):
-    resources = {key: deepcopy(baseline["Resources"][key]) for key in RESOURCE_TYPES}
-    for key, kind in RESOURCE_TYPES.items():
-        if resources[key]["Type"] != kind or resources[key]["Condition"] != "ScopeReady":
-            raise ValueError(f"Unexpected monitor-only resource: {key}")
+    budget = deepcopy(baseline["Resources"]["MonthlyBudget"])
+    if budget["Type"] != RESOURCE_TYPES["MonthlyBudget"] or budget["Condition"] != "ScopeReady":
+        raise ValueError("Unexpected monitor-only resource: MonthlyBudget")
+
+    # Initial delivery has no SNS dependency. Preserve the baseline's three direct
+    # email recipients and reject any unexpected notification shape instead of
+    # silently filtering unrelated recipients.
+    notices = budget["Properties"]["NotificationsWithSubscribers"]
+    expected_email = {"SubscriptionType": "EMAIL", "Address": {"Ref": "AlertEmail"}}
+    legacy_sns = {"SubscriptionType": "SNS", "Address": {"Ref": "ThresholdTopic"}}
+    if len(notices) != 3:
+        raise ValueError("Unexpected notification count")
+    for notice, threshold in zip(notices, (50, 80, 100), strict=True):
+        if notice["Notification"] != {
+            "NotificationType": "ACTUAL", "ComparisonOperator": "GREATER_THAN",
+            "ThresholdType": "PERCENTAGE", "Threshold": threshold,
+        } or notice["Subscribers"] != [expected_email] + ([legacy_sns] if threshold == 100 else []):
+            raise ValueError("Unexpected notification contract")
+        notice["Subscribers"] = [deepcopy(expected_email)]
+    if budget.pop("DependsOn", None) != "ThresholdTopicPolicy":
+        raise ValueError("Unexpected baseline budget dependency")
 
     alert_email = deepcopy(baseline["Parameters"]["AlertEmail"])
     if (alert_email.get("Type") != "String" or alert_email.get("NoEcho") is not True
@@ -38,7 +51,7 @@ def project_monitor_only(baseline):
             {"Fn::Equals": [{"Ref": "AWS::Region"}, "ap-northeast-1"]},
             {"Fn::Equals": [{"Ref": TAG_PARAMETER}, "true"]},
         ]}},
-        "Resources": resources,
+        "Resources": {"MonthlyBudget": budget},
     }
 
 

@@ -138,13 +138,17 @@ class Baseline(unittest.TestCase):
 
 
 class MonitorOnly(unittest.TestCase):
-    def test_copies_only_the_three_monitor_resources_without_replacing_notifications(self):
+    def test_initial_budget_is_single_resource_with_three_email_notifications(self):
         monitor = project_monitor_only(TEMPLATE)
-        self.assertEqual(monitor["Resources"], {
-            key: RESOURCES[key] for key in ("ThresholdTopic", "ThresholdTopicPolicy", "MonthlyBudget")
-        })
-        self.assertEqual(monitor["Resources"]["MonthlyBudget"]["DependsOn"], "ThresholdTopicPolicy")
+        self.assertEqual(set(monitor["Resources"]), {"MonthlyBudget"})
+        self.assertNotIn("DependsOn", monitor["Resources"]["MonthlyBudget"])
         budget = monitor["Resources"]["MonthlyBudget"]["Properties"]
+        notices = budget["NotificationsWithSubscribers"]
+        self.assertEqual([n["Notification"]["Threshold"] for n in notices], [50, 80, 100])
+        self.assertEqual([n["Subscribers"] for n in notices], [
+            [{"SubscriptionType": "EMAIL", "Address": {"Ref": "AlertEmail"}}]
+        ] * 3)
+        self.assertNotIn("ThresholdTopic", json.dumps(monitor))
         self.assertEqual(budget["Budget"], {
             "BudgetName": "ipad-game-monthly-cost-guard", "BudgetType": "COST", "TimeUnit": "MONTHLY",
             "BudgetLimit": {"Amount": 16, "Unit": "USD"}, "CostTypes": {"IncludeTax": False},
@@ -171,9 +175,21 @@ class MonitorOnly(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "required NoEcho"):
                     project_monitor_only(modified)
         modified = copy.deepcopy(TEMPLATE)
-        modified["Resources"]["ThresholdTopic"]["Type"] = "AWS::SNS::Subscription"
+        modified["Resources"]["MonthlyBudget"]["Type"] = "AWS::SNS::Subscription"
         with self.assertRaisesRegex(ValueError, "Unexpected monitor-only resource"):
             project_monitor_only(modified)
+
+    def test_rejects_unexpected_notification_changes(self):
+        for edit in ("threshold", "recipient"):
+            with self.subTest(edit=edit):
+                source = copy.deepcopy(TEMPLATE)
+                notices = source["Resources"]["MonthlyBudget"]["Properties"]["NotificationsWithSubscribers"]
+                if edit == "threshold":
+                    notices[0]["Notification"]["Threshold"] = 51
+                else:
+                    notices[0]["Subscribers"].append({"SubscriptionType": "EMAIL", "Address": "wrong"})
+                with self.assertRaisesRegex(ValueError, "Unexpected notification contract"):
+                    project_monitor_only(source)
 
     def test_projection_does_not_mutate_or_alias_baseline(self):
         baseline = copy.deepcopy(TEMPLATE)
