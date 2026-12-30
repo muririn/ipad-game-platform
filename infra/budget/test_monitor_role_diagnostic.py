@@ -1,9 +1,10 @@
+import subprocess
 import unittest
 from pathlib import Path
 
 from monitor_role_bootstrap import resolved_tree
 from monitor_preview_role import ROLE_NAME, ROLE_PATH, role_template
-from monitor_role_diagnostic import SESSION, STACK, check
+from monitor_role_diagnostic import SESSION, STACK, ReadHold, check, transport
 
 ACCOUNT = "123456789012"
 
@@ -22,7 +23,7 @@ class Diagnostic(unittest.TestCase):
             if verb in ("get-role", "describe-stacks"):
                 expected = role if verb == "get-role" else stack
                 if expected == "denied":
-                    raise ValueError("AccessDenied: any identifying contents")
+                    raise ReadHold("AUTHZ")
                 if expected is None:
                     self.assertTrue(kwargs["absent"])
                     return None
@@ -47,9 +48,33 @@ class Diagnostic(unittest.TestCase):
         ):
             self.assertEqual(self.exercise(role, stack, []), "BUDGET_PREVIEW_ROLE_DIAG_" + verdict)
 
-    def test_denials_not_absence(self):
-        for role, stack, cause in (("denied", None, "ROLE"), (None, "denied", "STACK")):
-            self.assertEqual(self.exercise(role, stack, []), "HOLD_BUDGET_PREVIEW_ROLE_DIAG_" + cause)
+    def test_denials_not_absence_and_reads_independent(self):
+        for role, stack, verdict in (
+            ("denied", "REVIEW_IN_PROGRESS", "STACK_PREVIEW_ROLE_AUTHZ"),
+            ("match", "denied", "STACK_AUTHZ_ROLE_MATCH"),
+            ("denied", "denied", "STACK_AUTHZ_ROLE_AUTHZ"),
+        ):
+            calls = []
+            self.assertEqual(self.exercise(role, stack, calls), "BUDGET_PREVIEW_ROLE_DIAG_" + verdict)
+            self.assertIn("describe-stacks", calls)
+            self.assertIn("get-role", calls)
+
+    def test_cli_classifies_only_exact_expected_service_operation(self):
+        for code, op, result in (
+            ("NoSuchEntity", "GetRole", None),
+            ("AccessDenied", "GetRole", "AUTHZ"),
+            ("ExpiredToken", "GetRole", "AUTH_ENV"),
+            ("AccessDenied", "ListRoles", "UNPARSED"),
+        ):
+            def fake(*args, **kwargs):
+                error = f"An error occurred ({code}) when calling the {op} operation: protected text"
+                return subprocess.CompletedProcess(args, 254, b"", error.encode())
+            aws = transport("/aws", {}, run=fake)
+            if result is None:
+                self.assertIsNone(aws("iam", "get-role", "--role-name", ROLE_NAME, absent=True))
+            else:
+                with self.assertRaisesRegex(ReadHold, "^" + result + "$"):
+                    aws("iam", "get-role", "--role-name", ROLE_NAME, absent=True)
 
     def test_workflow_cannot_write_or_toggle_budget(self):
         src = (Path(__file__).resolve().parents[2] / ".github/workflows/aws-budget-preview-role-readonly.yml").read_text()
