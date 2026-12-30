@@ -40,3 +40,25 @@ still exists, grant deployment authority, extend freshness, or delete
 anything. Successful execution of a different fresh candidate can
 invalidate older previews on that stack; confirm that effect before applying.
 Until actual billing is checked, do not apply or create another preview.
+
+### Scope mismatch diagnostic for the December 30 attempt (#672)
+
+Apply run 52702508034 reported `FRESH_AUDIT_SCOPE` before execution; that
+message does not distinguish the failing candidate or field. The offline
+`held_storage_scope_diagnostic.diagnose` checks only these published run
+attempts: 52700654582/1 (FRESH), 52680005861/1 (WITHHELD), and 51757160783/1
+(OLDER). It binds the fixed owner, repository, main SHA and original run window
+before looking for the corresponding audit record. Missing, duplicate, failed
+reads and mismatches are separate fixed codes. An unlisted fourth candidate
+(even the previously reviewed original legacy change set) is outside this
+diagnostic, not proof that the stack is unsafe or safe to apply.
+
+Run locally with synthetic adapters:
+`python3 -B -m unittest discover -s infra/preflight -p 'test_held_storage_scope_diagnostic.py'`.
+The function has no live transport, command entry point, workflow, or write
+path. A future reviewed read-only runner would need separately authorized
+adapters restricted to the pinned GitHub attempts, regional CloudTrail and the
+named CloudFormation stack. Display only the returned candidate and fixed code
+pairs; do not log input, identifiers, or raw exceptions. Even OBSERVED_ONLY
+does not establish current eligibility, authorize execution, or refresh the
+existing 30-minute limit. The apply workflow and gate are unchanged.
