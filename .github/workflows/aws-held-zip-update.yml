@@ -1,0 +1,87 @@
+name: Apply held ZIP storage (two private additions only)
+on:
+  workflow_dispatch:
+    inputs:
+      approved_head:
+        description: "Exact approved main commit SHA"
+        required: true
+        type: string
+      confirm:
+        description: "Type add-held-zip-only for the two private additions"
+        required: true
+        type: string
+permissions: {}
+concurrency:
+  group: held-storage-bootstrap
+  cancel-in-progress: false
+jobs:
+  apply:
+    if: >-
+      github.repository_id == '1499292716' &&
+      github.actor_id == '51231871' &&
+      github.triggering_actor == 'muririn' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      inputs.confirm == 'add-held-zip-only' &&
+      inputs.approved_head == github.sha &&
+      github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version-file: '.nvmrc'
+      - name: Verify the exact local baseline and two-add candidate
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -B -m unittest discover -s infra/preflight -p 'test_held_zip*.py'
+          (
+            cd infra/storage
+            npm ci --ignore-scripts
+            node --test held-runtime-artifacts.node-spec.mjs
+            node first-release.mjs "$RUNNER_TEMP/held-zip-base"
+            npm run synth -- --held-runtime-artifacts-candidate
+          )
+          python3 -B infra/preflight/held_zip_readonly.py offline "$RUNNER_TEMP/held-zip-base" \
+            "$GITHUB_WORKSPACE/infra/storage/cdk.held-runtime-artifacts-candidate.out/IpadGameStorage.template.json"
+
+      - name: Scope temporary permissions to the exact change set and private bucket
+        id: scope
+        env:
+          SMOKE_ROLE_ARN: ${{ secrets.AWS_OIDC_SMOKE_ROLE_ARN }}
+        run: |
+          set -euo pipefail
+          [[ "$SMOKE_ROLE_ARN" =~ ^arn:aws:iam::([0-9]{12}):role/[A-Za-z0-9_+=,.@/-]+$ ]]
+          account="${BASH_REMATCH[1]}"
+          role="arn:aws:iam::$account:role/ipad-game-github-developer"
+          printf '::add-mask::%s\n::add-mask::%s\n' "$account" "$role"
+          policy="$(PYTHONPATH=infra/preflight python3 -B -c 'import os,sys; from held_zip_update_policy import policy; print(policy(sys.argv[1], os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_RUN_ATTEMPT"]))' "$account")"
+          printf 'account=%s\nrole=%s\npolicy=%s\n' "$account" "$role" "$policy" >> "$GITHUB_OUTPUT"
+      - name: Obtain temporary credentials for the existing developer role
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e
+        with:
+          role-to-assume: ${{ steps.scope.outputs.role }}
+          allowed-account-ids: ${{ steps.scope.outputs.account }}
+          aws-region: ap-northeast-1
+          role-duration-seconds: 900
+          role-session-name: ipad-held-zip-update
+          mask-aws-account-id: true
+          unset-current-credentials: true
+          inline-session-policy: ${{ steps.scope.outputs.policy }}
+      - name: Verify scope, apply once, and read back
+        env:
+          EXPECTED_ACCOUNT: ${{ steps.scope.outputs.account }}
+          ZIP_APPROVED_HEAD: ${{ inputs.approved_head }}
+          ZIP_APPROVED_SCOPE: ${{ inputs.confirm }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -B infra/preflight/held_zip_update_cli.py "$RUNNER_TEMP/held-zip-base" \
+            "$GITHUB_WORKSPACE/infra/storage/cdk.held-runtime-artifacts-candidate.out/IpadGameStorage.template.json"
