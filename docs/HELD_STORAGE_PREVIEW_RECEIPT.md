@@ -7,3 +7,15 @@ Before requesting the existing short-lived AWS apply role, apply must retrieve a
 If AWS omits the change-set type, reconstruct the request with the independent CloudTrail binding, exact synthesized template and AWS-bound IDs, and compare to the provider receipt. Explicit non-CREATE, conflicting, invalid, or alternate-only types are still rejected. A missing receipt or missing audit event cannot be bypassed. The checks on the actual reviewed stack, originals, inventory, five Add operations, disabled ingress and single execution remain in place. This receipt doesn't authorize execution, resolve unknown older candidates, or make an expired preview reusable.
 
 Local checks: python3 -B -m unittest discover -s infra/preflight -p 'test_held_storage*.py'. Do not dispatch production workflows to test receipt parsing. Keep any provider failure as HOLD, not as approval to retry an AWS write.
+
+### Investigating a receipt verification stop
+
+`Observe historical storage receipt (GitHub only)` reads only the matching
+run `52758260722`, attempt 1, and its official GitHub artifact. On protected
+`main`, the repository owner may run it once while that artifact is still
+retained. It logs a fixed phase name: context, current Git ref, historical run,
+artifact list or origin, download, archive integrity, or temporary storage.
+It never assumes an AWS role, uploads evidence, writes a file usable by
+the apply workflow, or indicates that the historical preview can be applied.
+A pass is only a later GitHub-side observation and does not identify the cause
+of an earlier failure by itself. Do not rerun the failed apply.

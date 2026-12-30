@@ -1,0 +1,29 @@
+name: Observe historical storage receipt (GitHub only)
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  observe:
+    if: >-
+      github.repository_id == '1499292716' &&
+      github.actor_id == '51231871' &&
+      github.triggering_actor == 'muririn' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Test receipt observations offline
+        run: python3 -B -m unittest discover -s infra/preflight -p "test_held_storage_receipt*.py"
+      - name: Observe the exact historical receipt without AWS access
+        env:
+          STORAGE_GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -B infra/preflight/held_storage_receipt_observe.py
