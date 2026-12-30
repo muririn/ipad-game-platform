@@ -6,12 +6,14 @@ on:
       - 'infra/budget/**'
       - '.github/workflows/verify-budget.yml'
       - '.github/workflows/aws-budget-preflight-readonly.yml'
+      - '.github/workflows/aws-budget-notification-preview.yml'
   push:
     branches: [main]
     paths:
       - 'infra/budget/**'
       - '.github/workflows/verify-budget.yml'
       - '.github/workflows/aws-budget-preflight-readonly.yml'
+      - '.github/workflows/aws-budget-notification-preview.yml'
 permissions:
   contents: read
 jobs:
@@ -32,6 +34,7 @@ jobs:
           python3 -B infra/budget/test_reconcile_candidate.py
           python3 -B infra/budget/test_monitor_readback.py
           python3 -B infra/budget/test_monitor_preflight_cli.py
+          python3 -B infra/budget/test_monitor_preview_cli.py
           python3 -B infra/budget/test_monitor_preflight_workflow.py
           python3 -B infra/budget/test_monitor_change_set.py
           python3 -B infra/budget/test_monitor_preview_role.py
