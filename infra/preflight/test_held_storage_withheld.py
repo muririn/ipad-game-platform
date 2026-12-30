@@ -25,16 +25,16 @@ class Withheld(unittest.TestCase):
             return cli.prior_preview(read, None, ACCOUNT, STACK, body, ids[fresh_name], fresh_name)
         return rows, ids, old_names, admit
 
-    def test_five_proven_old_candidates_only_and_not_current(self):
+    def test_six_proven_old_candidates_only_and_not_current(self):
         rows, ids, old_names, admit = self.evidence()
         with patch.object(history, "_audit", side_effect=lambda c, *_:
                           ("TYPE_MISSING_OBSERVED_ONLY", (STACK, ids[history.candidate_name(c)]))) as audit, \
                 patch.object(history, "_legacy", return_value=("LEGACY_OBSERVED_ONLY", (STACK, ids[old_names[-1]]))):
             self.assertEqual(admit(), {name: ids[name] for name in old_names})
-            self.assertEqual(audit.call_count, 4)
+            self.assertEqual(audit.call_count, 5)
             cases = [
                 rows[:-1], rows + [rows[-1]], rows[:-1] + [rows[-2]],
-                rows[:3] + rows[4:],  # the new historical preview is missing
+                rows[:4] + rows[5:],  # the newest historical preview is missing
                 rows[:-1] + [rows[-1] | {"ChangeSetName": "unknown"}],
                 rows[:-1] + [rows[-1] | {"StackId": "other"}],
                 rows[:-1] + [rows[-1] | {"ExecutionStatus": "EXECUTE_COMPLETE"}],
@@ -46,17 +46,17 @@ class Withheld(unittest.TestCase):
                 rows[:] = case
                 with self.subTest(case=case), self.assertRaises(Hold):
                     admit()
-            self.assertEqual(audit.call_count, 4)
+            self.assertEqual(audit.call_count, 5)
             rows[:] = original
             rows[0]["ChangeSetId"] = "mismatched-arn"
             with self.assertRaisesRegex(Hold, "CLI_HISTORICAL_UNVERIFIED"):
                 admit()
 
     def test_reviewed_latest_attempt_is_bound_but_original_diagnostic_stays_fixed(self):
-        self.assertEqual(history.APPLY_HISTORY[:-1], history.CANDIDATES)
+        self.assertEqual(history.APPLY_HISTORY[:-2], history.CANDIDATES)
         latest = history.APPLY_HISTORY[-1]
         self.assertEqual((latest.run, latest.attempt, latest.head),
-                         (52758260722, 1, "335a8b33f64daa9a3faf11bdb9c30faa3e15182b"))
+                         (52768585769, 1, "c34e4fc5626fc1326cc6339a743e3c83d8d9d633"))
         _, ids, names, admit = self.evidence()
         with patch.object(history, "_audit", side_effect=lambda c, *_:
                           ("AUDIT_NOT_VISIBLE", None) if c is latest else

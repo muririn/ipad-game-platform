@@ -103,3 +103,19 @@ must cover the five resource additions with ingress disabled and automatic
 removal of all five other unexecuted change sets on the same empty stack.
 Unknown/changed/missing inventory is a HOLD. No explicit deletion or old
 candidate execution is allowed. The previous authorization must not be reused.
+
+### Waiting for the fresh audit record
+
+[Preview 52768585769/1](https://github.com/muririn/ipad-game-platform/actions/runs/52768585769)
+is historical only: [its apply](https://github.com/muririn/ipad-game-platform/actions/runs/52768854983)
+passed GitHub receipt and AWS authentication but did not find its audit event
+at the initial lookup. It stopped before resource creation. Future approval
+must cover the six historical change-set records and one distinct fresh
+candidate. The final inventory must be exactly those seven entries; no
+separate cleanup or historical execution is permitted.
+
+Only an absent fresh CloudTrail event is polled, with at most five minutes
+of pauses. Every attempted lookup first verifies the same run, unchanged
+main and original 30-minute window. Contradictory, malformed, denied,
+ambiguous or expired evidence stops immediately. The inventory and write
+checks remain after polling, and execution is still at most once.

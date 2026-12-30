@@ -77,7 +77,7 @@ WITHHELD_MAX = "2026-12-30T04:37:48Z"
 
 
 def prior_preview(read, get, account, stack, body, current, current_name):
-    """Independently observe the five fixed old candidates; none is executable."""
+    """Independently observe the six fixed old candidates; none is executable."""
     import held_storage_scope_diagnostic as historical
 
     old_names = {historical.candidate_name(c) for c in historical.APPLY_HISTORY} | {storage.CHANGE}
@@ -167,6 +167,22 @@ def preview_with_receipt(raw, manifest, pin, account, env):
         os.close(fd)
 
 
+AUDIT_WAIT_DELAYS = (15, 30, 45, 60, 60, 60, 30)
+
+
+def await_fresh_audit(bind, window, bounds, *, sleep=time.sleep):
+    """Wait only for a missing event, never for a rejection or uncertain result."""
+    for wait in (*AUDIT_WAIT_DELAYS, None):
+        storage.require(window() == bounds, "CLI_MAIN_OR_PROOF_CHANGED")
+        try:
+            return bind()
+        except guard.Hold as exc:
+            if str(exc) != "FRESH_AUDIT_NOT_VISIBLE" or wait is None:
+                raise
+        sleep(wait)
+    raise guard.Hold("FRESH_AUDIT_NOT_VISIBLE")
+
+
 def run(mode, directory, env, read=aws, fetch=github, clock=lambda: datetime.now(timezone.utc)):
     require_owner(env)
     account, pin = env["EXPECTED_ACCOUNT"], env["EXPECTED_TEMPLATE_SHA256"]
@@ -213,8 +229,11 @@ def run(mode, directory, env, read=aws, fetch=github, clock=lambda: datetime.now
                                raw=raw, manifest=manifest, pin=pin, request=request,
                                response={"Id": change, "StackId": stack})
 
-    stack, change = binding.aws_binding(read, account, run_id, attempt, bounds,
-                                        **({"prove_create": prove_create} if evidence is not None else {}))
+    def bind():
+        return binding.aws_binding(read, account, run_id, attempt, bounds,
+                                   **({"prove_create": prove_create} if evidence is not None else {}))
+
+    stack, change = await_fresh_audit(bind, window, bounds)
     current_name = f"{storage.CHANGE}-{run_id}-{attempt}"
     old = prior_preview(read, get, account, stack, body, change, current_name)
     expected = old | {current_name: change}
