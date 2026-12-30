@@ -84,3 +84,22 @@ sets on the stack](https://docs.aws.amazon.com/AWSCloudFormation/latest/APIRefer
 This requires authorization; don't issue explicit cleanup or apply old candidates.
 
 Test without AWS: python3 -B -m unittest discover -s infra/preflight -p 'test_held_storage*.py'.
+
+### The later fifth historical candidate
+
+[Preview 52758260722/1](https://github.com/muririn/ipad-game-platform/actions/runs/52758260722)
+verified only the original five additions and no deployment. The subsequent
+[apply run](https://github.com/muririn/ipad-game-platform/actions/runs/52758522614)
+stopped on GitHub receipt verification before obtaining AWS credentials.
+This preview is expired and cannot be selected for execution under any
+attempt. Its run, attempt, commit and bounded time window are pinned for
+historical inventory only. The separate earlier read-only diagnostic still
+has its original four-candidate scope.
+
+A future apply must independently verify the original four historical
+entries, this fifth entry, and the separately bound fresh candidate.
+The final inventory is exactly six entries until execution. The approval
+must cover the five resource additions with ingress disabled and automatic
+removal of all five other unexecuted change sets on the same empty stack.
+Unknown/changed/missing inventory is a HOLD. No explicit deletion or old
+candidate execution is allowed. The previous authorization must not be reused.

@@ -78,3 +78,11 @@ class Fetch(unittest.TestCase):
                          {"GITHUB_TRIGGERING_ACTOR":"someone"}, {"GITHUB_RUN_ATTEMPT":"2"}):
             with self.subTest(override=override), self.assertRaises(Hold):
                 fetch.fetch(environment() | override, github=None, run_command=None, now=NOW)
+
+    def test_expired_incident_cannot_be_read_as_an_apply_receipt(self):
+        for attempt in ("1", "2"):
+            env = environment() | {"STORAGE_PREVIEW_RUN": "52758260722", "STORAGE_PREVIEW_ATTEMPT": attempt}
+            with self.subTest(attempt=attempt), patch.object(fetch.binding, "run_binding") as bind:
+                with self.assertRaisesRegex(Hold, "CLI_HISTORICAL_NOT_EXECUTABLE"):
+                    fetch.fetch(env)
+                bind.assert_not_called()

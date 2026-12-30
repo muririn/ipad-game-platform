@@ -31,6 +31,7 @@ def fetch(env, *, run_command=subprocess.run, github=cli.github, now=None):
     require(re.fullmatch(r"[1-9][0-9]{0,19}", raw_run) and re.fullmatch(r"[1-9][0-9]{0,9}", raw_attempt),
             "RECEIPT_CONTEXT")
     run, attempt = int(raw_run), int(raw_attempt)
+    cli.require_new_run(run)
     head, token = env["GITHUB_SHA"], env["STORAGE_GITHUB_TOKEN"]
     # Treat the credential as opaque: GitHub authenticates it, not this character check.
     require(valid_transport_token(token), "RECEIPT_TOKEN_INPUT")
