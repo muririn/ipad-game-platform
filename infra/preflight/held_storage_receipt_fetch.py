@@ -33,6 +33,13 @@ def fetch(env, *, run_command=subprocess.run, github=cli.github, now=None):
     now = now or datetime.now(timezone.utc)
     start, end = binding.run_binding(lambda url: github(url, token), head, run, attempt, now)
 
+    listing, download = receipt_transport(run, attempt, token, run_command=run_command)
+    return artifacts.read_artifact(run=run, attempt=attempt, head=head, start=start, end=end, now=now,
+                                   list_by_name=listing, download=download)
+
+
+def receipt_transport(run, attempt, token, *, run_command=subprocess.run):
+    """Same bounded GitHub artifact transport for apply and observation."""
     def curl(path, limit, *, redirect=False):
         args = ["curl", "--disable", "--silent", "--show-error", "--fail", "--proto", "=https",
                 "--proto-redir", "=https", "--max-time", "25", "--max-filesize", str(limit), "--config", "-"]
@@ -52,9 +59,7 @@ def fetch(env, *, run_command=subprocess.run, github=cli.github, now=None):
         data = curl(f"/actions/runs/{ident}/artifacts?" + urllib.parse.urlencode({"name": name}), 16384)
         return json.loads(data, object_pairs_hook=guard._unique)
 
-    return artifacts.read_artifact(run=run, attempt=attempt, head=head, start=start, end=end, now=now,
-                                   list_by_name=listing,
-                                   download=lambda ident, limit: curl(f"/actions/artifacts/{ident}/zip", limit, redirect=True))
+    return listing, lambda ident, limit: curl(f"/actions/artifacts/{ident}/zip", limit, redirect=True)
 
 
 def main():
