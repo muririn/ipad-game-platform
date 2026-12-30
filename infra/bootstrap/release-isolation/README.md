@@ -60,3 +60,16 @@ concurrency, deploying CFN, assuming other roles or deleting storage.
   before exposure, prove previous version rollback and live ingress tests.
   Current #35 owner controls remain in place. This candidate deliberately does
   not grant the runtime mutation role until that account-side control is proven.
+
+### 初回ZIP一件の時間制限付き候補（#722、オフラインのみ）
+
+停止解除パラメータは使わない。既存の停止ポリシーを添付したまま、開始と終了をUTCで固定した最大15分の候補を別途生成できる。候補はSHA-256から決まる東京のZIPキー一件以外の `PutObject` を拒否し、当該キーも専用取り込みロール以外、時間外、`If-None-Match: *` のない書込は拒否する。許可や信頼を新設せず、既存の条件付き書込許可を必要とする。期限経過後は再びすべての `PutObject` が拒否される。これはIAM条件付きアクセスであり、実際の書込バイトのSHA照合は #698 の別条件。
+
+```sh
+python3 -B -m unittest discover -s infra/bootstrap/release-isolation
+python3 -B infra/bootstrap/release-isolation/one_zip_window.py --sha256 <検査済みSHA256> --start <UTC日時> --expiry <UTC日時>
+```
+
+生成だけではAWSを変更しない。実変更は、現行スタック・添付先が既存の専用2ロールだけであること・予算と停止状態・候補を確定した同一CIを照合したうえで、新しい差分を審査する。停止ポリシー文書以外の変更、未確認の添付先、一般公開、承認された時間外の操作は中止する。IAM反映が読み戻せない場合はZIPを保存しない。既存の完全停止テンプレートへ戻す差分を事前に用意し、成功・失敗にかかわらず読み戻し、旧停止文書と同じことを確認する。この候補は昇格・実行の許可や、配信開始を表すものではない。
+
+AWS公式: [NotResource](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_elements_notresource.html)、[グローバル条件キー](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_condition-keys.html)。
