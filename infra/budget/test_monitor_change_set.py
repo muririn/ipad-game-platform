@@ -37,6 +37,18 @@ class Preview(unittest.TestCase):
         for order in itertools.permutations(describe["Changes"]):
             self.assertEqual(check_preview(dict(describe, Changes=list(order)), template, stack, ACCOUNT, CHANGE), MATCH)
 
+    def test_live_cli_response_formats(self):
+        for imported in (None, False):
+            with self.subTest(imported=imported):
+                describe, template, stack = fixture()
+                describe["ImportExistingResources"] = imported
+                describe["IncludeNestedStacks"] = False
+                template["TemplateBody"] = json.loads(template["TemplateBody"])
+                self.assertEqual(check_preview(describe, template, stack, ACCOUNT, CHANGE), MATCH)
+                template["TemplateBody"]["Resources"]["MonthlyBudget"]["Properties"]["Budget"]["BudgetLimit"]["Amount"] = 160
+                with self.assertRaises(ValueError):
+                    check_preview(describe, template, stack, ACCOUNT, CHANGE)
+
     def test_identity_scope_status_and_pagination(self):
         for index, edits in (
             (0, {"ChangeSetId": CHANGE[:-1] + "0", "StackId": STACK_ID.replace("ap-northeast-1", "us-east-1"),

@@ -43,7 +43,8 @@ def check_preview(describe, get_template, stack, account, change_set_id):
             and describe.get("Status") == "CREATE_COMPLETE"
             and describe.get("ExecutionStatus") == "AVAILABLE"
             and describe.get("IncludeNestedStacks", False) is False
-            and describe.get("ImportExistingResources", False) is False
+            and (describe.get("ImportExistingResources") is None
+                 or describe["ImportExistingResources"] is False)
             and describe.get("Capabilities", []) == []
             and all(not describe.get(key) for key in ("ParentChangeSetId", "RootChangeSetId")))
     stack_id = describe.get("StackId")
@@ -69,7 +70,10 @@ def check_preview(describe, get_template, stack, account, change_set_id):
     require(seen == set(RESOURCE_TYPES))
     require("Original" in get_template.get("StagesAvailable", []))
     expected = project_monitor_only(decode(BASELINE.read_bytes()))
-    parsed = decode(get_template["TemplateBody"])
+    # The CLI can emit the already-decoded JSON document. The enclosing
+    # response was bounded and duplicate-checked by decode().
+    body = get_template["TemplateBody"]
+    parsed = body if type(body) is dict else decode(body)
     require(json.dumps(parsed, sort_keys=True) == json.dumps(expected, sort_keys=True))
     return MATCH
 
