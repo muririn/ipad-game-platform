@@ -6,6 +6,8 @@ on:
       - 'infra/budget/**'
       - '.github/workflows/aws-bootstrap-budget-preview-role.yml'
       - '.github/workflows/verify-budget.yml'
+      - '.github/workflows/aws-*.yml'
+      - 'quality/merge-gate/test_aws_workflow_role_boundary.py'
       - '.github/workflows/aws-budget-preflight-readonly.yml'
       - '.github/workflows/aws-budget-preview-role-readonly.yml'
       - '.github/workflows/aws-budget-notification-preview.yml'
@@ -15,6 +17,8 @@ on:
       - 'infra/budget/**'
       - '.github/workflows/aws-bootstrap-budget-preview-role.yml'
       - '.github/workflows/verify-budget.yml'
+      - '.github/workflows/aws-*.yml'
+      - 'quality/merge-gate/test_aws_workflow_role_boundary.py'
       - '.github/workflows/aws-budget-preflight-readonly.yml'
       - '.github/workflows/aws-budget-preview-role-readonly.yml'
       - '.github/workflows/aws-budget-notification-preview.yml'
@@ -34,6 +38,7 @@ jobs:
           PYTHONNOUSERSITE: '1'
         run: |
           set -euo pipefail
+          python3 -B quality/merge-gate/test_aws_workflow_role_boundary.py
           python3 -B infra/budget/test_baseline.py
           python3 -B infra/budget/test_reconcile_candidate.py
           python3 -B infra/budget/test_monitor_readback.py

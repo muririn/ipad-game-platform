@@ -35,7 +35,7 @@ class Boundary(unittest.TestCase):
                   "github.ref == 'refs/heads/main'", "github.run_attempt == '1'"]
         self.assertIn("on:\n  workflow_dispatch:\npermissions: {}", script)
         self.assertIn("group: held-storage-bootstrap", script)
-        self.assertIn("contents: read\n      actions: read\n      id-token: write", script)
+        self.assertIn("contents: read\n      actions: read\n      id-token: none", script)
         self.assertIn(f"role-session-name: {live.SESSION}", script)
         for condition in guards:
             self.assertIn(condition, script)

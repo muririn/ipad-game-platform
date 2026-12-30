@@ -13,6 +13,7 @@ concurrency:
 jobs:
   cleanup:
     if: >-
+      false && (
       github.repository_id == '1499292716' &&
       github.actor_id == '51231871' &&
       github.triggering_actor == 'muririn' &&
@@ -20,11 +21,12 @@ jobs:
       github.ref == 'refs/heads/main' &&
       github.run_attempt == 1 &&
       (inputs.confirmation == 'CLEANUP-RETAIN-ABSENT-51123393917' || inputs.confirmation == 'CHECK-RETAIN-ABSENT-51123393917' || inputs.confirmation == 'INSPECT-CLEANUP-51123393917')
+      )
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
-      id-token: write
+      id-token: none
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
