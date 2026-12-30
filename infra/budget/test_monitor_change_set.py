@@ -62,12 +62,15 @@ class Preview(unittest.TestCase):
                 case[0]["Changes"][0]["ResourceChange"][key] = value
                 with self.assertRaises(ValueError):
                     check_preview(*case, ACCOUNT, CHANGE)
-        for mode in ("duplicate", "fourth", "missing", "different-budget", "duplicate-json"):
+        for mode in ("extra-duplicate", "extra-sns", "missing", "different-budget", "duplicate-json"):
             case = fixture()
-            if mode == "duplicate":
-                case[0]["Changes"][0] = copy.deepcopy(case[0]["Changes"][1])
-            elif mode == "fourth":
+            if mode == "extra-duplicate":
                 case[0]["Changes"].append(copy.deepcopy(case[0]["Changes"][0]))
+            elif mode == "extra-sns":
+                case[0]["Changes"].append({"Type": "Resource", "ResourceChange": {
+                    "LogicalResourceId": "ThresholdTopic", "ResourceType": "AWS::SNS::Topic",
+                    "Action": "Add",
+                }})
             elif mode == "missing":
                 case[0]["Changes"].pop()
             elif mode == "different-budget":

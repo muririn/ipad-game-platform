@@ -15,7 +15,6 @@ from reconcile_candidate import APPROVED, Hold
 def example():
     return dict(
         account="111111111111", region="ap-northeast-1",
-        topic="arn:aws:sns:ap-northeast-1:111111111111:synthetic",
         recipient="placeholder@example.invalid",
         budget={"Budget": {"BudgetName": APPROVED["budgetName"], "BudgetType": "COST",
                            "TimeUnit": "MONTHLY", "BudgetLimit": {"Amount": "16.00", "Unit": "USD"},
@@ -25,10 +24,9 @@ def example():
             dict(NotificationType="ACTUAL", ComparisonOperator="GREATER_THAN", ThresholdType="PERCENTAGE",
                  Threshold=float(t), NotificationState="OK") for t in reversed(THRESHOLDS)
         ]},
-        subscribers={t: {"Subscribers": (
-            [{"SubscriptionType": "SNS", "Address": "arn:aws:sns:ap-northeast-1:111111111111:synthetic"}]
-            if t == 100 else []
-        ) + [{"SubscriptionType": "EMAIL", "Address": "placeholder@example.invalid"}]} for t in THRESHOLDS},
+        subscribers={t: {"Subscribers": [
+            {"SubscriptionType": "EMAIL", "Address": "placeholder@example.invalid"}
+        ]} for t in THRESHOLDS},
         actions={"Actions": []},
     )
 
@@ -52,7 +50,14 @@ class MonitorReadback(unittest.TestCase):
         with self.assertRaises(Hold):
             check_monitor(**item)
         item = example()
-        item["subscribers"][100]["Subscribers"][1]["Address"] = "unexpected@example.invalid"
+        item["subscribers"][100]["Subscribers"][0]["Address"] = "unexpected@example.invalid"
+        with self.assertRaisesRegex(Hold, "^monitor subscribers drift$"):
+            check_monitor(**item)
+
+    def test_rejects_extra_sns_subscription(self):
+        item = example()
+        item["subscribers"][100]["Subscribers"].append(
+            {"SubscriptionType": "SNS", "Address": "arn:aws:sns:ap-northeast-1:111111111111:synthetic"})
         with self.assertRaisesRegex(Hold, "^monitor subscribers drift$"):
             check_monitor(**item)
 
