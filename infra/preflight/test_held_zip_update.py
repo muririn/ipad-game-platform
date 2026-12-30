@@ -53,3 +53,67 @@ class Update(unittest.TestCase):
             change["Resources"]["Other"] = {}
             with self.assertRaises(Hold):
                 u.verify_original({"TemplateBody": change, "StagesAvailable": ["Original"]})
+
+
+class Sequencing(unittest.TestCase):
+    def invoke(self, *, approval="add-held-zip-only", drift=False, uncertain=False, observed=True):
+        from unittest.mock import Mock
+        prior = tuple(u.storage.RESOURCES)
+        keys = {"StackName": STACK, "ChangeSetName": CHANGE}
+        base = Mock(side_effect=[(STACK, prior), ("other" if drift else STACK, prior)])
+        calls = []
+
+        def read(service, op, **kw):
+            calls.append(op)
+            self.assertEqual(service, "cloudformation")
+            if op == "list-change-sets":
+                self.assertEqual(kw, {"StackName": STACK})
+                return {"Summaries": [] if calls.count(op) == 1 else [report()]}
+            if op == "describe-change-set":
+                self.assertEqual(kw, keys)
+                return report()
+            self.assertEqual((op, kw), ("get-template", keys | {"TemplateStage": "Original"}))
+            return {"TemplateBody": {}, "StagesAvailable": ["Original"]}
+
+        def create(service, op, **kw):
+            calls.append(op)
+            self.assertEqual((service, op, kw["ChangeSetType"], kw["ImportExistingResources"]),
+                             ("cloudformation", "create-change-set", "UPDATE", False))
+            return {"StackId": STACK, "Id": CHANGE}
+
+        def execute(service, op, **kw):
+            calls.append(op)
+            self.assertEqual((service, op), ("cloudformation", "execute-change-set"))
+            self.assertEqual(kw, keys | {"ClientRequestToken": "held-zip-123456-1"})
+            if uncertain:
+                raise OSError()
+            return {}
+
+        def check(stack, old, token):
+            self.assertEqual((stack, old, token), (STACK, prior, "held-zip-123456-1"))
+            return observed
+
+        with patch.object(u.plan, "NEXT", u.guard.digest({})):
+            if drift or approval != "add-held-zip-only":
+                with self.assertRaises(Hold):
+                    u.update_once(account=ACCOUNT, run="123456", attempt="1", approved=approval, candidate_raw=b"{}",
+                                  precheck=base, read=read, create=create, execute=execute, readback=check, sleep=Mock())
+                return calls, None
+            result = u.update_once(account=ACCOUNT, run="123456", attempt="1", approved=approval, candidate_raw=b"{}",
+                                   precheck=base, read=read, create=create, execute=execute, readback=check, sleep=Mock())
+        return calls, result
+
+    def test_exact_one_create_and_write_and_readback(self):
+        calls, result = self.invoke()
+        self.assertEqual(calls, ["list-change-sets", "create-change-set", "describe-change-set", "get-template",
+                                 "list-change-sets", "execute-change-set"])
+        self.assertEqual(result, "HELD_ZIP_TWO_CREATED_INGRESS_OFF")
+
+    def test_guard_stops_before_writes_or_execution(self):
+        self.assertEqual(self.invoke(approval="hold")[0], [])
+        self.assertNotIn("execute-change-set", self.invoke(drift=True)[0])
+
+    def test_uncertain_write_does_not_retry(self):
+        calls, result = self.invoke(uncertain=True, observed=False)
+        self.assertEqual(calls.count("execute-change-set"), 1)
+        self.assertEqual(result, "HOLD_ZIP_UPDATE_UNKNOWN_READBACK_REQUIRED_DO_NOT_RETRY")
