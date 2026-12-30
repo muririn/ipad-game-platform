@@ -10,7 +10,6 @@ import time
 import urllib.request
 
 import account_preflight as guard
-import audit_held_storage as prior
 import held_storage_binding as binding
 import held_storage_once as once
 import held_storage_receipt as receipt
@@ -77,64 +76,52 @@ WITHHELD_MIN = "2026-12-30T04:34:00Z"
 WITHHELD_MAX = "2026-12-30T04:37:48Z"
 
 
-def prior_preview(read, get, account, stack, body, env):
-    """Prove only the fixed historical candidates if the inventory lists them."""
-    # The diagnostic module depends on this CLI; defer its import to avoid a cycle.
-    import historical_held_storage_audit as second
+def prior_preview(read, get, account, stack, body, current, current_name):
+    """Independently observe the four fixed old candidates; none is executable."""
+    import held_storage_scope_diagnostic as historical
 
-    rows = read("cloudformation", "list-change-sets", StackName=stack)
-    storage.require(not rows.get("NextToken") and isinstance(rows.get("Summaries"), list),
-                    "CLI_PREVIEW_INVENTORY")
-    proven = []
+    old_names = {historical.candidate_name(c) for c in historical.CANDIDATES} | {storage.CHANGE}
+    storage.require(current_name not in old_names, "CLI_HISTORICAL_NOT_EXECUTABLE")
+    first = preview_snapshot(read, stack, old_names | {current_name})
+    storage.require(first[current_name] == current, "CLI_CURRENT_INVENTORY")
+    observed = {}
+    for candidate in historical.CANDIDATES:
+        name = historical.candidate_name(candidate)
+        result, proof = historical._audit(candidate, get, read, account, body)
+        storage.require(result in ("OBSERVED_ONLY", "TYPE_MISSING_OBSERVED_ONLY", "TYPE_ALTERNATE_OBSERVED_ONLY")
+                        and proof == (stack, first[name]), "CLI_HISTORICAL_UNVERIFIED")
+        observed[name] = proof[1]
+    result, proof = historical._legacy(get, read, account, body)
+    storage.require(result == "LEGACY_OBSERVED_ONLY" and proof == (stack, first[storage.CHANGE]),
+                    "CLI_HISTORICAL_UNVERIFIED")
+    observed[storage.CHANGE] = proof[1]
+    return observed
 
-    def candidate(name):
-        matches = [item for item in rows["Summaries"] if item.get("ChangeSetName") == name]
-        storage.require(len(matches) <= 1, "CLI_PREVIEW_INVENTORY")
-        return matches[0] if matches else None
 
-    legacy = candidate(storage.CHANGE)
-    if legacy is not None:
-        storage.require(prior.github_matches(get(prior.URL)), "CLI_LEGACY_PROVENANCE")
-        historical, sid = prior.bound_ids(read("cloudtrail", "lookup-events",
-                          LookupAttributes=[{"AttributeKey": "EventName", "AttributeValue": "CreateChangeSet"}],
-                          StartTime=prior.START, EndTime=prior.END, MaxResults=25), account)
-        storage.require(legacy.get("ChangeSetId") == historical and sid in (None, stack), "CLI_LEGACY_TARGET")
-        report = read("cloudformation", "describe-change-set", StackName=stack, ChangeSetName=historical)
-        storage.verify_held(read, stack, historical, report, body)
-        proven.append(historical)
+def preview_snapshot(read, stack, names):
+    listing = read("cloudformation", "list-change-sets", StackName=stack)
+    rows = listing.get("Summaries")
+    storage.require(listing.get("NextToken") is None and isinstance(rows, list)
+                    and len(rows) == len(names), "CLI_PREVIEW_INVENTORY")
+    observed, ids = {}, set()
+    for row in rows:
+        name, ident = row.get("ChangeSetName"), row.get("ChangeSetId")
+        storage.require(isinstance(name, str) and name in names and name not in observed
+                        and isinstance(ident, str) and ident not in ids
+                        and row.get("StackId") == stack and row.get("StackName") == storage.STACK
+                        and row.get("Status") == "CREATE_COMPLETE" and row.get("ExecutionStatus") == "AVAILABLE"
+                        and row.get("ParentChangeSetId") is None and row.get("RootChangeSetId") in (None, ident)
+                        and (row.get("IncludeNestedStacks") is None or row["IncludeNestedStacks"] is False),
+                        "CLI_PREVIEW_INVENTORY")
+        ids.add(ident)
+        observed[name] = ident
+    return observed
 
-    name = f"{storage.CHANGE}-{second.RUN}-{second.ATTEMPT}"
-    named = candidate(name)
-    if named is not None:
-        # This is only provenance for an old candidate that won't execute. The
-        # separate fresh binding still requires an explicit CREATE audit record.
-        _, report = second.observe(env | {"EXPECTED_ACCOUNT": account, "AUDIT_GITHUB_TOKEN": env["STORAGE_GITHUB_TOKEN"]},
-                                   lambda url, _token: get(url), read)
-        ident = report["ChangeSetId"]
-        storage.require(report["StackId"] == stack and named.get("ChangeSetId") == ident
-                        and ident not in proven, "CLI_HISTORICAL_TARGET")
-        storage.verify_held(read, stack, ident, report, body, name=name)
-        proven.append(ident)
-    name = f"{storage.CHANGE}-{WITHHELD_RUN}-{WITHHELD_ATTEMPT}"
-    withheld = candidate(name)
-    if withheld is not None:
-        start, end = binding.preview_provenance(get(WITHHELD_URL), WITHHELD_HEAD,
-                                               WITHHELD_RUN, WITHHELD_ATTEMPT,
-                                               "CLI_WITHHELD_PROVENANCE")
-        # Official timestamps narrow the CloudTrail query; the observed run and
-        # owner's hold bound its maximum allowed historical search window.
-        storage.require(binding.stamp(WITHHELD_MIN) <= start <= end <= binding.stamp(WITHHELD_MAX),
-                        "CLI_WITHHELD_WINDOW")
-        live, ident = binding.aws_binding(read, account, WITHHELD_RUN, WITHHELD_ATTEMPT, (start, end))
-        storage.require(live == stack and withheld.get("ChangeSetId") == ident and ident not in proven,
-                        "CLI_WITHHELD_TARGET")
-        report = read("cloudformation", "describe-change-set", StackName=stack, ChangeSetName=ident)
-        storage.require(report.get("OnStackFailure") == "DO_NOTHING"
-                        and report.get("DeploymentMode") in (None, ""), "CLI_WITHHELD_FAILURE_MODE")
-        storage.verify_held(read, stack, ident, report, body, name=name)
-        proven.append(ident)
 
-    return tuple(proven)
+def require_new_run(run_id):
+    import held_storage_scope_diagnostic as historical
+    storage.require(run_id != historical.legacy.RUN and all(c.run != run_id for c in historical.CANDIDATES),
+                    "CLI_HISTORICAL_NOT_EXECUTABLE")
 
 
 PREVIEW_RECEIPT_FILE = "preview-receipt.json"
@@ -194,7 +181,7 @@ def run(mode, directory, env, read=aws, fetch=github, clock=lambda: datetime.now
     storage.require(re.fullmatch(r"[1-9][0-9]{0,19}", run_id) and re.fullmatch(r"[1-9][0-9]{0,9}", attempt),
                     "CLI_PREVIEW_INPUT")
     run_id, attempt = int(run_id), int(attempt)
-    storage.require(run_id != WITHHELD_RUN, "CLI_WITHHELD_PREVIEW_NOT_EXECUTABLE")
+    require_new_run(run_id)
     sha = env["GITHUB_SHA"]
 
     def get(url):
@@ -228,15 +215,21 @@ def run(mode, directory, env, read=aws, fetch=github, clock=lambda: datetime.now
 
     stack, change = binding.aws_binding(read, account, run_id, attempt, bounds,
                                         **({"prove_create": prove_create} if evidence is not None else {}))
-    old = prior_preview(read, get, account, stack, body, env)
+    current_name = f"{storage.CHANGE}-{run_id}-{attempt}"
+    old = prior_preview(read, get, account, stack, body, change, current_name)
+    expected = old | {current_name: change}
+
+    def recheck():
+        storage.require(window() == bounds, "CLI_MAIN_OR_PROOF_CHANGED")
+        storage.require(preview_snapshot(read, stack, set(expected)) == expected, "CLI_INVENTORY_CHANGED")
 
     def execute(service, op, **kw):
-        storage.require((service, op) == WRITE and window() == bounds, "CLI_MAIN_OR_PROOF_CHANGED")
+        storage.require((service, op) == WRITE, "CLI_OPERATION_DENIED")
         return read(service, op, allow_write=True, **kw)
 
     return once.apply_once(raw=raw, manifest=manifest, pin=pin, account=account, run_attempt=f"{run_id}-{attempt}",
-                           bind_fresh=lambda: (stack, change), read=read, execute=execute, proven_old=old,
-                           readback_delays=(10,) * 24, sleep=time.sleep)
+                           bind_fresh=lambda: (stack, change), read=read, execute=execute, proven_old=tuple(old.values()),
+                           readback_delays=(10,) * 24, sleep=time.sleep, before_execute=recheck)
 
 
 def main():

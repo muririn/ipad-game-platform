@@ -43,9 +43,13 @@ class OneWrite(unittest.TestCase):
                     live["describe-stacks"]["Stacks"][0]["StackStatus"] = "REVIEW_IN_PROGRESS"
                 raise subprocess.TimeoutExpired("unused", 1)
             return {}
+        def recheck():
+            if fault == "late-inventory-drift":
+                raise Hold("CLI_INVENTORY_CHANGED")
+
         try:
             result = apply_once(raw=raw, manifest=manifest, pin=pin, account=ACCOUNT, run_attempt="42-2",
-                                bind_fresh=evidence, read=read, execute=execute)
+                                bind_fresh=evidence, read=read, execute=execute, before_execute=recheck)
         except Hold as e:
             result = str(e)
         return result, writes, change
@@ -71,7 +75,8 @@ class OneWrite(unittest.TestCase):
 
     def test_bad_candidate_and_existing_table_never_execute(self):
         for fault, outcome in (("old-arn", "APPLY_PROVENANCE_TARGET"), ("existing", "TABLE_EXISTS"),
-                               ("unsafe-failure", "APPLY_FAILURE_MODE"), ("other-preview", "APPLY_OTHER_PREVIEWS")):
+                               ("unsafe-failure", "APPLY_FAILURE_MODE"), ("other-preview", "APPLY_OTHER_PREVIEWS"),
+                               ("late-inventory-drift", "CLI_INVENTORY_CHANGED")):
             with self.subTest(fault=fault):
                 result, writes, _ = self.exercise(fault)
                 self.assertEqual(result, outcome)

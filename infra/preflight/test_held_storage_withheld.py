@@ -1,86 +1,78 @@
-import json
+from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 from account_preflight import Hold
 import held_storage_cli as cli
-from test_held_storage_binding import event_fixture, gh_fixture
-from test_stopped_storage_preview import ACCOUNT, GUID, ROOT, STACK, fake, fixture
-
-START, END = "2026-12-30T04:34:54Z", "2026-12-30T04:35:50Z"
-NAME = f"{cli.storage.CHANGE}-{cli.WITHHELD_RUN}-1"
-ID = f"{ROOT}changeSet/{NAME}/{GUID}"
+import held_storage_scope_diagnostic as history
+from test_stopped_storage_preview import ACCOUNT, GUID, ROOT, STACK, fixture
 
 
 class Withheld(unittest.TestCase):
-    def test_historical_candidate_must_match_both_proofs(self):
-        doc = gh_fixture() | dict(id=cli.WITHHELD_RUN, run_attempt=1, head_sha=cli.WITHHELD_HEAD,
-                                   run_started_at=START, updated_at=END)
-        event = event_fixture()
-        event["eventTime"] = "2026-12-30T04:35:32Z"
-        event["requestParameters"].update(clientToken=f"held-storage-{cli.WITHHELD_RUN}-1", changeSetName=NAME)
-        event["responseElements"] = {"id": ID, "stackId": STACK}
+    def evidence(self):
         body, *_ = fixture()
-        reports = fake(body)
-        report = reports["describe-change-set"] | dict(ChangeSetId=ID, ChangeSetName=NAME,
-                  CreationTime=event["eventTime"], OnStackFailure="DO_NOTHING")
-        row = dict(ChangeSetName=NAME, ChangeSetId=ID)
-        rows = [row]
-        events = [{"CloudTrailEvent": json.dumps(event)}]
+        old_names = [history.candidate_name(candidate) for candidate in history.CANDIDATES] + [cli.storage.CHANGE]
+        fresh_name = f"{cli.storage.CHANGE}-99999999999-1"
+        ids = {name: ROOT + f"changeSet/{name}/{GUID}" for name in (*old_names, fresh_name)}
+        rows = [dict(ChangeSetName=name, ChangeSetId=ident, StackId=STACK, StackName=cli.storage.STACK,
+                     Status="CREATE_COMPLETE", ExecutionStatus="AVAILABLE") for name, ident in ids.items()]
+
         def read(service, op, **kw):
-            if op == "list-change-sets":
-                return {"Summaries": rows}
-            if op == "lookup-events":
-                self.assertEqual((kw["StartTime"], kw["EndTime"]), (START, END))
-                return {"Events": events}
-            if op == "describe-change-set":
-                self.assertEqual(kw["ChangeSetName"], ID)
-                return report
-            self.assertIn(op, ("get-template", "describe-stacks", "list-stack-resources"))
-            return reports[op]
-        def get(url):
-            self.assertEqual(url, cli.WITHHELD_URL)
-            return doc
-        def proof():
-            return cli.prior_preview(read, get, ACCOUNT, STACK, body, {})
-        self.assertEqual(proof(), (ID,))
-        rows.append(row)
-        with self.assertRaisesRegex(Hold, "CLI_PREVIEW_INVENTORY"):
-            proof()
-        rows.pop()
-        rows.clear()
-        self.assertEqual(proof(), ())
-        rows.append(row)
-        for key, bad in (("run_attempt", 2), ("head_sha", "0" * 40), ("actor", {"id": 99})):
-            original = doc[key]
-            doc[key] = bad
-            with self.assertRaisesRegex(Hold, "CLI_WITHHELD_PROVENANCE"):
-                proof()
-            doc[key] = original
-        events.append(events[0])
-        with self.assertRaisesRegex(Hold, "FRESH_AUDIT_DUPLICATE"):
-            proof()
-        events.pop()
-        row["ChangeSetId"] = "unexpected"
-        with self.assertRaisesRegex(Hold, "CLI_WITHHELD_TARGET"):
-            proof()
-        row["ChangeSetId"] = ID
-        report["OnStackFailure"] = "DELETE"
-        with self.assertRaisesRegex(Hold, "CLI_WITHHELD_FAILURE_MODE"):
-            proof()
-        report["OnStackFailure"] = "DO_NOTHING"
-        reports["get-template"]["TemplateBody"] = "{}"
-        with self.assertRaisesRegex(Hold, "ORIGINAL_TEMPLATE_MISMATCH"):
-            proof()
+            self.assertEqual((service, op, kw), ("cloudformation", "list-change-sets", {"StackName": STACK}))
+            return {"Summaries": rows}
 
-    def test_withheld_run_cannot_be_selected_for_execution(self):
-        from pathlib import Path
-        from unittest.mock import patch
+        def admit():
+            return cli.prior_preview(read, None, ACCOUNT, STACK, body, ids[fresh_name], fresh_name)
+        return rows, ids, old_names, admit
 
-        env = dict(EXPECTED_ACCOUNT=ACCOUNT, EXPECTED_TEMPLATE_SHA256="0" * 64,
-                   STORAGE_APPROVAL="create-held-storage-only", GITHUB_RUN_ATTEMPT="1",
-                   STORAGE_PREVIEW_RUN=str(cli.WITHHELD_RUN), STORAGE_PREVIEW_ATTEMPT="1")
-        with patch.object(cli, "require_owner"), patch.object(Path, "read_bytes", return_value=b""), \
-                patch.object(cli.binding, "run_binding") as bind:
-            with self.assertRaisesRegex(Hold, "CLI_WITHHELD_PREVIEW_NOT_EXECUTABLE"):
-                cli.run("apply", Path("/tmp"), env)
-            bind.assert_not_called()
+    def test_four_proven_old_candidates_only_and_not_current(self):
+        rows, ids, old_names, admit = self.evidence()
+        with patch.object(history, "_audit", side_effect=lambda c, *_:
+                          ("TYPE_MISSING_OBSERVED_ONLY", (STACK, ids[history.candidate_name(c)]))) as audit, \
+                patch.object(history, "_legacy", return_value=("LEGACY_OBSERVED_ONLY", (STACK, ids[old_names[-1]]))):
+            self.assertEqual(admit(), {name: ids[name] for name in old_names})
+            self.assertEqual(audit.call_count, 3)
+            cases = [
+                rows[:-1], rows + [rows[-1]], rows[:-1] + [rows[-2]],
+                rows[:-1] + [rows[-1] | {"ChangeSetName": "unknown"}],
+                rows[:-1] + [rows[-1] | {"StackId": "other"}],
+                rows[:-1] + [rows[-1] | {"ExecutionStatus": "EXECUTE_COMPLETE"}],
+                rows[:-1] + [rows[-1] | {"IncludeNestedStacks": 0}],
+                rows[:-1] + [rows[-1] | {"ChangeSetId": "other"}],
+            ]
+            original = rows[:]
+            for case in cases:
+                rows[:] = case
+                with self.subTest(case=case), self.assertRaises(Hold):
+                    admit()
+            self.assertEqual(audit.call_count, 3)
+            rows[:] = original
+            rows[0]["ChangeSetId"] = "mismatched-arn"
+            with self.assertRaisesRegex(Hold, "CLI_HISTORICAL_UNVERIFIED"):
+                admit()
+
+    def test_each_independent_audit_and_the_legacy_are_required(self):
+        _, ids, names, admit = self.evidence()
+        with patch.object(history, "_audit", return_value=("AUDIT_TYPE_NON_CREATE", None)), \
+                patch.object(history, "_legacy") as legacy:
+            with self.assertRaisesRegex(Hold, "CLI_HISTORICAL_UNVERIFIED"):
+                admit()
+            legacy.assert_not_called()
+        with patch.object(history, "_audit", side_effect=lambda c, *_:
+                          ("OBSERVED_ONLY", (STACK, ids[history.candidate_name(c)]))), \
+                patch.object(history, "_legacy", return_value=("LEGACY_EVIDENCE_UNCONFIRMED", None)):
+            with self.assertRaisesRegex(Hold, "CLI_HISTORICAL_UNVERIFIED"):
+                admit()
+        self.assertIn(cli.storage.CHANGE, names)
+
+    def test_all_old_runs_are_rejected_before_github_or_aws_even_if_attempt_is_changed(self):
+        for old in {history.legacy.RUN, *(c.run for c in history.CANDIDATES)}:
+            env = dict(EXPECTED_ACCOUNT=ACCOUNT, EXPECTED_TEMPLATE_SHA256="0" * 64,
+                       STORAGE_APPROVAL="create-held-storage-only", GITHUB_RUN_ATTEMPT="1",
+                       STORAGE_PREVIEW_RUN=str(old), STORAGE_PREVIEW_ATTEMPT="2")
+            with self.subTest(old=old), patch.object(cli, "require_owner"), \
+                    patch.object(Path, "read_bytes", return_value=b""), \
+                    patch.object(cli.binding, "run_binding") as bind:
+                with self.assertRaisesRegex(Hold, "CLI_HISTORICAL_NOT_EXECUTABLE"):
+                    cli.run("apply", Path("/tmp"), env)
+                bind.assert_not_called()

@@ -63,3 +63,24 @@ non-owner triggers. Display only its candidate and fixed code pairs; do not log
 input, identifiers, or raw exceptions. Even OBSERVED_ONLY
 does not establish current eligibility, authorize execution, or refresh the
 existing 30-minute limit. The apply workflow and gate are unchanged.
+
+
+### Fixed historical inventory of four
+
+The scope run 52723343279 observed exactly four held candidates with the same
+empty review stack and original template. This is not apply authorization or
+evidence that they are still present.
+
+At apply, the only executable selector is the separately verified new candidate.
+The tool re-observes all four fixed historical entries independently, including
+the former attempted/withheld previews and the fixed-name legacy entry. An
+omitted type only yields a historical observation; it does not authorize
+a write. The old run IDs cannot be selected even with a different attempt.
+The final exact five-candidate inventory is rechecked after the current main
+and freshness check and before any ExecuteChangeSet call. Any missing, extra,
+duplicated, nested, stale, differently named, or mismatched candidate causes HOLD.
+A pre-write HOLD does not enter uncertain-write readback or retry. When the fresh change set is executed, CloudFormation [deletes the other change
+sets on the stack](https://docs.aws.amazon.com/AWSCloudFormation/latest/APIReference/API_ExecuteChangeSet.html).
+This requires authorization; don't issue explicit cleanup or apply old candidates.
+
+Test without AWS: python3 -B -m unittest discover -s infra/preflight -p 'test_held_storage*.py'.

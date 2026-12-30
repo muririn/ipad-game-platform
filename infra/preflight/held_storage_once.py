@@ -12,7 +12,7 @@ SESSION = "ipad-game-held-storage-apply"
 UNCONFIRMED = (guard.Hold, KeyError, TypeError, ValueError, IndexError, AttributeError, OSError, subprocess.SubprocessError)
 
 
-def apply_once(*, raw, manifest, pin, account, run_attempt, bind_fresh, read, execute, proven_old=(), readback_delays=(), sleep=None):
+def apply_once(*, raw, manifest, pin, account, run_attempt, bind_fresh, read, execute, proven_old=(), readback_delays=(), sleep=None, before_execute=None):
     """The caller must bind the fresh official GitHub and CloudTrail observations.
 
     The only allowed write callback is the single ExecuteChangeSet request. A
@@ -38,6 +38,8 @@ def apply_once(*, raw, manifest, pin, account, run_attempt, bind_fresh, read, ex
           and report.get("DeploymentMode") in (None, ""), "APPLY_FAILURE_MODE")
     storage.verify_held(read, stack, change, report, body, name=name)
     verify_inventory(read, stack, change, proven_old)
+    if before_execute is not None:
+        before_execute()
     token = "held-storage-apply-" + hashlib.sha256(change.encode()).hexdigest()[:32]
     try:
         result = execute("cloudformation", "execute-change-set", **selector, ClientRequestToken=token)
