@@ -77,15 +77,15 @@ WITHHELD_MAX = "2026-12-30T04:37:48Z"
 
 
 def prior_preview(read, get, account, stack, body, current, current_name):
-    """Independently observe the four fixed old candidates; none is executable."""
+    """Independently observe the five fixed old candidates; none is executable."""
     import held_storage_scope_diagnostic as historical
 
-    old_names = {historical.candidate_name(c) for c in historical.CANDIDATES} | {storage.CHANGE}
+    old_names = {historical.candidate_name(c) for c in historical.APPLY_HISTORY} | {storage.CHANGE}
     storage.require(current_name not in old_names, "CLI_HISTORICAL_NOT_EXECUTABLE")
     first = preview_snapshot(read, stack, old_names | {current_name})
     storage.require(first[current_name] == current, "CLI_CURRENT_INVENTORY")
     observed = {}
-    for candidate in historical.CANDIDATES:
+    for candidate in historical.APPLY_HISTORY:
         name = historical.candidate_name(candidate)
         result, proof = historical._audit(candidate, get, read, account, body)
         storage.require(result in ("OBSERVED_ONLY", "TYPE_MISSING_OBSERVED_ONLY", "TYPE_ALTERNATE_OBSERVED_ONLY")
@@ -120,7 +120,7 @@ def preview_snapshot(read, stack, names):
 
 def require_new_run(run_id):
     import held_storage_scope_diagnostic as historical
-    storage.require(run_id != historical.legacy.RUN and all(c.run != run_id for c in historical.CANDIDATES),
+    storage.require(run_id != historical.legacy.RUN and all(c.run != run_id for c in historical.APPLY_HISTORY),
                     "CLI_HISTORICAL_NOT_EXECUTABLE")
 
 

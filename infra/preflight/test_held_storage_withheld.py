@@ -11,7 +11,7 @@ from test_stopped_storage_preview import ACCOUNT, GUID, ROOT, STACK, fixture
 class Withheld(unittest.TestCase):
     def evidence(self):
         body, *_ = fixture()
-        old_names = [history.candidate_name(candidate) for candidate in history.CANDIDATES] + [cli.storage.CHANGE]
+        old_names = [history.candidate_name(candidate) for candidate in history.APPLY_HISTORY] + [cli.storage.CHANGE]
         fresh_name = f"{cli.storage.CHANGE}-99999999999-1"
         ids = {name: ROOT + f"changeSet/{name}/{GUID}" for name in (*old_names, fresh_name)}
         rows = [dict(ChangeSetName=name, ChangeSetId=ident, StackId=STACK, StackName=cli.storage.STACK,
@@ -25,15 +25,16 @@ class Withheld(unittest.TestCase):
             return cli.prior_preview(read, None, ACCOUNT, STACK, body, ids[fresh_name], fresh_name)
         return rows, ids, old_names, admit
 
-    def test_four_proven_old_candidates_only_and_not_current(self):
+    def test_five_proven_old_candidates_only_and_not_current(self):
         rows, ids, old_names, admit = self.evidence()
         with patch.object(history, "_audit", side_effect=lambda c, *_:
                           ("TYPE_MISSING_OBSERVED_ONLY", (STACK, ids[history.candidate_name(c)]))) as audit, \
                 patch.object(history, "_legacy", return_value=("LEGACY_OBSERVED_ONLY", (STACK, ids[old_names[-1]]))):
             self.assertEqual(admit(), {name: ids[name] for name in old_names})
-            self.assertEqual(audit.call_count, 3)
+            self.assertEqual(audit.call_count, 4)
             cases = [
                 rows[:-1], rows + [rows[-1]], rows[:-1] + [rows[-2]],
+                rows[:3] + rows[4:],  # the new historical preview is missing
                 rows[:-1] + [rows[-1] | {"ChangeSetName": "unknown"}],
                 rows[:-1] + [rows[-1] | {"StackId": "other"}],
                 rows[:-1] + [rows[-1] | {"ExecutionStatus": "EXECUTE_COMPLETE"}],
@@ -45,11 +46,25 @@ class Withheld(unittest.TestCase):
                 rows[:] = case
                 with self.subTest(case=case), self.assertRaises(Hold):
                     admit()
-            self.assertEqual(audit.call_count, 3)
+            self.assertEqual(audit.call_count, 4)
             rows[:] = original
             rows[0]["ChangeSetId"] = "mismatched-arn"
             with self.assertRaisesRegex(Hold, "CLI_HISTORICAL_UNVERIFIED"):
                 admit()
+
+    def test_reviewed_latest_attempt_is_bound_but_original_diagnostic_stays_fixed(self):
+        self.assertEqual(history.APPLY_HISTORY[:-1], history.CANDIDATES)
+        latest = history.APPLY_HISTORY[-1]
+        self.assertEqual((latest.run, latest.attempt, latest.head),
+                         (52758260722, 1, "335a8b33f64daa9a3faf11bdb9c30faa3e15182b"))
+        _, ids, names, admit = self.evidence()
+        with patch.object(history, "_audit", side_effect=lambda c, *_:
+                          ("AUDIT_NOT_VISIBLE", None) if c is latest else
+                          ("OBSERVED_ONLY", (STACK, ids[history.candidate_name(c)]))), \
+                patch.object(history, "_legacy") as legacy:
+            with self.assertRaisesRegex(Hold, "CLI_HISTORICAL_UNVERIFIED"):
+                admit()
+            legacy.assert_not_called()
 
     def test_each_independent_audit_and_the_legacy_are_required(self):
         _, ids, names, admit = self.evidence()
@@ -66,7 +81,7 @@ class Withheld(unittest.TestCase):
         self.assertIn(cli.storage.CHANGE, names)
 
     def test_all_old_runs_are_rejected_before_github_or_aws_even_if_attempt_is_changed(self):
-        for old in {history.legacy.RUN, *(c.run for c in history.CANDIDATES)}:
+        for old in {history.legacy.RUN, *(c.run for c in history.APPLY_HISTORY)}:
             env = dict(EXPECTED_ACCOUNT=ACCOUNT, EXPECTED_TEMPLATE_SHA256="0" * 64,
                        STORAGE_APPROVAL="create-held-storage-only", GITHUB_RUN_ATTEMPT="1",
                        STORAGE_PREVIEW_RUN=str(old), STORAGE_PREVIEW_ATTEMPT="2")
