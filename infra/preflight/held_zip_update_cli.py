@@ -61,7 +61,9 @@ def run(raw, manifest, candidate, env):
     guard.require(approved == "add-held-zip-only", "ZIP_UPDATE_APPROVAL")
     run_id, attempt = env.get("GITHUB_RUN_ID"), env.get("GITHUB_RUN_ATTEMPT")
     name = update.change_name(run_id, attempt)
-    plan.compare(raw, manifest, candidate, account)
+    base = plan.compare(raw, manifest, candidate, account)
+    # BASE pins the formatted file bytes, not CloudFormation’s parsed JSON.
+    baseline_digest = guard.digest(base)
     ident = cli.aws("sts", "get-caller-identity")
     guard.require(ident.get("Account") == account and ident.get("Arn") ==
                   f"arn:aws:sts::{account}:assumed-role/ipad-game-github-developer/{SESSION}", "ZIP_CLI_IDENTITY")
@@ -86,9 +88,9 @@ def run(raw, manifest, candidate, env):
         return aws("read", *args, **params)
 
     def precheck():
-        evidence.original(read, stack, plan.BASE)
+        evidence.original(read, stack, baseline_digest)
         prior = initial.snapshot(account, stack, read)
-        evidence.original(read, stack, plan.BASE)
+        evidence.original(read, stack, baseline_digest)
         return stack, prior
 
     return update.update_once(account=account, run=run_id, attempt=attempt, approved=approved,
