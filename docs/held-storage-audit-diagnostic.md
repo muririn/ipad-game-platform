@@ -47,3 +47,15 @@ Inventory reconciliation distinguishes incomplete pagination, invalid response, 
 ### 新旧候補の種別エラーの切り分け
 
 対象を固定した読み取り診断は、初回・保留候補の種別エラーを「未記録」「別表記のみ」「非CREATE」「矛盾」「不正」の固定コードで返す。実値や追加候補の識別子は出力しない。いずれも適用を許可する証拠にはならず、適用側の条件を変更しない。対象外の候補が一覧にある場合も、引き続き別の阻止条件とする。
+
+### 現在の変更候補一覧を4件で照合する
+
+所有者が main の **Diagnose pinned held storage scope (read only)** を起動する場合、
+読み取り対象は過去の3件と、以前に照合した固定名の1件に限る。別名を見つけても追跡しない。
+固定名は過去実行と一意の監査応答から照会先を決め、一覧上の名前だけでは同一とみなさない。
+
+- `TYPE_MISSING_OBSERVED_ONLY` / `TYPE_ALTERNATE_OBSERVED_ONLY` は、種別を補完せず、原本・追加5件・空のスタックだけを観察できた状態。
+- `LEGACY_OBSERVED_ONLY` は固定名候補の照合成功。別名、ID不一致、未照合、利用不可、ページ欠落は一覧の成功とみなさない。
+- `INVENTORY_OBSERVED_ONLY` は、対象4件すべてが同一の空のスタックにあり、一覧のID・名前と利用可能状態を照合できたことだけを示す。適用・削除・公開は行わない。
+
+ローカル確認: `python3 -B -m unittest discover -s infra/preflight -p 'test_held_storage_scope*.py'`。
