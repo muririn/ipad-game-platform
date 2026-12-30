@@ -39,6 +39,9 @@ jobs:
           sha="$(sha256sum "$RUNNER_TEMP/first-storage/storage.template.json" | cut -d' ' -f1)"
           [[ "$sha" =~ ^[0-9a-f]{64}$ ]]
           printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
+      - name: Prepare a dedicated receipt directory
+        id: receipt
+        run: printf 'directory=%s\n' "$(mktemp -d "$RUNNER_TEMP/held-storage-receipt.XXXXXX")" >> "$GITHUB_OUTPUT"
       - name: Bind reads and one CreateChangeSet to the expected account
         id: scope
         env:
@@ -78,5 +81,18 @@ jobs:
         env:
           EXPECTED_ACCOUNT: ${{ steps.scope.outputs.account }}
           EXPECTED_TEMPLATE_SHA256: ${{ steps.bundle.outputs.sha }}
+          STORAGE_RECEIPT_DIRECTORY: ${{ steps.receipt.outputs.directory }}
         run: |
           python3 -B infra/preflight/held_storage_cli.py preview "$RUNNER_TEMP/first-storage"
+      - name: Keep only the bounded create evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: held-storage-create-receipt-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.receipt.outputs.directory }}/preview-receipt.json
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: false
+        env:
+          AWS_ACCESS_KEY_ID: ""
+          AWS_SECRET_ACCESS_KEY: ""
+          AWS_SESSION_TOKEN: ""

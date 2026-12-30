@@ -140,7 +140,8 @@ def require_storage_absent(aws, account):
             and inventory.get("Prefix", bucket) == bucket and inventory.get("Buckets") == [], "BUCKET_INVENTORY_NOT_EMPTY_OR_UNCONFIRMED")
 
 
-def preview(raw, manifest, pin, account, run, aws=call, sleep=time.sleep, *, fresh=False):
+def preview(raw, manifest, pin, account, run, aws=call, sleep=time.sleep, *, fresh=False, on_verified=None):
+    require(on_verified is None or (fresh and callable(on_verified)), "PREVIEW_RECEIPT_CALLBACK")
     require(re.fullmatch(r"[0-9]{12}", account) and re.fullmatch(r"[0-9]+-[0-9]+", run)
             and len(run) <= 48, "ACCOUNT_OR_RUN")
     body = artifact(raw, manifest, pin, account)
@@ -160,10 +161,11 @@ def preview(raw, manifest, pin, account, run, aws=call, sleep=time.sleep, *, fre
     require_storage_absent(aws, account)
     if target != STACK:
         require_empty_review(aws, target)
-    result = aws("cloudformation", "create-change-set", StackName=target, ChangeSetName=name, ChangeSetType="CREATE",
-                 TemplateBody=raw.decode("utf-8"), ClientToken="held-storage-" + run,
-                 IncludeNestedStacks=False, ImportExistingResources=False,
-                 **({"OnStackFailure": "DO_NOTHING"} if fresh else {}))
+    request = dict(StackName=target, ChangeSetName=name, ChangeSetType="CREATE",
+                   TemplateBody=raw.decode("utf-8"), ClientToken="held-storage-" + run,
+                   IncludeNestedStacks=False, ImportExistingResources=False,
+                   **({"OnStackFailure": "DO_NOTHING"} if fresh else {}))
+    result = aws("cloudformation", "create-change-set", **request)
     cid, sid = result["Id"], result["StackId"]
     stem = f"arn:aws:cloudformation:{REGION}:{account}:"
     require(guard.stack_id(account, STACK, sid) and target in (STACK, sid) and re.fullmatch(
@@ -173,7 +175,10 @@ def preview(raw, manifest, pin, account, run, aws=call, sleep=time.sleep, *, fre
         if report["Status"] not in {"CREATE_PENDING", "CREATE_IN_PROGRESS"}:
             break
         sleep(3)
-    return verify_held(aws, sid, cid, report, body, name=name)
+    outcome = verify_held(aws, sid, cid, report, body, name=name)
+    if on_verified is not None:
+        on_verified(request, result)
+    return outcome
 
 
 def verify_held_report(sid, cid, report, *, name=CHANGE):
