@@ -9,22 +9,30 @@ BLOCKS = {"BlockPublicAcls", "BlockPublicPolicy", "IgnorePublicAcls", "RestrictP
 
 def verify(account, stack_id, read):
     """Require service-level evidence; the caller supplies the scoped read adapter."""
+    snapshot(account, stack_id, read)
+    return "HELD_STORAGE_CREATED_FIVE_VERIFIED_INGRESS_OFF"
+
+
+def snapshot(account, stack_id, read, *, additions=None):
+    """Inspect known physical resources while verifying their live protection settings."""
     check = storage.require
+    expected = {**storage.RESOURCES, **(additions or {})}
+    status = "UPDATE_COMPLETE" if additions else "CREATE_COMPLETE"
     check(re.fullmatch(r"[0-9]{12}", account) and guard.stack_id(account, storage.STACK, stack_id), "READBACK_TARGET")
     result = read("cloudformation", "describe-stacks", StackName=stack_id)
     rows = result["Stacks"]
     check(not result.get("NextToken") and len(rows) == 1, "READBACK_STACK_COUNT")
     stack, = rows
     check(stack["StackName"] == storage.STACK and stack["StackId"] == stack_id
-          and stack["StackStatus"] == "CREATE_COMPLETE" and stack.get("RootId") in (None, stack_id)
+          and stack["StackStatus"] == status and stack.get("RootId") in (None, stack_id)
           and not any(stack.get(k) for k in ("RoleARN", "ParentId")), "READBACK_STACK_STATE")
     inventory = read("cloudformation", "list-stack-resources", StackName=stack_id)
     items = inventory["StackResourceSummaries"]
-    check(not inventory.get("NextToken") and len(items) == len(storage.RESOURCES), "READBACK_RESOURCE_COUNT")
+    check(not inventory.get("NextToken") and len(items) == len(expected), "READBACK_RESOURCE_COUNT")
     seen = {}
     for row in items:
         logical = row["LogicalResourceId"]
-        check(logical not in seen and storage.RESOURCES.get(logical) == row["ResourceType"]
+        check(logical not in seen and expected.get(logical) == row["ResourceType"]
               and row["ResourceStatus"] == "CREATE_COMPLETE"
               and isinstance(row["PhysicalResourceId"], str) and bool(row["PhysicalResourceId"]),
               "READBACK_RESOURCE_SET")
@@ -57,4 +65,4 @@ def verify(account, stack_id, read):
     check(origin.get("OriginAccessControlId") == oac
           and origin["DomainName"] == f"{bucket}.s3.{storage.REGION}.amazonaws.com"
           and origin.get("S3OriginConfig", {}).get("OriginAccessIdentity") == "", "READBACK_EDGE_ORIGIN")
-    return "HELD_STORAGE_CREATED_FIVE_VERIFIED_INGRESS_OFF"
+    return seen
