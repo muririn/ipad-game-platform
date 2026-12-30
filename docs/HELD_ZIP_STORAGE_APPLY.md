@@ -18,6 +18,10 @@ IAM-policy attachment, public endpoint or change to existing application data.
 
 ## Evidence and recovery
 
+Before any write, the job compares the live Original template structurally
+against the local JSON whose file bytes were pinned above. A mismatch stops
+execution; the formatted file hash itself is not the live JSON fingerprint.
+
 The job builds one UPDATE change set without importing or nesting resources.
 It rejects other candidates, any modification or replacement, or an original
 template mismatch. It then sends one ExecuteChangeSet with a unique client
