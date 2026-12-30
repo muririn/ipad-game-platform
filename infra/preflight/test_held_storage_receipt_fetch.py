@@ -27,8 +27,18 @@ class Fetch(unittest.TestCase):
         self.assertIn("path: ${{ steps.receipt.outputs.directory }}/preview-receipt.json", preview)
         self.assertIn("overwrite: false", preview)
 
+    def test_header_validator_accepts_opaque_supported_shapes_only(self):
+        old = "ghs_" + "x"*36
+        newer = "ghs_1234_" + "abc_"*4 + "." + "def-"*130 + "." + "ghi"*5
+        for token in (old, newer):
+            self.assertTrue(fetch.valid_transport_token(token))
+        for token in ("", None, "x"*4097, *(old+v for v in ('"', '\\', '\r', '\n', '\t', ' ', ':'))):
+            self.assertFalse(fetch.valid_transport_token(token))
+            with self.assertRaises(Hold):
+                fetch.receipt_transport(42, 2, token, run_command=None)
+
     def test_transport_does_not_send_token_in_process_arguments(self):
-        env = environment()
+        env = environment() | {"STORAGE_GITHUB_TOKEN": "ghs_1234_" + "abc_"*4 + "." + "def-"*130 + "." + "ghi"*5}
         seen = []
         token = env["STORAGE_GITHUB_TOKEN"]
 

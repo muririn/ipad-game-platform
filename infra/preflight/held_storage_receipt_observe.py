@@ -2,10 +2,9 @@
 from datetime import datetime, timezone
 import os
 from pathlib import Path
-import re
 import tempfile
 
-from held_storage_receipt_fetch import cli, binding, artifacts, receipt_transport, require
+from held_storage_receipt_fetch import cli, binding, artifacts, receipt_transport, require, valid_transport_token
 
 WORKFLOW = ".github/workflows/aws-held-storage-receipt-observe.yml"
 RUN = 52758260722
@@ -31,8 +30,9 @@ def observe(env, *, github=cli.github, transport=receipt_transport, save=save_ob
         require(env.get("GITHUB_RUN_ATTEMPT") == "1"
                 and env.get("GITHUB_WORKFLOW_REF") == f"{cli.CANONICAL}/{WORKFLOW}@refs/heads/main",
                 "OBSERVE_CONTEXT")
+        phase = "TOKEN_INPUT"
         token = env.get("STORAGE_GITHUB_TOKEN", "")
-        require(re.fullmatch(r"[A-Za-z0-9_]{20,512}", token), "OBSERVE_CONTEXT")
+        require(valid_transport_token(token), "OBSERVE_TOKEN_INPUT")
         phase = "CURRENT_REF"
         head = github(f"{binding.API}/git/ref/heads/main", token)
         require(head.get("ref") == "refs/heads/main" and head.get("object", {}).get("type") == "commit"
