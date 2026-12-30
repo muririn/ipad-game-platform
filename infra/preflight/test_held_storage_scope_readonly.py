@@ -93,6 +93,13 @@ class Boundary(unittest.TestCase):
         self.assertEqual(reader("cloudtrail", "lookup-events", **lookup), {})
         self.assertIn("--no-paginate", args_seen[0])
         self.assertIn("ap-northeast-1", args_seen[0])
+        old = diagnostic.legacy
+        legacy_lookup = lookup | {"StartTime": old.START, "EndTime": old.END, "MaxResults": 25}
+        self.assertEqual(reader("cloudtrail", "lookup-events", **legacy_lookup), {})
+        with self.assertRaises(Hold):
+            reader("cloudtrail", "lookup-events", **(legacy_lookup | {"MaxResults": 50}))
+        self.assertEqual(reader("cloudformation", "describe-change-set", ChangeSetName=
+                               f"{ROOT}changeSet/{diagnostic.storage.CHANGE}/{GUID}"), {})
 
     def test_mocked_entry_point_reports_read_failure_and_missing_audit_without_raw_details(self):
         _, raw, manifest, pin = fixture()
@@ -106,6 +113,10 @@ class Boundary(unittest.TestCase):
 
             def fetch(url, token):
                 self.assertEqual(token, "private-token")
+                old = diagnostic.legacy
+                if url == old.URL:
+                    return gh_fixture() | dict(id=old.RUN, run_attempt=old.ATTEMPT, head_sha=old.SOURCE_SHA,
+                                                workflow_id=old.WORKFLOW, path=old.SOURCE_PATH)
                 candidate = next(c for c in diagnostic.CANDIDATES if url.endswith(f"/{c.run}/attempts/{c.attempt}"))
                 return gh_fixture() | dict(id=candidate.run, run_attempt=candidate.attempt, head_sha=candidate.head,
                                            run_started_at=candidate.minimum, updated_at=candidate.maximum)
@@ -125,7 +136,7 @@ class Boundary(unittest.TestCase):
             scored = live.main(env, process=process, fetch=fetch, emit=seen.append)
             self.assertEqual(scored, 0)
             self.assertEqual(seen, ["FRESH AUDIT_NOT_VISIBLE", "WITHHELD AWS_READ_FAILED",
-                                    "OLDER AUDIT_NOT_VISIBLE", "INVENTORY STACK_UNPROVEN"])
+                                    "OLDER AUDIT_NOT_VISIBLE", "LEGACY LEGACY_EVIDENCE_UNCONFIRMED", "INVENTORY STACK_UNPROVEN"])
             # Foreign workflow or rerun never reads the bundle or credentials.
             for override in ({"GITHUB_RUN_ATTEMPT": "2"}, {"GITHUB_WORKFLOW_REF": "other"},
                              {"GITHUB_TRIGGERING_ACTOR": "stranger"}, {"GITHUB_EVENT_NAME": "pull_request"}):

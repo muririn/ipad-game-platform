@@ -1,8 +1,10 @@
-"""Offline diagnostic for three exact preview attempts; no transport or CLI."""
+"""Offline diagnostic for four exact preview attempts; no transport or CLI."""
+import json
 import re
 from typing import NamedTuple
 
 import account_preflight as guard
+import audit_held_storage as legacy
 import held_storage_binding as binding
 import held_storage_cli as cli
 import historical_held_storage_audit as older
@@ -76,20 +78,15 @@ def _audit(candidate, github_get, read, account, body):
             storage.require((start, end) == (lo, hi), "WINDOW")
         else:
             storage.require(lo <= start <= end <= hi, "WINDOW")
-        if candidate.label == "OLDER":
-            status, report = binding.historical_observation(read, account, candidate.run, candidate.attempt, (start, end))
-            stack, ident = report["StackId"], report["ChangeSetId"]
-        else:
-            stack, ident, report = binding.diagnostic_observation(
-                read, account, candidate.run, candidate.attempt, (start, end))
-            status = "EXPLICIT_CREATE"
+        status, report = binding.historical_observation(read, account, candidate.run, candidate.attempt, (start, end))
+        stack, ident = report["StackId"], report["ChangeSetId"]
         storage.require(report.get("OnStackFailure") == "DO_NOTHING"
                         and report.get("DeploymentMode") in (None, ""), "FAILURE_MODE")
         storage.verify_held(read, stack, ident, report, body, name=candidate_name(candidate))
         status_codes = {
             "EXPLICIT_CREATE": "OBSERVED_ONLY",
-            "TYPE_MISSING": "OLDER_TYPE_MISSING_OBSERVED_ONLY",
-            "TYPE_ALTERNATE": "OLDER_TYPE_ALTERNATE_OBSERVED_ONLY",
+            "TYPE_MISSING": "TYPE_MISSING_OBSERVED_ONLY",
+            "TYPE_ALTERNATE": "TYPE_ALTERNATE_OBSERVED_ONLY",
         }
         return status_codes[status], (stack, ident)
     except binding.AuditScopeHold as exc:
@@ -98,6 +95,43 @@ def _audit(candidate, github_get, read, account, body):
         return "AWS_READ_FAILED", None
     except guard.Hold as exc:
         return FIXED_HOLDS.get(str(exc), "EVIDENCE_UNCLASSIFIED"), None
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return "MALFORMED_EVIDENCE", None
+
+
+def _legacy(github_get, read, account, body):
+    try:
+        doc = github_get(legacy.URL)
+    except Exception:
+        return "GITHUB_READ_FAILED", None
+    try:
+        storage.require(legacy.github_matches(doc), "PROVENANCE")
+        audit = read("cloudtrail", "lookup-events",
+                     LookupAttributes=[{"AttributeKey": "EventName", "AttributeValue": "CreateChangeSet"}],
+                     StartTime=legacy.START, EndTime=legacy.END, MaxResults=25)
+        ident, audit_stack = legacy.bound_ids(audit, account)
+        # The legacy binder predates alternate-key checks. Match by its exact token
+        # and reject ambiguous/contradictory type evidence before any CFN lookup.
+        token = f"held-storage-{legacy.RUN}-{legacy.ATTEMPT}"
+        for row in audit["Events"]:
+            req = json.loads(row["CloudTrailEvent"], object_pairs_hook=guard._unique).get("requestParameters") or {}
+            if req.get("clientToken") == token:
+                detail = binding._audit_type(req)
+                if detail not in {"TYPE_MISSING", "TYPE_ALTERNATE", "EXPLICIT_CREATE"}:
+                    return "AUDIT_" + detail, None
+        report = read("cloudformation", "describe-change-set", ChangeSetName=ident)
+        stack = report.get("StackId")
+        storage.require(isinstance(stack, str) and guard.stack_id(account, storage.STACK, stack)
+                        and audit_stack in (None, stack)
+                        and binding.stamp(legacy.START) <= binding.aws_stamp(report.get("CreationTime"))
+                        <= binding.stamp(legacy.END), "FRESH_STACK_BOUND")
+        storage.require(report.get("DeploymentMode") in (None, ""), "FAILURE_MODE")
+        storage.verify_held(read, stack, ident, report, body)
+        return "LEGACY_OBSERVED_ONLY", (stack, ident)
+    except ReadFailure:
+        return "AWS_READ_FAILED", None
+    except guard.Hold as exc:
+        return FIXED_HOLDS.get(str(exc), "LEGACY_EVIDENCE_UNCONFIRMED"), None
     except (AttributeError, KeyError, TypeError, ValueError):
         return "MALFORMED_EVIDENCE", None
 
@@ -114,18 +148,23 @@ def _inventory(proofs, read):
         rows = page.get("Summaries")
         if page.get("NextToken") or not isinstance(rows, list):
             return "INVENTORY_INCOMPLETE"
-        candidates = {candidate_name(c) for c in CANDIDATES}
+        candidates = {storage.CHANGE, *(candidate_name(c) for c in CANDIDATES)}
         names = [row["ChangeSetName"] for row in rows]
         ids = [row["ChangeSetId"] for row in rows]
         if len(set(names)) != len(names) or len(set(ids)) != len(ids):
             return "INVENTORY_DUPLICATE"
         if set(names) - candidates:
             return "OUTSIDE_DIAGNOSTIC_SCOPE"
-        if set(names) != set(proofs):
+        if set(names) != candidates or set(names) != set(proofs):
             return "INVENTORY_UNVERIFIED"
         if any(proofs[row["ChangeSetName"]] != (row.get("StackId"), row["ChangeSetId"])
                for row in rows):
             return "INVENTORY_MISMATCH"
+        if any(row.get("StackName") != storage.STACK or row.get("Status") != "CREATE_COMPLETE"
+               or row.get("ExecutionStatus") != "AVAILABLE"
+               or row.get("ParentChangeSetId") is not None or row.get("IncludeNestedStacks") not in (None, False)
+               or row.get("RootChangeSetId") not in (None, row["ChangeSetId"]) for row in rows):
+            return "INVENTORY_STATE_MISMATCH"
         return "INVENTORY_OBSERVED_ONLY"
     except ReadFailure:
         return "INVENTORY_READ_FAILED"
@@ -155,5 +194,9 @@ def diagnose(raw, manifest, account, github_get, aws_read):
         findings.append((candidate.label, status))
         if proof is not None:
             proofs[candidate_name(candidate)] = proof
+    status, proof = _legacy(github_get, read, account, body)
+    findings.append(("LEGACY", status))
+    if proof is not None:
+        proofs[storage.CHANGE] = proof
     findings.append(("INVENTORY", _inventory(proofs, read)))
     return tuple(findings)

@@ -65,7 +65,7 @@ jobs:
           mask-aws-account-id: true
           unset-current-credentials: true
           inline-session-policy: ${{ steps.scope.outputs.policy }}
-      - name: Read only the three pinned preview audits
+      - name: Read only the four pinned preview audits
         env:
           EXPECTED_ACCOUNT: ${{ steps.scope.outputs.account }}
           AUDIT_GITHUB_TOKEN: ${{ github.token }}

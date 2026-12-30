@@ -1,4 +1,4 @@
-"""Owner-only adapter for the three pinned scope observations; never applies."""
+"""Owner-only adapter for the four pinned scope observations; never applies."""
 import json
 import os
 from pathlib import Path
@@ -8,7 +8,7 @@ import subprocess
 import account_preflight as guard
 import held_storage_cli as cli
 import held_storage_scope_diagnostic as diagnostic
-from stopped_storage_preview import REGION, STACK, artifact, require
+from stopped_storage_preview import REGION, STACK, CHANGE as STACK_CHANGE, artifact, require
 
 WORKFLOW = ".github/workflows/aws-held-storage-scope-diagnostic.yml"
 SESSION = "ipad-held-storage-scope-ro"
@@ -20,7 +20,7 @@ def make_reader(account, *, invoke):
     require(isinstance(account, str) and re.fullmatch(r"[0-9]{12}", account), "ACCOUNT")
     change_prefix = f"arn:aws:cloudformation:{REGION}:{account}:changeSet/"
     change_pattern = re.escape(change_prefix) + "(?:" + "|".join(
-        re.escape(diagnostic.candidate_name(c)) for c in diagnostic.CANDIDATES) + ")/" + UUID
+        re.escape(name) for name in (STACK_CHANGE, *(diagnostic.candidate_name(c) for c in diagnostic.CANDIDATES))) + ")/" + UUID
 
     def read(service, operation, **params):
         key = (service, operation)
@@ -30,11 +30,15 @@ def make_reader(account, *, invoke):
             valid = not params
         elif key == ("cloudtrail", "lookup-events"):
             require(set(params) == {"LookupAttributes", "StartTime", "EndTime", "MaxResults"} and
-                    params["LookupAttributes"] == [{"AttributeKey": "EventName", "AttributeValue": "CreateChangeSet"}]
-                    and params["MaxResults"] == 50, "LOOKUP_SCOPE")
+                    params["LookupAttributes"] == [{"AttributeKey": "EventName", "AttributeValue": "CreateChangeSet"}],
+                    "LOOKUP_SCOPE")
             start, end = (diagnostic.binding.stamp(params[k]) for k in ("StartTime", "EndTime"))
-            valid = any(diagnostic.binding.stamp(c.minimum) <= start <= end <= diagnostic.binding.stamp(c.maximum)
-                        for c in diagnostic.CANDIDATES)
+            valid = (type(params["MaxResults"]) is int and (
+                params["MaxResults"] == 50 and any(
+                    diagnostic.binding.stamp(c.minimum) <= start <= end <= diagnostic.binding.stamp(c.maximum)
+                    for c in diagnostic.CANDIDATES)
+                or params["MaxResults"] == 25 and (params["StartTime"], params["EndTime"])
+                == (diagnostic.legacy.START, diagnostic.legacy.END)))
         else:
             stack, change = params.get("StackName"), params.get("ChangeSetName")
             stack_ok = isinstance(stack, str) and guard.stack_id(account, STACK, stack)
@@ -85,7 +89,7 @@ def run(env, *, process, fetch):
     artifact(raw, manifest, diagnostic.TEMPLATE_SHA, account)
     token = env["AUDIT_GITHUB_TOKEN"]
     allowed = {f"{diagnostic.binding.API}/actions/runs/{c.run}/attempts/{c.attempt}"
-               for c in diagnostic.CANDIDATES}
+               for c in diagnostic.CANDIDATES} | {diagnostic.legacy.URL}
 
     def get(url):
         require(url in allowed and bool(token), "GITHUB_SCOPE")
