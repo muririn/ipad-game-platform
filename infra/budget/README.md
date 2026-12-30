@@ -155,3 +155,14 @@ TIMEOUTはローカルのCLI期限超過。未知でも原文・ID・入力を�
 回帰: `cd infra/budget && python -B -m unittest test_monitor_preflight_cli`。
 従来と同じ操作名、正確な対象名と不在文、空の標準出力、終了コードを検査し、
 追加許容は上記の固定文字列だけ。認証失敗、不明な注記や混在出力で先へ進めない。
+
+### 通知専用の初回CloudFormation差分検査（#702）
+
+`python3 -B infra/budget/monitor_change_set.py <describe-change-set.json> <get-template.json> <describe-stacks.json> <account> <pinned-change-set-arn>`
+は、東京の新規スタックに未実行の予算・SNSトピック・トピックポリシー追加3件だけを認める。
+識別子は作成時に保護された実行元が受領して固定し、GetTemplate は同じ変更セットの
+`TemplateStage=Original` を明示する。入力は AWS の同一短期認証で取得し、
+終端ページまでが一応答で確認できない場合は停止する。元テンプレートの内容は通知専用合成結果と照合する。
+`AlertEmail` の実値、通知到達、呼出元の権限は別に検証する。
+AWSへの接続、変更セットの作成・実行、AWS証拠の認証は行わない。
+この判定を適用承認に流用せず、入力・識別子・エラー原文は公開しない。
