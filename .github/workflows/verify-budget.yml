@@ -5,6 +5,7 @@ on:
     paths:
       - 'infra/budget/**'
       - 'infra/bootstrap/release-isolation/**'
+      - 'infra/bootstrap/developer/**'
       - '.github/workflows/aws-bootstrap-budget-preview-role.yml'
       - '.github/workflows/verify-budget.yml'
       - '.github/workflows/aws-*.yml'
@@ -17,6 +18,7 @@ on:
     paths:
       - 'infra/budget/**'
       - 'infra/bootstrap/release-isolation/**'
+      - 'infra/bootstrap/developer/**'
       - '.github/workflows/aws-bootstrap-budget-preview-role.yml'
       - '.github/workflows/verify-budget.yml'
       - '.github/workflows/aws-*.yml'
@@ -43,6 +45,7 @@ jobs:
           python3 -B quality/merge-gate/test_aws_workflow_role_boundary.py
           python3 -B infra/budget/test_baseline.py
           python3 -B -m unittest discover -s infra/bootstrap/release-isolation
+          python3 -B infra/bootstrap/developer/test_check_close_preview.py
           python3 -B infra/budget/test_reconcile_candidate.py
           python3 -B infra/budget/test_monitor_readback.py
           python3 -B infra/budget/test_monitor_preflight_cli.py
