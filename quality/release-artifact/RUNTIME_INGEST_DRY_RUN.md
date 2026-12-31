@@ -94,10 +94,46 @@ accepts only the same PUT/GET version, AES256 headers and downloaded bytes
 identical to the candidate; it is not authorization, audit evidence on its
 own, deployment or frontend attestation.
 
-**Live read only:** owner/main may run `Observe runtime ZIP ingest latch (read only)`
-to classify attachment of the existing stop policy to the dedicated ZIP role.
-The workflow requests a 15-minute Developer session scoped to `GetRole` and
-`ListAttachedRolePolicies` on just that role. It does not assume the writer or
-invoke S3. Attached means do not try the write; unverified/different accounts,
-roles, partial listings, or service errors HOLD. Not attached does not test the
-write path, policy contents, or budget controls and is not release permission.
+**Do not run the legacy latch observer workflow.** It assumes the Developer
+role from Actions. Use the separately authenticated operator read-only check
+below instead; never use the Developer role as an Actions identity, including
+for diagnostics. A not-attached result is not authorization to write.
+
+### Candidate for the protected first-write handoff (#724)
+
+The offline gate does not accept a CloudFormation preview as evidence that
+IAM is enforcing the window. A separate, authorized reader must check the
+currently attached managed policy, fetch its actual default policy version
+and document, then re-read the default version. Exactly the runtime ingest and
+static publisher roles may be attached; missing pages, unexpected users/groups,
+a changed default, or any difference from the rendered window policy are HOLD.
+Prove that the distribution remains disabled and that the exact object key
+does not already have a version or delete marker. Retain the stopped baseline
+for restoration. Do not give the GitHub writer any IAM read or write privilege
+to make these checks pass.
+
+The offline one-attempt control accepts only a fresh observation with at least
+45 seconds left in the window. Live wiring must authenticate the separate
+observer, serialize attempts, bind both the exact CI and ZIP again, disable
+automatic PUT retries, and use a private path for the verified descriptor. A
+copied JSON file, workflow input, public log, or GitHub artifact is not proof
+of observation. No automatic retries on an unknown outcome, and no promotion
+after main changes. This candidate does not configure a GitHub environment,
+open a window, or issue AWS calls.
+
+The operator can classify the currently stopped baseline without writing
+anything. Use an already authenticated, independently identified operator
+profile on a trusted machine (never GitHub Actions' developer role).
+
+```sh
+python3 -B quality/release-artifact/check_stopped_runtime_ingest.py \
+  --profile PRIVATE_OPERATOR_PROFILE --account EXPECTED_ACCOUNT \
+  --expected-caller EXACT_OPERATOR_SESSION_ARN --digest EXPECTED_ZIP_SHA256
+```
+
+Supply the full session ARN from the trusted operator session, not from a
+message, issue, or an arbitrary caller. The command's match classification
+only indicates that caller, the effective stop document and attachments, and
+the exact versioned private key were consistent during the read. It does not
+prove budget headroom, CloudFront state, GitHub branch protections or OIDC,
+and does not authorize or attempt opening the window.
